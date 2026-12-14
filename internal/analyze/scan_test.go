@@ -244,11 +244,13 @@ func TestClassSources(t *testing.T) {
 }
 
 func TestCompileExcludesMatchesWholePath(t *testing.T) {
-	excluded, err := CompileExcludes([]string{`a|ab`})
+	// \Q quotes to the end: `\Qx.gd` is the path x.gd. (?U) makes b+ lazy,
+	// but a whole path still matches.
+	excluded, err := CompileExcludes([]string{`a|ab`, `\Qx.gd`, `(?U)b+`})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for p, want := range map[string]bool{"a": true, "ab": true, "abc": false, "xab": false} {
+	for p, want := range map[string]bool{"a": true, "ab": true, "abc": false, "xab": false, "x.gd": true, "xxgd": false, "bbb": true} {
 		if got := isExcluded(p, excluded); got != want {
 			t.Errorf("isExcluded(%q) = %v, want %v", p, got, want)
 		}
@@ -342,11 +344,11 @@ func FuzzRSRCTokens(f *testing.F) {
 }
 
 func FuzzCompileExcludes(f *testing.F) {
-	for _, s := range [][2]string{{`tests/.*`, "tests/a.gd"}, {`a|ab`, "ab"}, {`a)|(b`, "abc"}, {`(?i)X`, "x"}, {`a$|^b`, "b"}} {
+	for _, s := range [][2]string{{`tests/.*`, "tests/a.gd"}, {`a|ab`, "ab"}, {`a)|(b`, "abc"}, {`(?i)X`, "x"}, {`a$|^b`, "b"}, {`\Q`, ""}, {`(?U)a+`, "aa"}} {
 		f.Add(s[0], s[1])
 	}
 	f.Fuzz(func(t *testing.T, pattern, p string) {
-		re, err := regexp.Compile(pattern)
+		_, err := regexp.Compile(pattern)
 		excluded, err2 := CompileExcludes([]string{pattern})
 		if (err == nil) != (err2 == nil) {
 			t.Fatalf("CompileExcludes(%q): %v; regexp.Compile: %v", pattern, err2, err)
@@ -354,12 +356,14 @@ func FuzzCompileExcludes(f *testing.F) {
 		if err != nil {
 			return
 		}
-		// A pattern excludes a path when it matches all of it: the longest
-		// match at its start is the whole path.
-		re.Longest()
-		loc := re.FindStringIndex(p)
-		if whole := loc != nil && loc[0] == 0 && loc[1] == len(p); isExcluded(p, excluded) != whole {
-			t.Fatalf("%q excludes %q: %v, but its longest match there is %v", pattern, p, !whole, loc)
+		// A valid pattern wrapped as ^(?:p)$ matches whole paths, unless \Q
+		// quotes the wrapping.
+		whole, err := regexp.Compile(`^(?:` + pattern + `)$`)
+		if err != nil || strings.Contains(pattern, `\Q`) {
+			return
+		}
+		if got, want := isExcluded(p, excluded), whole.MatchString(p); got != want {
+			t.Fatalf("%q excludes %q: %v, want %v", pattern, p, got, want)
 		}
 	})
 }
@@ -386,7 +390,8 @@ func FuzzClassSources(f *testing.F) {
 	f.Fuzz(func(t *testing.T, paths string, a, b, c []byte) {
 		project := fstest.MapFS{}
 		for i, p := range strings.SplitN(paths, "\n", 3) {
-			if !fs.ValidPath(p) || p == "." || strings.Contains(p, "\\") {
+			// `.` in an -exclude pattern doesn't match a newline.
+			if !fs.ValidPath(p) || p == "." || strings.ContainsAny(p, "\\\n") {
 				return
 			}
 			project[p] = &fstest.MapFile{Data: [][]byte{a, b, c}[i]}

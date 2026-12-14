@@ -319,23 +319,29 @@ func hasFile(project fs.FS, dir, name string) bool {
 }
 
 // CompileExcludes compiles patterns for slash-separated paths relative to the
-// project. Each must match a whole path, like Python's re.fullmatch.
+// project. Each must match a whole path, like Python's re.fullmatch (see
+// isExcluded).
 func CompileExcludes(patterns []string) ([]*regexp.Regexp, error) {
 	out := make([]*regexp.Regexp, len(patterns))
 	for i, p := range patterns {
-		// Alone first: wrapped, an unbalanced pattern such as `a)|(b` would
-		// compile, and match where it shouldn't.
-		if _, err := regexp.Compile(p); err != nil {
+		// Not wrapped in ^(?:...)$: an unbalanced pattern such as `a)|(b`
+		// compiles once wrapped and then matches where it shouldn't, and
+		// `\Q` quotes the closing text.
+		re, err := regexp.Compile(p)
+		if err != nil {
 			return nil, err
 		}
-		out[i] = regexp.MustCompile(`^(?:` + p + `)$`)
+		re.Longest()
+		out[i] = re
 	}
 	return out, nil
 }
 
+// isExcluded reports whether a pattern matches all of p. Some match does
+// exactly when the leftmost-longest one starts at 0 and ends at len(p).
 func isExcluded(p string, excluded []*regexp.Regexp) bool {
 	for _, re := range excluded {
-		if re.MatchString(p) {
+		if loc := re.FindStringIndex(p); loc != nil && loc[0] == 0 && loc[1] == len(p) {
 			return true
 		}
 	}
