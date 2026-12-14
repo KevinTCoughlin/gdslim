@@ -1,15 +1,16 @@
 {
  "AcceptDialog": ["Button"],
- "ColorPresetButton": ["LineEdit", "MenuButton", "PopupMenu"],
+ "ColorPicker": ["LineEdit", "MenuButton", "PopupMenu"],
+ "ConfirmationDialog": ["Button"],
  "FileDialog": ["Button", "ConfirmationDialog", "LineEdit", "OptionButton", "Tree"],
- "GraphEditFilter": ["Button", "GraphFrame", "GraphNode", "HScrollBar", "SpinBox", "VScrollBar"],
+ "GraphEdit": ["Button", "GraphFrame", "GraphNode", "HScrollBar", "SpinBox", "VScrollBar"],
  "LineEdit": ["PopupMenu"],
  "MenuBar": ["PopupMenu"],
  "MenuButton": ["PopupMenu"],
  "OptionButton": ["PopupMenu"],
  "RichTextLabel": ["PopupMenu", "RegEx"],
- "SpinBoxLineEdit": ["LineEdit"],
+ "SpinBox": ["LineEdit"],
  "TabContainer": ["Button", "TabBar"],
  "TextEdit": ["HScrollBar", "PopupMenu", "Timer", "VScrollBar"],
- "TreeItem": ["HScrollBar", "HSlider", "LineEdit", "Popup", "TextEdit", "Timer", "VScrollBar"]
+ "Tree": ["HScrollBar", "HSlider", "LineEdit", "Popup", "TextEdit", "Timer", "VScrollBar"]
 }

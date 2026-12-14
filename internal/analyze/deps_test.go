@@ -8,20 +8,27 @@ import (
 	"testing/fstest"
 )
 
-func TestDependencyCalls(t *testing.T) {
+func TestBoundDependencies(t *testing.T) {
 	tests := []struct {
 		name, in string
-		want     []string
+		want     map[string][]string
 	}{
-		{"calls", `ADD_CLASS_DEPENDENCY("PopupMenu");` + "\n" + `ADD_CLASS_DEPENDENCY("Tree");`, []string{"PopupMenu", "Tree"}},
-		{"space inside", `ADD_CLASS_DEPENDENCY( "Tree" )`, nil},
-		{"no quotes", `ADD_CLASS_DEPENDENCY(Tree)`, nil},
-		{"invalid bytes are dropped", "ADD_CLASS_DEPENDENCY(\"Tr\xffee\")", []string{"Tree"}},
+		{"calls", `void OptionButton::_bind_methods() { ADD_CLASS_DEPENDENCY("PopupMenu"); ADD_CLASS_DEPENDENCY("Tree"); }`,
+			map[string][]string{"OptionButton": {"PopupMenu", "Tree"}}},
+		// dialogs.cpp: one file, two classes, each with its own calls.
+		{"nearest bind wins", `void AcceptDialog::_bind_methods() { ADD_CLASS_DEPENDENCY("Button"); }
+void AcceptDialog::other() {}
+void ConfirmationDialog::_bind_methods() { ADD_CLASS_DEPENDENCY("LineEdit"); }`,
+			map[string][]string{"AcceptDialog": {"Button"}, "ConfirmationDialog": {"LineEdit"}}},
+		{"no bind before the call", `ADD_CLASS_DEPENDENCY("Tree"); void Tree::_bind_methods() {}`, map[string][]string{"": {"Tree"}}},
+		{"space inside", `ADD_CLASS_DEPENDENCY( "Tree" )`, map[string][]string{}},
+		{"no quotes", `ADD_CLASS_DEPENDENCY(Tree)`, map[string][]string{}},
+		{"invalid bytes are dropped", "X::_bind_methods() { ADD_CLASS_DEPENDENCY(\"Tr\xffee\")", map[string][]string{"X": {"Tree"}}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := DependencyCalls([]byte(tc.in)); !slices.Equal(got, tc.want) {
-				t.Errorf("DependencyCalls(%q) = %q, want %q", tc.in, got, tc.want)
+			if got := BoundDependencies([]byte(tc.in)); !maps.EqualFunc(got, tc.want, slices.Equal[[]string]) {
+				t.Errorf("BoundDependencies(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
 	}
@@ -49,22 +56,25 @@ func TestFirstClassDecl(t *testing.T) {
 
 func TestClassDependencies(t *testing.T) {
 	src := fstest.MapFS{
-		// The header names the class; calls are merged, sorted and deduplicated.
-		"scene/gui/tree.h":   {Data: []byte("GDCLASS(Tree, Control);")},
-		"scene/gui/tree.cpp": {Data: []byte(`ADD_CLASS_DEPENDENCY("VScrollBar"); ADD_CLASS_DEPENDENCY("HScrollBar"); ADD_CLASS_DEPENDENCY("VScrollBar");`)},
-		// No header: the .cpp names the class itself.
+		// tree.h declares TreeItem first; the calls are Tree's, from its
+		// _bind_methods. Calls are merged, sorted and deduplicated.
+		"scene/gui/tree.h":   {Data: []byte("GDCLASS(TreeItem, Object); GDCLASS(Tree, Control);")},
+		"scene/gui/tree.cpp": {Data: []byte(`void Tree::_bind_methods() { ADD_CLASS_DEPENDENCY("VScrollBar"); ADD_CLASS_DEPENDENCY("HScrollBar"); ADD_CLASS_DEPENDENCY("VScrollBar"); }`)},
+		// Outside any _bind_methods: the header's first class, else the .cpp's.
 		"scene/gui/solo.cpp": {Data: []byte(`GDCLASS(Solo, Control); ADD_CLASS_DEPENDENCY("Label");`)},
-		// A header without GDCLASS hides the .cpp's own declaration, as in the spike.
+		"scene/gui/pair.h":   {Data: []byte("GDCLASS(Pair, Control);")},
+		"scene/gui/pair.cpp": {Data: []byte(`ADD_CLASS_DEPENDENCY("Label");`)},
+		// No class to give it to.
 		"scene/gui/odd.h":   {Data: []byte("// nothing")},
 		"scene/gui/odd.cpp": {Data: []byte(`GDCLASS(Odd, Control); ADD_CLASS_DEPENDENCY("Label");`)},
 		// Not C++ source.
-		"doc/notes.md": {Data: []byte(`GDCLASS(Doc, Node); ADD_CLASS_DEPENDENCY("Label");`)},
+		"doc/notes.md": {Data: []byte(`void Doc::_bind_methods() { ADD_CLASS_DEPENDENCY("Label"); }`)},
 	}
 	got, err := ClassDependencies(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][]string{"Tree": {"HScrollBar", "VScrollBar"}, "Solo": {"Label"}}
+	want := map[string][]string{"Tree": {"HScrollBar", "VScrollBar"}, "Solo": {"Label"}, "Pair": {"Label"}}
 	if !maps.EqualFunc(got, want, slices.Equal[[]string]) {
 		t.Errorf("ClassDependencies = %v, want %v", got, want)
 	}
@@ -78,19 +88,26 @@ func TestHeaderFor(t *testing.T) {
 	}
 }
 
-func FuzzDependencyCalls(f *testing.F) {
-	for _, s := range []string{`ADD_CLASS_DEPENDENCY("Tree")`, "ADD_CLASS_DEPENDENCY(\"T\xffree\")", `ADD_CLASS_DEPENDENCY("")`} {
+func FuzzBoundDependencies(f *testing.F) {
+	for _, s := range []string{`A::_bind_methods() { ADD_CLASS_DEPENDENCY("Tree") } B::_bind_methods(`, "ADD_CLASS_DEPENDENCY(\"T\xffree\")", `ADD_CLASS_DEPENDENCY("")`} {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		text := strings.ToValidUTF8(string(data), "")
-		for _, name := range DependencyCalls(data) {
-			if name == "" || strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != "" {
-				t.Fatalf("%q is not a class name", name)
+		total := 0
+		for owner, names := range BoundDependencies(data) {
+			if owner != "" && !strings.Contains(text, owner+"::_bind_methods(") {
+				t.Fatalf("owner %q has no _bind_methods in %q", owner, text)
 			}
-			if !strings.Contains(text, `ADD_CLASS_DEPENDENCY("`+name+`")`) {
-				t.Fatalf("%q is not a call in %q", name, text)
+			for _, name := range names {
+				if !identifier.MatchString("_"+name) || !strings.Contains(text, `ADD_CLASS_DEPENDENCY("`+name+`")`) {
+					t.Fatalf("%q is not a call in %q", name, text)
+				}
 			}
+			total += len(names)
+		}
+		if want := strings.Count(text, `ADD_CLASS_DEPENDENCY("`); total > want {
+			t.Fatalf("%d calls from %d call sites", total, want)
 		}
 	})
 }

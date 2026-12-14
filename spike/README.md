@@ -82,5 +82,9 @@ python3 -I scripts/gen_build_profile.py project results/classdb-4.8.json godot-s
 ```
 
 The build options in `results/*.gdbuild` were set by hand for this project.
+The measured profiles in `results/*.gdbuild` predate a fix to how
+`ADD_CLASS_DEPENDENCY` calls are attributed (Tree's went to TreeItem, the
+first class in `tree.h`): they disable `Slider`, which the corrected rules keep
+because `FileDialog` needs `Tree` and `Tree` needs `HSlider`. Same count, 187.
 The editor's option rules (`get_build_option_classes`/`_settings`) are not
 implemented yet.
