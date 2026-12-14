@@ -47,46 +47,73 @@ func DisabledClasses(used map[string]struct{}, db ClassDB, deps map[string][]str
 
 // KeptClasses returns the classes rules 1 and 2 of DisabledClasses keep.
 func KeptClasses(used map[string]struct{}, db ClassDB, deps map[string][]string) map[string]bool {
+	keep := map[string]bool{}
+	for name := range KeepReasons(used, db, deps) {
+		keep[name] = true
+	}
+	return keep
+}
+
+// Why is why a build keeps a class. How is "used" (the project names it),
+// "always" (the editor keeps it whatever the project uses), "ancestor" (Of
+// inherits from it) or "dependency" (Of depends on it).
+type Why struct {
+	How string
+	Of  string
+}
+
+// KeepReasons returns the classes KeptClasses does, each with the shortest
+// reason: a breadth-first walk from the used classes, then the always-kept
+// ones, to each class's parent and declared dependencies.
+func KeepReasons(used map[string]struct{}, db ClassDB, deps map[string][]string) map[string]Why {
 	children := map[string][]string{}
 	for name, c := range db {
 		children[c.Parent] = append(children[c.Parent], name)
 	}
-
-	var todo []string
+	reasons := map[string]Why{}
+	var queue []string
+	visit := func(name string, why Why) {
+		if _, ok := db[name]; !ok {
+			return
+		}
+		if _, ok := reasons[name]; !ok {
+			reasons[name] = why
+			queue = append(queue, name)
+		}
+	}
+	names := make([]string, 0, len(used))
 	for name := range used {
-		todo = append(todo, name)
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		visit(name, Why{How: "used"})
 	}
 	seen := map[string]bool{}
 	for _, root := range alwaysKept {
-		todo = append(todo, root)
+		visit(root, Why{How: "always"})
+		// Every descendant, even below a class already kept as used. seen
+		// stops a loop in a malformed tree.
 		for stack := []string{root}; len(stack) > 0; {
-			kids := children[stack[len(stack)-1]]
+			kids := slices.Sorted(slices.Values(children[stack[len(stack)-1]]))
 			stack = stack[:len(stack)-1]
 			for _, k := range kids {
 				if !seen[k] {
 					seen[k] = true
 					stack = append(stack, k)
-					todo = append(todo, k)
+					visit(k, Why{How: "always"})
 				}
 			}
 		}
 	}
-
-	keep := map[string]bool{}
-	for len(todo) > 0 {
-		name := todo[len(todo)-1]
-		todo = todo[:len(todo)-1]
-		for name != "" && !keep[name] {
-			c, ok := db[name]
-			if !ok {
-				break
-			}
-			keep[name] = true
-			todo = append(todo, deps[name]...)
-			name = c.Parent
+	for i := 0; i < len(queue); i++ {
+		name := queue[i]
+		visit(db[name].Parent, Why{How: "ancestor", Of: name})
+		for _, d := range deps[name] {
+			visit(d, Why{How: "dependency", Of: name})
 		}
 	}
-	return keep
+	return reasons
 }
 
 func disabledClasses(keep map[string]bool, db ClassDB) []string {

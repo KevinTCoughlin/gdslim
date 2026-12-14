@@ -26,13 +26,30 @@ var rsrcToken = regexp.MustCompile(`[A-Z][A-Za-z0-9_]{2,}`)
 // resource, .import or project file. `type` must start a word: `script_type`
 // does not count.
 func TypeDeclarations(text []byte) []string {
-	s := decodeLossy(text)
+	return names(typeDeclarations(decodeLossy(text)))
+}
+
+// span is a name found in text, and the byte offset it starts at.
+type span struct {
+	name string
+	at   int
+}
+
+func names(spans []span) []string {
+	out := make([]string, len(spans))
+	for i, sp := range spans {
+		out[i] = sp.name
+	}
+	return out
+}
+
+func typeDeclarations(s string) []span {
 	const key = `type="`
-	var names []string
+	var found []span
 	for i := 0; ; {
 		j := strings.Index(s[i:], key)
 		if j < 0 {
-			return names
+			return found
 		}
 		start := i + j
 		i = start + len(key)
@@ -44,7 +61,7 @@ func TypeDeclarations(text []byte) []string {
 			end++
 		}
 		if end > i && end < len(s) && s[end] == '"' {
-			names = append(names, s[i:end])
+			found = append(found, span{s[i:end], i})
 			i = end + 1
 		}
 	}
@@ -55,8 +72,11 @@ func TypeDeclarations(text []byte) []string {
 // uppercase letter. GDScript identifiers may contain other letters; one that
 // does is a different name, so it is skipped whole.
 func ScriptIdentifiers(text []byte) []string {
-	s := decodeLossy(text)
-	var names []string
+	return names(scriptIdentifiers(decodeLossy(text)))
+}
+
+func scriptIdentifiers(s string) []span {
+	var found []span
 	for i := 0; i < len(s); {
 		r, n := utf8.DecodeRuneInString(s[i:])
 		if !isWordRune(r) {
@@ -73,10 +93,10 @@ func ScriptIdentifiers(text []byte) []string {
 			i += n
 		}
 		if ascii && s[start] >= 'A' && s[start] <= 'Z' {
-			names = append(names, s[start:i])
+			found = append(found, span{s[start:i], start})
 		}
 	}
-	return names
+	return found
 }
 
 // RSRCTokens returns the runs in a binary resource that could be class names.
@@ -98,12 +118,53 @@ func RSRCTokens(data []byte) []string {
 // resources, which are mostly not classes. Declared types are kept as written.
 // excluded holds the paths the export leaves out, from CompileExcludes.
 func UsedClasses(project fs.FS, isClass func(string) bool, excluded []*regexp.Regexp) (map[string]struct{}, error) {
-	used := map[string]struct{}{}
-	add := func(names []string, filter bool) {
-		for _, n := range names {
-			if !filter || isClass(n) {
-				used[n] = struct{}{}
+	sources, err := ClassSources(project, isClass, excluded)
+	used := make(map[string]struct{}, len(sources))
+	for name := range sources {
+		used[name] = struct{}{}
+	}
+	return used, err
+}
+
+// Source is a place a project names a class.
+type Source struct {
+	Path string `json:"path"`
+	// Line counts from 1. 0 is the file as a whole: its own resource type, or
+	// a binary resource.
+	Line int `json:"line,omitempty"`
+}
+
+// rank orders places to show a developer: a line of the project's own text,
+// then a whole file, then the editor's .godot cache.
+func (s Source) rank() int {
+	switch {
+	case strings.HasPrefix(s.Path, ".godot/"):
+		return 2
+	case s.Line == 0:
+		return 1
+	}
+	return 0
+}
+
+// ClassSources returns the classes UsedClasses does, each with the place a
+// report should point at: the best ranked, and of those the first in path
+// order, then line order.
+func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.Regexp) (map[string]Source, error) {
+	sources := map[string]Source{}
+	add1 := func(name string, at Source) {
+		if old, ok := sources[name]; !ok || at.rank() < old.rank() {
+			sources[name] = at
+		}
+	}
+	add := func(p, text string, found []span, filter bool) {
+		line, from := 1, 0
+		for _, sp := range found {
+			if filter && !isClass(sp.name) {
+				continue
 			}
+			line += strings.Count(text[from:sp.at], "\n")
+			from = sp.at
+			add1(sp.name, Source{p, line})
 		}
 	}
 	err := fs.WalkDir(project, ".", func(p string, d fs.DirEntry, err error) error {
@@ -119,24 +180,31 @@ func UsedClasses(project fs.FS, isClass func(string) bool, excluded []*regexp.Re
 		}
 		// Imported files in .godot/imported, and importer output next to its
 		// source, are binary resources.
-		add(RSRCTokens(data), true)
+		for _, name := range RSRCTokens(data) {
+			if isClass(name) {
+				add1(name, Source{Path: p})
+			}
+		}
 		if strings.HasPrefix(p, ".godot/") {
 			return nil
 		}
 		// Each file's own resource type counts too, as in the editor.
 		switch suffix(p) {
 		case ".tscn":
-			used["PackedScene"] = struct{}{}
-			add(TypeDeclarations(data), false)
+			add1("PackedScene", Source{Path: p})
+			text := decodeLossy(data)
+			add(p, text, typeDeclarations(text), false)
 		case ".tres", ".import", ".godot":
-			add(TypeDeclarations(data), false)
+			text := decodeLossy(data)
+			add(p, text, typeDeclarations(text), false)
 		case ".gd":
-			used["GDScript"] = struct{}{}
-			add(ScriptIdentifiers(data), true)
+			add1("GDScript", Source{Path: p})
+			text := decodeLossy(data)
+			add(p, text, scriptIdentifiers(text), true)
 		}
 		return nil
 	})
-	return used, err
+	return sources, err
 }
 
 // CompileExcludes compiles patterns for slash-separated paths relative to the
