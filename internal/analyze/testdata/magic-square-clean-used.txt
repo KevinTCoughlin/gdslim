@@ -1,0 +1,6 @@
+Button CenterContainer CompressedTexture2D Control DirAccess FileAccess
+GDScript GridContainer HBoxContainer HFlowContainer HSeparator InputEvent
+InputEventKey JSON Label LineEdit MarginContainer Node OptimizedTranslation
+OptionButton PackedScene PanelContainer RandomNumberGenerator RefCounted
+Resource Script StyleBoxFlat Theme Time Translation TranslationServer
+VBoxContainer

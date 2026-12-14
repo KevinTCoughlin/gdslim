@@ -42,6 +42,11 @@ var alwaysKept = []string{"Font", "InputEvent", "ShaderInclude", "StyleBox", "Wi
 //
 // Names that are not in db are ignored.
 func DisabledClasses(used map[string]struct{}, db ClassDB, deps map[string][]string) []string {
+	return disabledClasses(KeptClasses(used, db, deps), db)
+}
+
+// KeptClasses returns the classes rules 1 and 2 of DisabledClasses keep.
+func KeptClasses(used map[string]struct{}, db ClassDB, deps map[string][]string) map[string]bool {
 	children := map[string][]string{}
 	for name, c := range db {
 		children[c.Parent] = append(children[c.Parent], name)
@@ -81,7 +86,10 @@ func DisabledClasses(used map[string]struct{}, db ClassDB, deps map[string][]str
 			name = c.Parent
 		}
 	}
+	return keep
+}
 
+func disabledClasses(keep map[string]bool, db ClassDB) []string {
 	var disabled []string
 	for name, c := range db {
 		if c.Core && !keep[name] && (c.Parent == "" || keep[c.Parent]) &&
