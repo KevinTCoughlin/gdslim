@@ -3,7 +3,10 @@ package analyze
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/kevintcoughlin/gdslim/internal/godotdata"
 )
@@ -119,4 +122,35 @@ func loadBuildOptions(version string) (BuildOptions, error) {
 		return BuildOptions{}, fmt.Errorf("build option table for Godot %s: %w", version, err)
 	}
 	return options, nil
+}
+
+// BuildDependencies returns the build options the project's imported files
+// ask for, as Godot's importers' get_build_dependencies do. In Godot 4.8 only
+// fonts do: one imported as a multichannel signed distance field needs
+// module_msdfgen_enabled. excluded paths and hidden folders are skipped.
+func BuildDependencies(project fs.FS, excluded []*regexp.Regexp) (map[string]bool, error) {
+	deps := map[string]bool{}
+	err := fs.WalkDir(project, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && p != "." && strings.HasPrefix(d.Name(), ".") {
+			return fs.SkipDir
+		}
+		source, ok := strings.CutSuffix(p, ".import")
+		if !d.Type().IsRegular() || !ok || isExcluded(source, excluded) {
+			return nil
+		}
+		text, err := fs.ReadFile(project, p)
+		if err != nil {
+			return err
+		}
+		v := ConfigValues(text)
+		if settingValue(v["remap/importer"]) == "font_data_dynamic" &&
+			settingValue(v["params/multichannel_signed_distance_field"]) == true {
+			deps["module_msdfgen_enabled"] = true
+		}
+		return nil
+	})
+	return deps, err
 }

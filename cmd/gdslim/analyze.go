@@ -29,10 +29,11 @@ func (r *repeated) Set(v string) error { *r = append(*r, v); return nil }
 
 // analyzeReport is the JSON gdslim analyze prints.
 type analyzeReport struct {
-	GodotVersion    string   `json:"godot_version"`
-	Profile         string   `json:"profile"`
-	UsedClasses     []string `json:"used_classes"`
-	DisabledClasses []string `json:"disabled_classes"`
+	GodotVersion    string          `json:"godot_version"`
+	Profile         string          `json:"profile"`
+	UsedClasses     []string        `json:"used_classes"`
+	DisabledClasses []string        `json:"disabled_classes"`
+	BuildOptions    map[string]bool `json:"build_options"`
 }
 
 func runAnalyze(args []string, stdout, stderr io.Writer) int {
@@ -80,7 +81,7 @@ func analyzeProject(dir, version string, excluded []*regexp.Regexp, out string, 
 	if err != nil {
 		return err
 	}
-	profile, err := analyze.NewBuildProfile(result.DisabledClasses).Marshal()
+	profile, err := analyze.NewBuildProfile(result.DisabledClasses, result.BuildOptions).Marshal()
 	if err != nil {
 		return err
 	}
@@ -92,12 +93,13 @@ func analyzeProject(dir, version string, excluded []*regexp.Regexp, out string, 
 		Profile:         out,
 		UsedClasses:     result.UsedClasses,
 		DisabledClasses: result.DisabledClasses,
+		BuildOptions:    result.BuildOptions,
 	}, "", "  ")
 	if err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "%s\n", report)
-	_, _ = fmt.Fprintf(stderr, "Godot %s: %d engine classes used, %d disabled; wrote %s\n",
-		result.GodotVersion, len(result.UsedClasses), len(result.DisabledClasses), out)
+	_, _ = fmt.Fprintf(stderr, "Godot %s: %d engine classes used, %d disabled, %d build options set; wrote %s\n",
+		result.GodotVersion, len(result.UsedClasses), len(result.DisabledClasses), len(result.BuildOptions), out)
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // toyOptions follows the shape of Godot's table: dependencies always refer
@@ -73,6 +74,35 @@ func TestDisabledBuildOptions(t *testing.T) {
 		got := toyOptions.Disabled(kept, ConfigValues([]byte(tc.settings)), tc.buildDeps)
 		if !maps.Equal(got, tc.want) {
 			t.Errorf("%s:\n got %v\nwant %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestBuildDependencies(t *testing.T) {
+	msdf := "[remap]\nimporter=\"font_data_dynamic\"\ntype=\"FontFile\"\n[params]\nmultichannel_signed_distance_field=true\n"
+	plain := "[remap]\nimporter=\"font_data_dynamic\"\n[params]\nmultichannel_signed_distance_field=false\n"
+	for _, tc := range []struct {
+		name    string
+		project fstest.MapFS
+		exclude []string
+		want    map[string]bool
+	}{
+		{"no fonts", fstest.MapFS{"icon.svg.import": {Data: []byte("[remap]\nimporter=\"texture\"\n")}}, nil, map[string]bool{}},
+		{"plain font", fstest.MapFS{"ui/font.ttf.import": {Data: []byte(plain)}}, nil, map[string]bool{}},
+		{"MSDF font", fstest.MapFS{"ui/font.ttf.import": {Data: []byte(msdf)}}, nil,
+			map[string]bool{"module_msdfgen_enabled": true}},
+		{"MSDF setting under another importer", fstest.MapFS{"a.png.import": {Data: []byte(
+			"[remap]\nimporter=\"texture\"\n[params]\nmultichannel_signed_distance_field=true\n")}}, nil, map[string]bool{}},
+		{"excluded font", fstest.MapFS{"tests/font.ttf.import": {Data: []byte(msdf)}}, []string{"tests/.*"}, map[string]bool{}},
+		{"hidden folder", fstest.MapFS{".godot/font.ttf.import": {Data: []byte(msdf)}}, nil, map[string]bool{}},
+	} {
+		excluded, err := CompileExcludes(tc.exclude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := BuildDependencies(tc.project, excluded)
+		if err != nil || !maps.Equal(got, tc.want) {
+			t.Errorf("%s: BuildDependencies = %v, %v; want %v", tc.name, got, err, tc.want)
 		}
 	}
 }

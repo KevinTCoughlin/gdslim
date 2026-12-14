@@ -40,6 +40,8 @@ type Result struct {
 	UsedClasses []string
 	// DisabledClasses are the classes the build profile disables, sorted.
 	DisabledClasses []string
+	// BuildOptions are the build options the profile sets, with their values.
+	BuildOptions map[string]bool
 }
 
 // Analyze scans a project and computes its build profile with the given Godot
@@ -50,7 +52,19 @@ func Analyze(project fs.FS, version string, excluded []*regexp.Regexp) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
+	options, err := loadBuildOptions(version)
+	if err != nil {
+		return Result{}, err
+	}
+	projectGodot, err := fs.ReadFile(project, "project.godot")
+	if err != nil {
+		return Result{}, err
+	}
 	used, err := UsedClasses(project, func(name string) bool { _, ok := db[name]; return ok }, excluded)
+	if err != nil {
+		return Result{}, err
+	}
+	buildDeps, err := BuildDependencies(project, excluded)
 	if err != nil {
 		return Result{}, err
 	}
@@ -61,7 +75,13 @@ func Analyze(project fs.FS, version string, excluded []*regexp.Regexp) (Result, 
 		}
 	}
 	slices.Sort(names)
-	return Result{GodotVersion: version, UsedClasses: names, DisabledClasses: DisabledClasses(used, db, deps)}, nil
+	keep := KeptClasses(used, db, deps)
+	return Result{
+		GodotVersion:    version,
+		UsedClasses:     names,
+		DisabledClasses: disabledClasses(keep, db),
+		BuildOptions:    options.Disabled(keep, ConfigValues(projectGodot), buildDeps),
+	}, nil
 }
 
 func loadVersion(version string) (ClassDB, map[string][]string, error) {
