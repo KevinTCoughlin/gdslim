@@ -1,0 +1,11 @@
+{
+  "label": "stock-unthrottled",
+  "mbps": 1000,
+  "latencyMs": 0,
+  "transferredBytes": 8308584,
+  "readyMs": 604,
+  "errors": [
+    "WARNING: 2D MSAA is not yet supported for GLES3.",
+    "   at: render_target_set_msaa (drivers/gles3/storage/texture_storage.cpp:3949)"
+  ]
+}

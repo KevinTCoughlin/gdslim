@@ -1,0 +1,11 @@
+{
+  "name": "gdslim-spike",
+  "version": "0.0.0",
+  "description": "Spike: measure and verify slimmed Godot web exports",
+  "license": "MIT",
+  "type": "module",
+  "devDependencies": {
+    "playwright-core": "1.66.0"
+  },
+  "private": true
+}

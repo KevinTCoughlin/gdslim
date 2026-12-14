@@ -1,0 +1,317 @@
+{
+  "out/stock": {
+    "files": [
+      {
+        "file": "index.apple-touch-icon.png",
+        "raw": 9426,
+        "gzip": 8949,
+        "brotli": 9101
+      },
+      {
+        "file": "index.audio.position.worklet.js",
+        "raw": 2968,
+        "gzip": 1144,
+        "brotli": 875
+      },
+      {
+        "file": "index.audio.worklet.js",
+        "raw": 7298,
+        "gzip": 2194,
+        "brotli": 1821
+      },
+      {
+        "file": "index.html",
+        "raw": 5443,
+        "gzip": 2189,
+        "brotli": 1666
+      },
+      {
+        "file": "index.icon.png",
+        "raw": 2140,
+        "gzip": 2023,
+        "brotli": 1983
+      },
+      {
+        "file": "index.js",
+        "raw": 282807,
+        "gzip": 69929,
+        "brotli": 61102
+      },
+      {
+        "file": "index.pck",
+        "raw": 1522224,
+        "gzip": 1433539,
+        "brotli": 1410886
+      },
+      {
+        "file": "index.png",
+        "raw": 21443,
+        "gzip": 19328,
+        "brotli": 19367
+      },
+      {
+        "file": "index.wasm",
+        "raw": 32012415,
+        "gzip": 9519862,
+        "brotli": 6674631
+      }
+    ],
+    "total": {
+      "raw": 33866164,
+      "gzip": 11059157,
+      "brotli": 8181432
+    }
+  },
+  "out/filtered": {
+    "files": [
+      {
+        "file": "index.apple-touch-icon.png",
+        "raw": 9426,
+        "gzip": 8949,
+        "brotli": 9101
+      },
+      {
+        "file": "index.audio.position.worklet.js",
+        "raw": 2968,
+        "gzip": 1144,
+        "brotli": 875
+      },
+      {
+        "file": "index.audio.worklet.js",
+        "raw": 7298,
+        "gzip": 2194,
+        "brotli": 1821
+      },
+      {
+        "file": "index.html",
+        "raw": 5441,
+        "gzip": 2189,
+        "brotli": 1662
+      },
+      {
+        "file": "index.icon.png",
+        "raw": 2140,
+        "gzip": 2023,
+        "brotli": 1983
+      },
+      {
+        "file": "index.js",
+        "raw": 282807,
+        "gzip": 69929,
+        "brotli": 61102
+      },
+      {
+        "file": "index.pck",
+        "raw": 46968,
+        "gzip": 32659,
+        "brotli": 31227
+      },
+      {
+        "file": "index.png",
+        "raw": 21443,
+        "gzip": 19328,
+        "brotli": 19367
+      },
+      {
+        "file": "index.wasm",
+        "raw": 32012415,
+        "gzip": 9519862,
+        "brotli": 6674631
+      }
+    ],
+    "total": {
+      "raw": 32390906,
+      "gzip": 9658277,
+      "brotli": 6801769
+    }
+  },
+  "out/profile": {
+    "files": [
+      {
+        "file": "index.apple-touch-icon.png",
+        "raw": 9426,
+        "gzip": 8949,
+        "brotli": 9101
+      },
+      {
+        "file": "index.audio.position.worklet.js",
+        "raw": 2968,
+        "gzip": 1144,
+        "brotli": 875
+      },
+      {
+        "file": "index.audio.worklet.js",
+        "raw": 7298,
+        "gzip": 2194,
+        "brotli": 1821
+      },
+      {
+        "file": "index.html",
+        "raw": 5441,
+        "gzip": 2190,
+        "brotli": 1699
+      },
+      {
+        "file": "index.icon.png",
+        "raw": 2140,
+        "gzip": 2023,
+        "brotli": 1983
+      },
+      {
+        "file": "index.js",
+        "raw": 260642,
+        "gzip": 64865,
+        "brotli": 56843
+      },
+      {
+        "file": "index.pck",
+        "raw": 46968,
+        "gzip": 32659,
+        "brotli": 31227
+      },
+      {
+        "file": "index.png",
+        "raw": 21443,
+        "gzip": 19328,
+        "brotli": 19367
+      },
+      {
+        "file": "index.wasm",
+        "raw": 17849511,
+        "gzip": 5499144,
+        "brotli": 3958563
+      }
+    ],
+    "total": {
+      "raw": 18205837,
+      "gzip": 5632496,
+      "brotli": 4081479
+    }
+  },
+  "out/aggressive": {
+    "files": [
+      {
+        "file": "index.apple-touch-icon.png",
+        "raw": 9426,
+        "gzip": 8949,
+        "brotli": 9101
+      },
+      {
+        "file": "index.audio.position.worklet.js",
+        "raw": 2968,
+        "gzip": 1144,
+        "brotli": 875
+      },
+      {
+        "file": "index.audio.worklet.js",
+        "raw": 7298,
+        "gzip": 2194,
+        "brotli": 1821
+      },
+      {
+        "file": "index.html",
+        "raw": 5441,
+        "gzip": 2189,
+        "brotli": 1667
+      },
+      {
+        "file": "index.icon.png",
+        "raw": 2140,
+        "gzip": 2023,
+        "brotli": 1983
+      },
+      {
+        "file": "index.js",
+        "raw": 247423,
+        "gzip": 62197,
+        "brotli": 54661
+      },
+      {
+        "file": "index.pck",
+        "raw": 46968,
+        "gzip": 32659,
+        "brotli": 31227
+      },
+      {
+        "file": "index.png",
+        "raw": 21443,
+        "gzip": 19328,
+        "brotli": 19367
+      },
+      {
+        "file": "index.wasm",
+        "raw": 13321092,
+        "gzip": 4293098,
+        "brotli": 3105875
+      }
+    ],
+    "total": {
+      "raw": 13664199,
+      "gzip": 4423781,
+      "brotli": 3226577
+    }
+  },
+  "out/aggressive-adv": {
+    "files": [
+      {
+        "file": "index.apple-touch-icon.png",
+        "raw": 9426,
+        "gzip": 8949,
+        "brotli": 9101
+      },
+      {
+        "file": "index.audio.position.worklet.js",
+        "raw": 2968,
+        "gzip": 1144,
+        "brotli": 875
+      },
+      {
+        "file": "index.audio.worklet.js",
+        "raw": 7298,
+        "gzip": 2194,
+        "brotli": 1821
+      },
+      {
+        "file": "index.html",
+        "raw": 5441,
+        "gzip": 2189,
+        "brotli": 1667
+      },
+      {
+        "file": "index.icon.png",
+        "raw": 2140,
+        "gzip": 2023,
+        "brotli": 1983
+      },
+      {
+        "file": "index.js",
+        "raw": 247423,
+        "gzip": 62197,
+        "brotli": 54679
+      },
+      {
+        "file": "index.pck",
+        "raw": 46968,
+        "gzip": 32659,
+        "brotli": 31227
+      },
+      {
+        "file": "index.png",
+        "raw": 21443,
+        "gzip": 19328,
+        "brotli": 19367
+      },
+      {
+        "file": "index.wasm",
+        "raw": 14818614,
+        "gzip": 4844362,
+        "brotli": 3531559
+      }
+    ],
+    "total": {
+      "raw": 15161721,
+      "gzip": 4975045,
+      "brotli": 3652279
+    }
+  }
+}

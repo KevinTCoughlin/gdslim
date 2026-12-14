@@ -1,0 +1,6 @@
+godot-src/
+emsdk/
+node_modules/
+project/
+out/
+templates/
