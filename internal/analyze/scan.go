@@ -7,9 +7,12 @@ package analyze
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -135,10 +138,10 @@ type Source struct {
 }
 
 // rank orders places to show a developer: a line of the project's own text,
-// then a whole file, then the editor's .godot cache.
-func (s Source) rank() int {
+// then a whole file, then an imported file in the project data folder.
+func (s Source) rank(dataDir string) int {
 	switch {
-	case strings.HasPrefix(s.Path, ".godot/"):
+	case strings.HasPrefix(s.Path, dataDir+"/"):
 		return 2
 	case s.Line == 0:
 		return 1
@@ -149,10 +152,16 @@ func (s Source) rank() int {
 // ClassSources returns the classes UsedClasses does, each with the place a
 // report should point at: the best ranked, and of those the first in path
 // order, then line order.
+//
+// It reads the files the editor would (see walkProject), and of the project
+// data folder (.godot) only the imported files of the sources it reads, as
+// their .import files name them. The rest of .godot is the editor's and the
+// export's caches, which also hold files the export leaves out.
 func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.Regexp) (map[string]Source, error) {
+	dataDir := projectDataDir(project)
 	sources := map[string]Source{}
 	add1 := func(name string, at Source) {
-		if old, ok := sources[name]; !ok || at.rank() < old.rank() {
+		if old, ok := sources[name]; !ok || at.rank(dataDir) < old.rank(dataDir) {
 			sources[name] = at
 		}
 	}
@@ -167,34 +176,34 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 			add1(sp.name, Source{p, line})
 		}
 	}
-	err := fs.WalkDir(project, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.Type().IsRegular() || p == "." || isExcluded(p, excluded) {
-			return nil
-		}
-		data, err := fs.ReadFile(project, p)
-		if err != nil {
-			return err
-		}
-		// Imported files in .godot/imported, and importer output next to its
-		// source, are binary resources.
+	// Binary resources: imported files, and importer output next to its
+	// source, such as .translation files.
+	addBinary := func(p string, data []byte) {
 		for _, name := range RSRCTokens(data) {
 			if isClass(name) {
 				add1(name, Source{Path: p})
 			}
 		}
-		if strings.HasPrefix(p, ".godot/") {
-			return nil
+	}
+	imported := map[string]bool{}
+	err := walkProject(project, dataDir, excluded, func(p string) error {
+		data, err := fs.ReadFile(project, p)
+		if err != nil {
+			return err
 		}
+		addBinary(p, data)
 		// Each file's own resource type counts too, as in the editor.
 		switch suffix(p) {
 		case ".tscn":
 			add1("PackedScene", Source{Path: p})
 			text := decodeLossy(data)
 			add(p, text, typeDeclarations(text), false)
-		case ".tres", ".import", ".godot":
+		case ".import":
+			for _, f := range importedFiles(ConfigValues(data), dataDir) {
+				imported[f] = true
+			}
+			fallthrough
+		case ".tres", ".godot":
 			text := decodeLossy(data)
 			add(p, text, typeDeclarations(text), false)
 		case ".gd":
@@ -204,7 +213,108 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 		}
 		return nil
 	})
-	return sources, err
+	if err != nil {
+		return sources, err
+	}
+	// In path order, after the walk, so the first of equal rank wins.
+	for _, p := range slices.Sorted(maps.Keys(imported)) {
+		info, err := fs.Stat(project, p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // not imported yet
+		}
+		if err != nil {
+			return sources, err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := fs.ReadFile(project, p)
+		if err != nil {
+			return sources, err
+		}
+		addBinary(p, data)
+	}
+	return sources, nil
+}
+
+// importedFiles returns the files in the project data folder's imported/ an
+// .import file names: its [remap] path, one per feature (path.s3tc, ...), and
+// [deps] dest_files.
+func importedFiles(values map[string]string, dataDir string) []string {
+	var found []string
+	for name, value := range values {
+		if name != "remap/path" && !strings.HasPrefix(name, "remap/path.") && name != "deps/dest_files" {
+			continue
+		}
+		for i := 0; i < len(value); {
+			switch value[i] {
+			case ';':
+				i = skipComment(value, i)
+				continue
+			case '"':
+				s, end, ok := unquote(value, i)
+				if !ok {
+					i = len(value)
+					continue
+				}
+				i = end
+				rest, ok := strings.CutPrefix(s, "res://")
+				if !ok {
+					continue
+				}
+				if p := path.Clean(rest); strings.HasPrefix(p, dataDir+"/imported/") && fs.ValidPath(p) {
+					found = append(found, p)
+				}
+				continue
+			}
+			i++
+		}
+	}
+	return found
+}
+
+// projectDataDir is the folder the editor keeps its caches and imported files
+// in: .godot, or godot when project.godot sets
+// application/config/use_hidden_project_data_directory to false.
+func projectDataDir(project fs.FS) string {
+	text, err := fs.ReadFile(project, "project.godot")
+	if err == nil && settingValue(ConfigValues(text)["application/config/use_hidden_project_data_directory"]) == false {
+		return "godot"
+	}
+	return ".godot"
+}
+
+// walkProject calls visit with each file of the project the editor's file
+// system holds (EditorFileSystem::_scan_new_dir), in path order: it skips
+// hidden files and folders, the project data folder, and any folder that
+// holds a .gdignore file or another project. The export reads the same file
+// system, so it ships none of them. It also skips the paths the export leaves
+// out (excluded); an .import file goes with its source.
+func walkProject(project fs.FS, dataDir string, excluded []*regexp.Regexp, visit func(p string) error) error {
+	return fs.WalkDir(project, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == "." {
+			return nil
+		}
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") || p == dataDir || hasFile(project, p, ".gdignore") || hasFile(project, p, "project.godot") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		source, _ := strings.CutSuffix(p, ".import")
+		if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") || isExcluded(source, excluded) {
+			return nil
+		}
+		return visit(p)
+	})
+}
+
+func hasFile(project fs.FS, dir, name string) bool {
+	_, err := fs.Stat(project, dir+"/"+name)
+	return err == nil
 }
 
 // CompileExcludes compiles patterns for slash-separated paths relative to the

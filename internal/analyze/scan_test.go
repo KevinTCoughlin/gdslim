@@ -2,6 +2,7 @@ package analyze
 
 import (
 	"bytes"
+	"io/fs"
 	"maps"
 	"regexp"
 	"slices"
@@ -89,7 +90,7 @@ func TestUsedClasses(t *testing.T) {
 		"main.tscn":              {Data: []byte(`[node name="Main" type="Control"]`)},
 		"theme.tres":             {Data: []byte(`[gd_resource type="Theme" format=3]`)},
 		"main.gd":                {Data: []byte("extends Control\nvar t := Timer.new() # NotAClass")},
-		"icon.svg.import":        {Data: []byte(`type="CompressedTexture2D"`)},
+		"icon.svg.import":        {Data: []byte(`type="CompressedTexture2D"` + "\n[deps]\ndest_files=[\"res://.godot/imported/a.ctex\"]\n")},
 		".godot/imported/a.ctex": {Data: []byte("RSRC\x00Image\x00Unknown")},
 		".godot/editor/x.tscn":   {Data: []byte(`[node type="Tree"]`)},
 		"addons/gut/gut.gd":      {Data: []byte("extends Button")},
@@ -104,18 +105,116 @@ func TestUsedClasses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Control and Theme are declared types, kept without the class filter.
-	// Tree is only in .godot (text skipped there) and an excluded path; Tween
-	// only in a file named ".gd", which has no suffix.
+	// Control and Theme are declared types, kept without the class filter;
+	// Image is in icon.svg's imported file. Tree is only in .godot's editor
+	// cache and an excluded path; Tween only in a hidden file.
 	want := []string{"CompressedTexture2D", "Control", "GDScript", "Image", "PackedScene", "Theme", "Timer"}
 	if keys := sortedKeys(got); !slices.Equal(keys, want) {
 		t.Errorf("UsedClasses = %q, want %q", keys, want)
 	}
 }
 
+// Issue #13: of .godot, only the imported files of sources the export ships
+// count. An earlier export's converted scenes (.godot/exported), the editor's
+// file index and the imported files of excluded or deleted sources are caches
+// that hold classes the export leaves out.
+func TestUsedClassesReadsOnlyImportedFilesOfExportedSources(t *testing.T) {
+	classes := map[string]bool{"Button": true, "Image": true, "Node2D": true, "Sprite2D": true, "Timer": true,
+		"TextEdit": true, "AudioStreamWAV": true, "PortableCompressedTexture2D": true, "CompressedTexture2D": true}
+	imp := func(dest ...string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte("[remap]\nimporter=\"texture\"\npath.s3tc=\"res://" + dest[0] +
+			"\"\n\n[deps]\nsource_file=\"res://x\"\ndest_files=[" + `"res://` + strings.Join(dest, `", "res://`) + `"` + "]\n")}
+	}
+	project := fstest.MapFS{
+		"project.godot": {Data: []byte("config_version=5\n")},
+		"main.tscn":     {Data: []byte(`[node name="Main" type="Button"]`)},
+		// Shipped: its imported files count, for every feature.
+		"icon.png.import":                      imp(".godot/imported/icon.png-1.s3tc.ctex", ".godot/imported/icon.png-1.etc2.ctex"),
+		".godot/imported/icon.png-1.s3tc.ctex": {Data: []byte("RSRC\x00Image")},
+		".godot/imported/icon.png-1.etc2.ctex": {Data: []byte("RSRC\x00PortableCompressedTexture2D")},
+		// Excluded: its .import and imported file don't count.
+		"addons/gut/logo.png.import":             imp(".godot/imported/logo.png-2.ctex"),
+		".godot/imported/logo.png-2.ctex":        {Data: []byte("RSRC\x00Sprite2D")},
+		"addons/gut/GutLogo.tscn":                {Data: []byte(`[node type="Node2D"]`)},
+		".godot/exported/1/export-3-GutLogo.scn": {Data: []byte("RSRC\x00Node2D\x00Sprite2D\x00TextEdit")},
+		".godot/editor/filesystem_cache10":       {Data: []byte("RSRC\x00Node2D")},
+		// A deleted source leaves its imported file behind.
+		".godot/imported/old.wav-4.sample": {Data: []byte("RSRC\x00AudioStreamWAV")},
+		// Not imported yet, or a path outside imported/.
+		"sound.wav.import": imp(".godot/imported/sound.wav-5.sample", ".godot/imported/../exported/1/export-3-GutLogo.scn", "addons/gut/GutLogo.tscn"),
+	}
+	excluded, err := CompileExcludes([]string{`addons/gut/.*`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ClassSources(project, func(n string) bool { return classes[n] }, excluded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Source{
+		"Button":                      {"main.tscn", 1},
+		"PackedScene":                 {"main.tscn", 0},
+		"Image":                       {".godot/imported/icon.png-1.s3tc.ctex", 0},
+		"PortableCompressedTexture2D": {".godot/imported/icon.png-1.etc2.ctex", 0},
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("ClassSources = %v\nwant %v", got, want)
+	}
+}
+
+// The editor's file system, which the export reads too, leaves out hidden
+// files and folders, folders with a .gdignore file, and nested projects.
+func TestClassScanSkipsWhatTheEditorSkips(t *testing.T) {
+	classes := map[string]bool{"Button": true, "Timer": true}
+	msdf := []byte("[remap]\nimporter=\"font_data_dynamic\"\n[params]\nmultichannel_signed_distance_field=true\n")
+	project := fstest.MapFS{
+		"project.godot":              {Data: []byte("config_version=5\n")},
+		"main.tscn":                  {Data: []byte(`[node type="Button"]`)},
+		"docs/.gdignore":             {},
+		"docs/sample.tscn":           {Data: []byte(`[node type="Label"]`)},
+		"docs/font.ttf.import":       {Data: msdf},
+		"vendor/demo/project.godot":  {Data: []byte("config_version=5\n")},
+		"vendor/demo/demo.gd":        {Data: []byte("extends Timer")},
+		".github/x.tscn":             {Data: []byte(`[node type="Label"]`)},
+		"ui/.backup.tscn":            {Data: []byte(`[node type="Label"]`)},
+		"ui/.hidden/font.ttf.import": {Data: msdf},
+		"ui/.font.ttf.import":        {Data: msdf},
+	}
+	got, err := UsedClasses(project, func(n string) bool { return classes[n] }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys, want := sortedKeys(got), []string{"Button", "PackedScene"}; !slices.Equal(keys, want) {
+		t.Errorf("UsedClasses = %q, want %q", keys, want)
+	}
+	if deps, err := BuildDependencies(project, nil); err != nil || len(deps) != 0 {
+		t.Errorf("BuildDependencies = %v, %v; want none", deps, err)
+	}
+}
+
+// With application/config/use_hidden_project_data_directory=false the editor
+// keeps its caches in godot/, and that folder is read as .godot would be.
+func TestClassScanVisibleProjectDataFolder(t *testing.T) {
+	classes := map[string]bool{"Image": true, "Node2D": true}
+	project := fstest.MapFS{
+		"project.godot":                 {Data: []byte("[application]\nconfig/use_hidden_project_data_directory=false\n")},
+		"icon.png.import":               {Data: []byte("[deps]\ndest_files=[\"res://godot/imported/icon.ctex\"]\n")},
+		"godot/imported/icon.ctex":      {Data: []byte("RSRC\x00Image")},
+		"godot/exported/1/export-x.scn": {Data: []byte("RSRC\x00Node2D")},
+	}
+	got, err := ClassSources(project, func(n string) bool { return classes[n] }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]Source{"Image": {"godot/imported/icon.ctex", 0}}; !maps.Equal(got, want) {
+		t.Errorf("ClassSources = %v, want %v", got, want)
+	}
+}
+
 func TestClassSources(t *testing.T) {
 	classes := map[string]bool{"Button": true, "Timer": true, "Image": true, "Label": true}
 	project := fstest.MapFS{
+		"a.png.import":           {Data: []byte("[deps]\ndest_files=[\"res://.godot/imported/a.ctex\"]\n")},
 		".godot/imported/a.ctex": {Data: []byte("RSRC\x00Image\x00Button")},
 		"a.png.ctex":             {Data: []byte("RSRC\x00Image")},
 		"main.gd":                {Data: []byte("extends Control\n\n# a Timer\nvar t := Timer.new()\n")},
@@ -236,6 +335,76 @@ func FuzzRSRCTokens(f *testing.F) {
 			if !token.MatchString(name) || !utf8.ValidString(name) || !bytes.Contains(data, []byte(name)) {
 				t.Fatalf("bad token %q", name)
 			}
+		}
+	})
+}
+
+func FuzzClassSources(f *testing.F) {
+	f.Add("main.tscn\nicon.svg.import\n.godot/imported/icon.ctex",
+		[]byte("[gd_scene]\n[node name=\"A\" type=\"Control\"]\n"),
+		[]byte("[remap]\ntype=\"CompressedTexture2D\"\npath=\"res://.godot/imported/icon.ctex\"\n[deps]\ndest_files=[\"res://.godot/imported/icon.ctex\"]\n"),
+		[]byte("RSRC\x00Image\x00Node2D"))
+	f.Add("a.gd\nb.tres\nc.scn", []byte("extends Node\n# Timer\nvar x := Timer.new()\n"), []byte(`[gd_resource type="Theme"]`), []byte("RSRC\x00Sprite2D"))
+	f.Add("x.png.import\nx.png.import\n.godot/imported/x", []byte("path.s3tc=\"res://.godot/imported/x\" ; \"res://.godot/imported/y\"\n"), []byte{}, []byte("RSRCImage"))
+	excluded, err := CompileExcludes([]string{`ex/.*`})
+	if err != nil {
+		f.Fatal(err)
+	}
+	isClass := func(name string) bool { return len(name)%2 == 0 }
+	scan := func(t *testing.T, project fstest.MapFS) map[string]Source {
+		got, err := ClassSources(project, isClass, excluded)
+		if err != nil {
+			t.Fatalf("ClassSources: %v", err)
+		}
+		return got
+	}
+	f.Fuzz(func(t *testing.T, paths string, a, b, c []byte) {
+		project := fstest.MapFS{}
+		for i, p := range strings.SplitN(paths, "\n", 3) {
+			if !fs.ValidPath(p) || p == "." || strings.Contains(p, "\\") {
+				return
+			}
+			project[p] = &fstest.MapFile{Data: [][]byte{a, b, c}[i]}
+		}
+		// A path can't be both a file and a folder.
+		for p := range project {
+			for q := range project {
+				if strings.HasPrefix(q, p+"/") {
+					return
+				}
+			}
+		}
+		got := scan(t, project)
+		dataDir := projectDataDir(project)
+		for name, at := range got {
+			file, ok := project[at.Path]
+			if name == "" || !ok {
+				t.Fatalf("%q from %+v, not a file", name, at)
+			}
+			// A line names the class; a cached file is an imported one.
+			if at.Line > 0 {
+				lines := strings.Split(decodeLossy(file.Data), "\n")
+				if at.Line > len(lines) || !strings.Contains(lines[at.Line-1], name) {
+					t.Fatalf("%q is not on line %d of %q", name, at.Line, file.Data)
+				}
+			}
+			if strings.HasPrefix(at.Path, dataDir+"/") && !strings.HasPrefix(at.Path, dataDir+"/imported/") {
+				t.Fatalf("%q from the cache file %q", name, at.Path)
+			}
+		}
+		// What the editor and the export leave out changes nothing: the same
+		// files in an excluded folder, a hidden one, one with .gdignore, a
+		// nested project, and the caches beside .godot/imported.
+		more := maps.Clone(project)
+		for p, file := range project {
+			for _, dir := range []string{"ex/", ".hidden/", "ignored/", "nested/", dataDir + "/exported/1/", dataDir + "/editor/"} {
+				more[dir+p] = file
+			}
+		}
+		more["ignored/.gdignore"] = &fstest.MapFile{}
+		more["nested/project.godot"] = &fstest.MapFile{}
+		if more := scan(t, more); !maps.Equal(more, got) {
+			t.Fatalf("with skipped copies %v, alone %v", more, got)
 		}
 	})
 }
