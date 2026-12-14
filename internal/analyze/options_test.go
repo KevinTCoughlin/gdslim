@@ -107,6 +107,49 @@ func TestBuildDependencies(t *testing.T) {
 	}
 }
 
+func FuzzBuildDependencies(f *testing.F) {
+	f.Add([]byte("[remap]\nimporter=\"font_data_dynamic\"\n[params]\nmultichannel_signed_distance_field=true\n"), []byte("[remap]\nimporter=\"texture\"\n"))
+	f.Add([]byte("[remap]\nimporter=&\"font_data_dynamic\" ; x\n[params]\n# note\nmultichannel_signed_distance_field=true\n"), []byte("[params\n"))
+	f.Add([]byte("[remap]\nimporter=\"font_data_dynamic\"\n[params]\nmultichannel_signed_distance_field=\"true\"\n"), []byte{})
+	excluded, err := CompileExcludes([]string{"tests/.*"})
+	if err != nil {
+		f.Fatal(err)
+	}
+	deps := func(t *testing.T, project fstest.MapFS) map[string]bool {
+		got, err := BuildDependencies(project, excluded)
+		if err != nil {
+			t.Fatalf("BuildDependencies: %v", err)
+		}
+		return got
+	}
+	f.Fuzz(func(t *testing.T, a, b []byte) {
+		gotA := deps(t, fstest.MapFS{"a.ttf.import": {Data: a}})
+		gotB := deps(t, fstest.MapFS{"b.ttf.import": {Data: b}})
+		// The only dependency is MSDF, asked for exactly when Godot's reader
+		// (ConfigValues, checked against ConfigFile) finds a font imported as
+		// MSDF. Keys can be quoted, escaped or broken by spaces, so the text
+		// itself needn't spell either name.
+		v := ConfigValues(a)
+		msdf := settingValue(v["remap/importer"]) == "font_data_dynamic" &&
+			settingValue(v["params/multichannel_signed_distance_field"]) == true
+		if want := map[string]bool{"module_msdfgen_enabled": true}; msdf && !maps.Equal(gotA, want) || !msdf && len(gotA) != 0 {
+			t.Fatalf("%q asks for %v", a, gotA)
+		}
+		// Each file counts on its own: one that fails to parse doesn't hide
+		// another's dependency.
+		both := deps(t, fstest.MapFS{"a.ttf.import": {Data: a}, "b.ttf.import": {Data: b}})
+		union := maps.Clone(gotA)
+		maps.Copy(union, gotB)
+		if !maps.Equal(both, union) {
+			t.Fatalf("together %v, apart %v and %v", both, gotA, gotB)
+		}
+		// The export leaves these out, and the editor doesn't scan them.
+		if got := deps(t, fstest.MapFS{"tests/a.ttf.import": {Data: a}, ".hidden/a.ttf.import": {Data: a}}); len(got) != 0 {
+			t.Fatalf("excluded and hidden files asked for %v", got)
+		}
+	})
+}
+
 // magic-square's rendering settings, from its project.godot.
 const magicSquareRendering = `[rendering]
 
