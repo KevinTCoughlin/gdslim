@@ -2,11 +2,41 @@
 
 Godot 4 projects that gdslim is measured against. Each one must be
 MIT-licensed (checked in the project's own LICENSE file at the pinned commit),
-open the current Godot version without errors, and export to Web.
+open the current Godot version without errors, and export to Web. Together
+they cover 2D physics, audio, particles, shaders, tilemaps and 3D.
 
-| Project | Kind | Commit | License checked |
-|---|---|---|---|
-| [magic-square](https://github.com/KevinTCoughlin/magic-square) | UI puzzle | `9ebd85e07f12` | MIT |
+The projects are listed in [projects.tsv](projects.tsv) and fetched at run
+time; none of their files are committed here.
 
-Candidates to evaluate: more MIT-licensed Godot 4 games with 2D physics,
-audio, particles, shaders or 3D, so that the set covers what real games use.
+```sh
+benchmarks/fetch.sh      # each project at its commit, after checking its license is MIT
+benchmarks/baseline.sh   # import, open without errors, export to Web, measure
+```
+
+`fetch.sh` makes one shallow, sparse checkout per repository and copies each
+project into `.cache/benchmarks/projects/`. `baseline.sh` imports each project,
+fails if opening it then logs an error, exports it with the spike's stock
+preset (every resource, the official no-threads template) and measures every
+file of the export.
+
+## Baseline: official template
+
+Godot 4.8 stable, `benchmarks/fetch.sh && benchmarks/baseline.sh`. Sizes are in
+MB for the whole export: raw, `gzip -9` and `brotli -q 11`.
+
+| Project | Covers | Commit | License | Raw | gzip | brotli |
+|---|---|---|---|---:|---:|---:|
+| [magic-square](https://github.com/KevinTCoughlin/magic-square) | UI puzzle | `9ebd85e07f12` | MIT | 33.87 | 11.06 | 8.18 |
+| [physics_platformer](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/2d/physics_platformer) | 2D physics, tilemaps, particles, audio | `64e8cd6dd149` | MIT | 34.34 | 11.47 | 8.35 |
+| [isometric](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/2d/isometric) | 2D tilemaps, particles | `64e8cd6dd149` | MIT | 36.27 | 13.45 | 10.57 |
+| [screen_space_shaders](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/2d/screen_space_shaders) | 2D shaders | `64e8cd6dd149` | MIT | 34.98 | 12.17 | 9.28 |
+| [3d/platformer](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/platformer) | 3D physics, particles, audio | `64e8cd6dd149` | MIT | 33.49 | 10.59 | 7.70 |
+| [Starter Kit 3D Platformer](https://github.com/KenneyNL/Starter-Kit-3D-Platformer/tree/3fa8a04b1c01) | 3D game, Forward+, audio | `3fa8a04b1c01` | MIT | 41.25 | 11.87 | 8.60 |
+
+The engine is most of every export: the template's `index.wasm` is 32.01 MB
+raw, byte for byte the same file in all six. magic-square's row matches the
+spike's stock measurement in [spike/README.md](../spike/README.md).
+
+Still to do: time to first frame for each project, and candidates for the
+Android and GDExtension benchmarks, cascadiacollections/saltline and racer
+(Rust GDExtension; licenses still to check at a pinned commit).
