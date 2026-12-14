@@ -45,7 +45,9 @@ export leaves out; the JSON report lists the classes used and disabled and the
 build options set. Like the editor, the scan skips hidden folders, folders
 with a `.gdignore` file and nested projects, and reads only the
 imported files in `.godot`, so the profile is the same whether or not the
-project was exported before.
+project was exported before. A project that was never imported, such as a
+fresh clone, is imported on a copy first when `-editor` (or `GODOT`) names a
+Godot editor at the project's version.
 
 ### Build and verify for Web
 

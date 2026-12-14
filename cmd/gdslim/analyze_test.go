@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -147,5 +148,81 @@ func TestAnalyzeErrors(t *testing.T) {
 				t.Errorf("exit %d, stderr %q; want %d and %q", code, stderr.String(), tc.code, tc.stderr)
 			}
 		})
+	}
+}
+
+// A never-imported project is imported on a copy first, so the classes in
+// the files the import writes (here a 3D scene's mesh) are read.
+func TestAnalyzeImportsANeverImportedCopy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake editor is a shell script")
+	}
+	files := maps.Clone(smallProject)
+	files["box.glb"] = "glTF"
+	files["box.glb.import"] = "[remap]\nimporter=\"scene\"\npath=\"res://.godot/imported/box.glb-1.scn\"\n\n" +
+		"[deps]\nsource_file=\"res://box.glb\"\ndest_files=[\"res://.godot/imported/box.glb-1.scn\"]\n"
+	files["main.tscn"] = "[gd_scene format=3]\n\n[ext_resource type=\"PackedScene\" path=\"res://box.glb\" id=\"1\"]\n\n" +
+		"[node name=\"Main\" type=\"Control\"]\n\n[node name=\"Box\" parent=\".\" instance=ExtResource(\"1\")]\n"
+	dir := writeProject(t, files)
+	editor := func(version, imports string) string {
+		p := filepath.Join(t.TempDir(), "godot")
+		script := "#!/bin/sh\ncase \"$*\" in\n*--version*) echo " + version + " ;;\n" +
+			"*--import*) cd \"$3\" && mkdir -p .godot/imported && " + imports + " ;;\nesac\n"
+		if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	good := editor("4.8.stable.official.6b1d9928d", `printf 'RSRC\0MeshInstance3D\0ArrayMesh\0StandardMaterial3D' >.godot/imported/box.glb-1.scn`)
+	out := filepath.Join(t.TempDir(), "p.gdbuild")
+	analyzeWith := func(editor string) (report, string, int) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"analyze", "-editor", editor, "-o", out, dir}, &stdout, &stderr)
+		var r report
+		if code == 0 {
+			if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return r, stderr.String(), code
+	}
+
+	r, stderr, code := analyzeWith(good)
+	if code != 0 || !strings.Contains(stderr, "never imported: importing a copy") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	for _, c := range []string{"MeshInstance3D", "ArrayMesh", "StandardMaterial3D"} {
+		if !slices.Contains(r.UsedClasses, c) {
+			t.Errorf("used_classes lacks %s from the imported scene: %q", c, r.UsedClasses)
+		}
+	}
+	if r.BuildOptions["disable_3d"] {
+		t.Errorf("3D is disabled, but the imported scene is 3D: %v", r.BuildOptions)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".godot")); err == nil {
+		t.Error("the original project was imported")
+	}
+
+	// Without an editor, analyze reads the project as it is and says so.
+	r, stderr, code = analyzeWith("")
+	if code != 0 || !strings.Contains(stderr, "was never imported") || slices.Contains(r.UsedClasses, "MeshInstance3D") {
+		t.Errorf("no editor: exit %d, %s, used %q", code, stderr, r.UsedClasses)
+	}
+	for _, tt := range []struct{ editor, want string }{
+		{editor("4.7.2.stable.fedora", "true"), "but the project is for Godot 4.8"},
+		{editor("4.8.stable.official", "rmdir .godot/imported; echo import failed >&2"), "the editor imported nothing"},
+		{filepath.Join(t.TempDir(), "none"), "cannot run the Godot editor"},
+	} {
+		if _, stderr, code := analyzeWith(tt.editor); code != 1 || !strings.Contains(stderr, tt.want) {
+			t.Errorf("editor %s: exit %d, %s; want %q", tt.editor, code, stderr, tt.want)
+		}
+	}
+
+	// An imported project is read as it is.
+	if err := os.MkdirAll(filepath.Join(dir, ".godot", "imported"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, code := analyzeWith(good); code != 0 || strings.Contains(stderr, "never imported") {
+		t.Errorf("imported project: exit %d, %s", code, stderr)
 	}
 }
