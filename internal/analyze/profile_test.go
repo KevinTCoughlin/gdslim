@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/kevintcoughlin/gdslim/internal/godotdata"
 )
 
 // A small tree: Node and Resource roots, one always-kept root, and a
@@ -96,20 +94,8 @@ func TestDisabledClassesForMagicSquare(t *testing.T) {
 
 func loadGodot(t *testing.T, version string) (ClassDB, map[string][]string) {
 	t.Helper()
-	classes, err := godotdata.ClassDB(version)
+	db, deps, err := loadVersion(version)
 	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := LoadClassDB(classes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	table, err := godotdata.ClassDependencies(version)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var deps map[string][]string
-	if err := json.Unmarshal(table, &deps); err != nil {
 		t.Fatal(err)
 	}
 	return db, deps
