@@ -1,0 +1,186 @@
+// Package template compiles a Godot Web export template from a build profile,
+// or takes it from the cache. It drives Godot's own build (SCons with
+// Emscripten) as spike/scripts/build_template.sh does.
+package template
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/kevintcoughlin/gdslim/internal/analyze"
+)
+
+// Preset is a named set of build choices on top of the project's profile.
+type Preset struct {
+	Name string
+	// Flags are SCons arguments added to the Web release template's.
+	Flags []string
+	// Options override the profile's disabled_build_options. Godot's
+	// SConstruct applies the profile's options after the command line, so a
+	// preset that changes an option the profile may set must change it here.
+	Options map[string]bool
+	// MaxDiff is the largest fraction of a screenshot's pixels that may
+	// differ from the official build's before verification refuses the preset.
+	MaxDiff float64
+	// Changes says, for the report, what a player could see change.
+	Changes []string
+}
+
+// sizeFlags are the spike's size choices: full link-time optimization and
+// the compiler's smallest code (-Oz).
+var sizeFlags = []string{"production=yes", "lto=full", "optimize=size_extra"}
+
+// Presets are the presets gdslim builds, by name.
+var Presets = map[string]Preset{
+	// Safe changes nothing a player can see: verified pixel-identical.
+	"safe": {Name: "safe", Flags: sizeFlags},
+	// Smallest also takes the simpler text server: no kerning or shaping.
+	// The spike measured 1.36 % of pixels different, all inside text.
+	"smallest": {
+		Name:  "smallest",
+		Flags: sizeFlags,
+		Options: map[string]bool{
+			"module_text_server_adv_enabled": false,
+			"module_text_server_fb_enabled":  true,
+		},
+		MaxDiff: 0.02,
+		Changes: []string{"text uses the fallback text server: no kerning, ligatures or complex scripts"},
+	},
+}
+
+// PresetNames returns the preset names, sorted.
+func PresetNames() []string {
+	return slices.Sorted(func(yield func(string) bool) {
+		for name := range Presets {
+			if !yield(name) {
+				return
+			}
+		}
+	})
+}
+
+// baseArgs build a Web release template without threads, the variant the
+// official no-threads export uses.
+var baseArgs = []string{"platform=web", "target=template_release", "threads=no"}
+
+// TemplateFile is the file SCons writes for baseArgs, relative to the
+// Godot source tree.
+const TemplateFile = "bin/godot.web.template_release.wasm32.nothreads.zip"
+
+// TemplateName is the file name Godot's export templates use for it.
+const TemplateName = "web_nothreads_release.zip"
+
+// EffectiveProfile applies a preset's option overrides to a build profile
+// and returns the result, canonically encoded: the same profile always
+// encodes to the same bytes, whatever its whitespace or key order.
+func EffectiveProfile(profile []byte, p Preset) ([]byte, error) {
+	var bp analyze.BuildProfile
+	if err := json.Unmarshal(profile, &bp); err != nil {
+		return nil, fmt.Errorf("build profile: %w", err)
+	}
+	if bp.Type != "build_profile" {
+		return nil, fmt.Errorf("build profile: type is %q, want \"build_profile\"", bp.Type)
+	}
+	options := map[string]bool{}
+	for k, v := range bp.DisabledBuildOptions {
+		options[k] = v
+	}
+	for k, v := range p.Options {
+		options[k] = v
+	}
+	classes := slices.Clone(bp.DisabledClasses)
+	slices.Sort(classes)
+	return analyze.NewBuildProfile(slices.Compact(classes), options).Marshal()
+}
+
+// Key is what a compiled template depends on.
+type Key struct {
+	Godot      string   `json:"godot"`
+	Emscripten string   `json:"emscripten"`
+	Profile    string   `json:"profile_sha256"`
+	Flags      []string `json:"flags"`
+}
+
+// NewKey returns the key for a template built by Godot version godot and
+// Emscripten version emscripten from the effective profile, with the given
+// SCons arguments (without the profile's path and -j, which don't change
+// the result).
+func NewKey(godot, emscripten string, profile []byte, flags []string) Key {
+	sum := sha256.Sum256(profile)
+	f := slices.Clone(flags)
+	slices.Sort(f)
+	return Key{Godot: godot, Emscripten: emscripten, Profile: hex.EncodeToString(sum[:]), Flags: f}
+}
+
+// Hash is the key's cache entry name: the SHA-256 of its JSON encoding.
+func (k Key) Hash() string {
+	data, _ := json.Marshal(k) // a struct of strings always encodes
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// Flags returns the SCons arguments, other than the profile and -j, that
+// build a preset's template.
+func Flags(p Preset) []string {
+	return append(slices.Clone(baseArgs), p.Flags...)
+}
+
+// SConsArgs returns the full SCons command line arguments.
+func SConsArgs(flags []string, profilePath string, jobs int) []string {
+	return append(slices.Clone(flags), "build_profile="+profilePath, "-j"+strconv.Itoa(jobs))
+}
+
+var versionField = regexp.MustCompile(`(?m)^(major|minor|patch|status)\s*=\s*("?)([A-Za-z0-9_.]+)"?\s*$`)
+
+// SourceVersion reads a Godot source tree's version.py and returns the
+// version as the editor prints it before the build name, such as
+// "4.8.stable" or "4.8.1.stable".
+func SourceVersion(versionPy []byte) (string, error) {
+	fields := map[string]string{}
+	for _, m := range versionField.FindAllSubmatch(versionPy, -1) {
+		fields[string(m[1])] = string(m[3])
+	}
+	for _, f := range []string{"major", "minor", "patch", "status"} {
+		if fields[f] == "" {
+			return "", fmt.Errorf("version.py has no %s", f)
+		}
+	}
+	v := fields["major"] + "." + fields["minor"]
+	if fields["patch"] != "0" {
+		v += "." + fields["patch"]
+	}
+	return v + "." + fields["status"], nil
+}
+
+var emccVersion = regexp.MustCompile(`\) (\d+\.\d+\.\d+)`)
+
+// EmscriptenVersion reads the version from `emcc --version` output.
+func EmscriptenVersion(out []byte) (string, error) {
+	for line := range strings.Lines(string(out)) {
+		if strings.HasPrefix(line, "emcc ") {
+			if m := emccVersion.FindStringSubmatch(line); m != nil {
+				return m[1], nil
+			}
+		}
+	}
+	return "", errors.New("no version in emcc --version output")
+}
+
+// EditorMatches reports whether an editor's --version output is for the
+// given source version: "4.8.stable.official.6b1d9928d" is for "4.8.stable".
+func EditorMatches(editorVersion, source string) bool {
+	for line := range strings.Lines(editorVersion) {
+		line = strings.TrimSpace(line)
+		if line == source || strings.HasPrefix(line, source+".") {
+			return true
+		}
+	}
+	return false
+}

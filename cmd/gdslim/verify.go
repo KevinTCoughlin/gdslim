@@ -1,0 +1,153 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/kevintcoughlin/gdslim/internal/template"
+	"github.com/kevintcoughlin/gdslim/internal/verify"
+)
+
+const verifyUsage = `usage: gdslim verify [flags] <build-folder>
+
+Loads the official and the slim export that gdslim build wrote in headless
+Chrome, plays the same scenario against both, and compares their
+screenshots. The official build is played twice: pixels that differ between
+its two runs, such as a blinking caret, are not compared. Two runs don't
+catch everything random, so seed the game first. The
+preset is refused if the slim build does not start, fails a step, logs an
+error the official one does not, or looks different by more than the preset
+allows (safe: not one pixel). Writes verify.json and the
+screenshots in the folder's verify/ and prints the report.
+
+Exit status: 0 accepted, 3 refused, 1 when verification itself failed
+(including when the official build fails the scenario), 2 for bad usage.
+
+Without -scenario, gdslim waits 1.5 s after the first frame and compares
+one screenshot. A scenario file has one step per line:
+
+  wait 800             # milliseconds
+  click 420 174        # x y in CSS pixels
+  key Escape           # a key name or one character
+  type 42              # every character of the rest of the line
+  screenshot seed42    # a screenshot to compare
+
+Flags:
+`
+
+// exitRefused is gdslim verify's exit status for a refused preset.
+const exitRefused = 3
+
+func runVerify(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("verify", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() {
+		_, _ = fmt.Fprint(stderr, verifyUsage)
+		flags.PrintDefaults()
+	}
+	scenarioFile := flags.String("scenario", "", "the scenario file to play (default: one screenshot after 1.5 s)")
+	presetName := flags.String("preset", "", "judge as this preset (default: the one gdslim build used)")
+	chrome := flags.String("chrome", os.Getenv("CHROME"), "Chrome or Chromium (env CHROME; default: the first found on PATH)")
+	size := flags.String("size", "960x640", "the page size in CSS pixels")
+	timeout := flags.Duration("timeout", 2*time.Minute, "the longest wait for each build's first frame")
+	tolerance := flags.Uint("tolerance", 0, "how much a pixel's color channel may differ (0-255) and still count as the same")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if flags.NArg() != 1 {
+		flags.Usage()
+		return 2
+	}
+	o := verify.Options{Chrome: *chrome, Timeout: *timeout, Log: io.Discard}
+	if _, err := fmt.Sscanf(*size, "%dx%d", &o.Width, &o.Height); err != nil || o.Width <= 0 || o.Height <= 0 ||
+		*size != fmt.Sprintf("%dx%d", o.Width, o.Height) {
+		_, _ = fmt.Fprintf(stderr, "gdslim verify: -size %q: want WIDTHxHEIGHT, such as 960x640\n", *size)
+		return 2
+	}
+	if *tolerance > 255 {
+		_, _ = fmt.Fprintf(stderr, "gdslim verify: -tolerance %d: want 0 to 255\n", *tolerance)
+		return 2
+	}
+	text := verify.DefaultScenario
+	if *scenarioFile != "" {
+		data, err := os.ReadFile(*scenarioFile)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "gdslim verify: %v\n", err)
+			return 2
+		}
+		text = string(data)
+	}
+	scenario, err := verify.ParseScenario(text)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "gdslim verify: %s: %v\n", *scenarioFile, err)
+		return 2
+	}
+
+	dir := flags.Arg(0)
+	var b buildReport
+	data, err := os.ReadFile(filepath.Join(dir, buildFile))
+	if err == nil {
+		err = json.Unmarshal(data, &b)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "gdslim verify: %v: run gdslim build first\n", err)
+		return 1
+	}
+	if *presetName == "" {
+		*presetName = b.Preset
+	}
+	preset, ok := template.Presets[*presetName]
+	if !ok {
+		_, _ = fmt.Fprintf(stderr, "gdslim verify: preset %q: want one of %s\n", *presetName, strings.Join(template.PresetNames(), ", "))
+		return 2
+	}
+	if o.Chrome == "" {
+		if o.Chrome, err = verify.FindChrome(); err != nil {
+			_, _ = fmt.Fprintf(stderr, "gdslim verify: %v\n", err)
+			return 1
+		}
+	}
+
+	// Two loads, each bounded by -timeout, plus the scenario twice.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*(*timeout)+10*time.Minute)
+	defer cancel()
+	out := filepath.Join(dir, "verify")
+	if err := os.RemoveAll(out); err != nil {
+		_, _ = fmt.Fprintf(stderr, "gdslim verify: %v\n", err)
+		return 1
+	}
+	report, err := verify.Verify(ctx, o, b.Official.Dir, b.Slim.Dir, out, scenario, preset, uint8(*tolerance))
+	if err == nil {
+		err = writeJSON(filepath.Join(dir, "verify.json"), report)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "gdslim verify: %v\n", err)
+		return 1
+	}
+	data, err = json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "gdslim verify: %v\n", err)
+		return 1
+	}
+	_, _ = fmt.Fprintf(stdout, "%s\n", data)
+	_, _ = fmt.Fprintf(stderr, "First frame: official %d ms, slim %d ms (served locally, unthrottled)\n", report.Official.ReadyMs, report.Slim.ReadyMs)
+	for _, s := range report.Shots {
+		_, _ = fmt.Fprintf(stderr, "Screenshot %s: %d of %d pixels differ (%d unstable, not compared)\n", s.Name, s.Differing, s.Pixels, s.Unstable)
+	}
+	for _, v := range report.Verdict.Visible {
+		_, _ = fmt.Fprintf(stderr, "Visible: %s\n", v)
+	}
+	if !report.Verdict.Accepted {
+		_, _ = fmt.Fprintf(stderr, "Refused: the %s preset fails verification:\n  %s\n", preset.Name, strings.Join(report.Verdict.Reasons, "\n  "))
+		return exitRefused
+	}
+	_, _ = fmt.Fprintf(stderr, "Accepted: the %s preset passes verification\n", preset.Name)
+	return 0
+}

@@ -1,0 +1,298 @@
+// Package export exports a Godot project to Web with the headless editor,
+// with the official template or a custom one, and measures the result.
+package export
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+// Preset is a Web export preset, as the spike's export_presets.web.cfg
+// writes them: every resource, no threads, no extensions.
+type Preset struct {
+	Name string
+	// ExcludeFilter is the editor's comma-separated list of path globs to
+	// leave out of the pack, such as "tests/*, addons/gut/*".
+	ExcludeFilter string
+	// Template is the release template's path; empty means the official
+	// template installed for the editor's version.
+	Template string
+}
+
+// quote writes s as a Godot config string.
+func quote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// Config returns the preset's export_presets.cfg sections at index i.
+func (p Preset) Config(i int) string {
+	n := strconv.Itoa(i)
+	return "\n[preset." + n + "]\n\n" +
+		"name=" + quote(p.Name) + "\n" +
+		"platform=\"Web\"\nrunnable=false\nexport_filter=\"all_resources\"\ninclude_filter=\"\"\n" +
+		"exclude_filter=" + quote(p.ExcludeFilter) + "\n" +
+		"export_path=\"\"\n\n" +
+		"[preset." + n + ".options]\n\n" +
+		"custom_template/debug=\"\"\n" +
+		"custom_template/release=" + quote(p.Template) + "\n" +
+		"variant/extensions_support=false\nvariant/thread_support=false\n" +
+		"vram_texture_compression/for_desktop=true\nvram_texture_compression/for_mobile=false\n"
+}
+
+var presetSection = regexp.MustCompile(`(?m)^\[preset\.(\d+)\]`)
+
+// AddPresets appends presets to an export_presets.cfg. The editor reads
+// preset.0, preset.1, ... and stops at the first missing index, so each new
+// preset takes the first free one.
+func AddPresets(cfg []byte, presets ...Preset) []byte {
+	used := map[int]bool{}
+	for _, m := range presetSection.FindAllSubmatch(cfg, -1) {
+		if n, err := strconv.Atoi(string(m[1])); err == nil {
+			used[n] = true
+		}
+	}
+	out := bytes.Clone(cfg)
+	next := 0
+	for _, p := range presets {
+		for used[next] {
+			next++
+		}
+		used[next] = true
+		out = append(out, p.Config(next)...)
+	}
+	return out
+}
+
+// CopyProject copies a project to dst, leaving out .git, so that adding
+// presets and importing never touch the original.
+func CopyProject(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		switch {
+		case d.IsDir() && d.Name() == ".git" && rel != ".":
+			return filepath.SkipDir
+		case d.IsDir():
+			return os.MkdirAll(target, 0o755)
+		case d.Type()&fs.ModeSymlink != 0:
+			link, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, target)
+		case d.Type().IsRegular():
+			return copyFile(p, target)
+		}
+		return nil // sockets, devices: not part of a project
+	})
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// Editor is the Godot editor that exports.
+type Editor struct {
+	Path string
+	Log  io.Writer
+}
+
+func (e Editor) run(ctx context.Context, args ...string) error {
+	cmd := exec.CommandContext(ctx, e.Path, append([]string{"--headless"}, args...)...)
+	cmd.Stdout, cmd.Stderr = e.Log, e.Log
+	return cmd.Run()
+}
+
+// Version returns the editor's --version output.
+func (e Editor) Version(ctx context.Context) (string, error) {
+	out, err := exec.CommandContext(ctx, e.Path, "--headless", "--version").Output()
+	if err != nil {
+		return "", fmt.Errorf("cannot run the Godot editor %s (%v): pass -godot or set GODOT", e.Path, err)
+	}
+	return string(out), nil
+}
+
+// Import imports a project's resources, as opening it in the editor does.
+func (e Editor) Import(ctx context.Context, project string) error {
+	// The editor's exit status says nothing useful here: a first import
+	// logs errors for files it has yet to generate. The export checks.
+	_ = e.run(ctx, "--path", project, "--import")
+	return ctx.Err()
+}
+
+// Export exports a project with the named preset to dir/index.html.
+func (e Editor) Export(ctx context.Context, project, preset, dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	abs, err := filepath.Abs(filepath.Join(dir, "index.html"))
+	if err != nil {
+		return err
+	}
+	runErr := e.run(ctx, "--path", project, "--export-release", preset, abs)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, f := range []string{"index.html", "index.wasm", "index.pck"} {
+		if st, err := os.Stat(filepath.Join(dir, f)); err != nil || st.Size() == 0 {
+			return fmt.Errorf("exporting %q wrote no %s (editor: %v)", preset, f, runErr)
+		}
+	}
+	return nil
+}
+
+// File is the size of one file of an export, in bytes. Brotli is 0 when no
+// brotli tool was found.
+type File struct {
+	Name   string `json:"file"`
+	Raw    int64  `json:"raw"`
+	Gzip   int64  `json:"gzip"`
+	Brotli int64  `json:"brotli,omitempty"`
+}
+
+// Sizes is every file of an export and the total.
+type Sizes struct {
+	Files []File `json:"files"`
+	Total File   `json:"total"`
+}
+
+// Measure returns the raw, gzip and, if brotli names the brotli tool, the
+// brotli -q 11 size of every file in dir. Compressed sizes are kept in
+// cacheDir by content, since every export with the same template ships the
+// same index.wasm.
+func Measure(ctx context.Context, dir, brotli, cacheDir string) (Sizes, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return Sizes{}, err
+	}
+	s := Sizes{Total: File{Name: "total"}}
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return Sizes{}, err
+		}
+		sum := sha256.Sum256(data)
+		id := hex.EncodeToString(sum[:])
+		f := File{Name: e.Name(), Raw: int64(len(data))}
+		if f.Gzip, err = cached(cacheDir, "gzip-"+id, func() (int64, error) { return gzipSize(data) }); err != nil {
+			return Sizes{}, err
+		}
+		if brotli != "" {
+			path := filepath.Join(dir, e.Name())
+			if f.Brotli, err = cached(cacheDir, "brotli-"+id, func() (int64, error) { return brotliSize(ctx, brotli, path) }); err != nil {
+				return Sizes{}, err
+			}
+		}
+		s.Files = append(s.Files, f)
+		s.Total.Raw += f.Raw
+		s.Total.Gzip += f.Gzip
+		s.Total.Brotli += f.Brotli
+	}
+	return s, nil
+}
+
+func cached(dir, name string, measure func() (int64, error)) (int64, error) {
+	p := filepath.Join(dir, "sizes", name)
+	if data, err := os.ReadFile(p); err == nil {
+		if n, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64); err == nil {
+			return n, nil
+		}
+	}
+	n, err := measure()
+	if err != nil {
+		return 0, err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err == nil {
+		_ = os.WriteFile(p, []byte(strconv.FormatInt(n, 10)+"\n"), 0o644)
+	}
+	return n, nil
+}
+
+type counter int64
+
+func (c *counter) Write(p []byte) (int, error) { *c += counter(len(p)); return len(p), nil }
+
+func gzipSize(data []byte) (int64, error) {
+	var n counter
+	w, err := gzip.NewWriterLevel(&n, gzip.BestCompression)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := w.Write(data); err != nil {
+		return 0, err
+	}
+	if err := w.Close(); err != nil {
+		return 0, err
+	}
+	return int64(n), nil
+}
+
+func brotliSize(ctx context.Context, brotli, path string) (int64, error) {
+	var n counter
+	cmd := exec.CommandContext(ctx, brotli, "-q", "11", "-c", path)
+	cmd.Stdout = &n
+	if err := cmd.Run(); err != nil {
+		return 0, fmt.Errorf("%s -q 11 %s: %w", brotli, path, err)
+	}
+	return int64(n), nil
+}
+
+// templatesDir returns where the editor installs export templates.
+func templatesDir(goos, home, xdgData, appData string) string {
+	switch goos {
+	case "windows":
+		return filepath.Join(appData, "Godot", "export_templates")
+	case "darwin":
+		return filepath.Join(home, "Library", "Application Support", "Godot", "export_templates")
+	}
+	if xdgData == "" {
+		xdgData = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Join(xdgData, "godot", "export_templates")
+}
+
+// OfficialTemplate returns the installed official template file for an
+// editor version, such as "4.8.stable".
+func OfficialTemplate(version, file string) (string, error) {
+	home, _ := os.UserHomeDir()
+	p := filepath.Join(templatesDir(runtime.GOOS, home, os.Getenv("XDG_DATA_HOME"), os.Getenv("APPDATA")), version, file)
+	if _, err := os.Stat(p); err != nil {
+		return "", fmt.Errorf("the official template %s is not installed (no %s): install Godot %s's export templates from the editor, or pass -official-template", file, p, version)
+	}
+	return p, nil
+}

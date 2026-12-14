@@ -45,14 +45,39 @@ with a `.gdignore` file and nested projects, and reads only the
 imported files in `.godot`, so the profile is the same whether or not the
 project was exported before.
 
+### Build and verify for Web
+
+```sh
+./gdslim build -preset safe -profile gdslim.gdbuild \
+  -exclude-filter 'tests/*, addons/gut/*' -o out path/to/project
+./gdslim verify -scenario my-game.txt out
+```
+
+`gdslim build` compiles a custom Web export template from the profile, or
+takes it from the cache (`~/.cache/gdslim`, keyed by the Godot version, the
+Emscripten version, the profile and the build flags), then exports the
+project twice with the headless editor: with the official template
+(`out/official`) and with the custom one and the export filter (`out/slim`).
+It needs the Godot editor, a Godot source tree at the same version, SCons and
+Emscripten; `gdslim build -h` says where to get them. The **safe** preset
+builds with full link-time optimization for size; **smallest** also swaps in
+the simpler text server (no kerning or shaping).
+
+`gdslim verify` loads both exports in headless Chrome or Chromium, plays a
+scenario (`wait`, `click`, `key`, `type`, `screenshot`; see
+[benchmarks/scenarios](benchmarks/scenarios/)) and compares the screenshots.
+It refuses the preset, with exit status 3, if the slim build doesn't start,
+logs an error the official one doesn't, or looks different: safe allows no
+differing pixel, smallest 2 %.
+
 ## Planned
 
 - Project checks and **tips** in `gdslim analyze`: which of your nodes keep a
   whole engine feature in the build, and what removing them would save. For
   magic-square: one `OptionButton` keeps the advanced GUI classes; replacing it
   would save 0.22 MB more.
-- `gdslim build --target web --preset safe|smallest`
-- `gdslim verify`: load, play a script, compare screenshots with the official build.
+- `gdslim build`: only the modules a project needs, and time to first frame
+  on a throttled connection in `gdslim verify`.
 - `gdslim serve`: the same engine behind a web interface and a job queue.
 - Targets after Web: Android, desktop, retro handhelds.
 
