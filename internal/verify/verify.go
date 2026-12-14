@@ -13,24 +13,29 @@ import (
 
 // Report is what gdslim verify writes.
 type Report struct {
-	Preset   string  `json:"preset"`
-	Verdict  Verdict `json:"verdict"`
-	Official Run     `json:"official"`
-	Slim     Run     `json:"slim"`
-	Shots    []Shot  `json:"screenshots"`
+	Preset  string  `json:"preset"`
+	Verdict Verdict `json:"verdict"`
+	// Official is played twice: pixels and errors that differ between its
+	// two runs are not held against the slim build.
+	Official      Run    `json:"official"`
+	OfficialAgain Run    `json:"official_again"`
+	Slim          Run    `json:"slim"`
+	Shots         []Shot `json:"screenshots"`
 }
 
-// Verify plays the scenario against the official and the slim export,
-// compares their screenshots, and judges the preset. Screenshots and diffs
-// go to out.
+// Verify plays the scenario against the official export twice and the
+// slim export once, compares their screenshots, and judges the preset.
+// Screenshots and diffs go to out.
 func Verify(ctx context.Context, o Options, officialDir, slimDir, out string, s Scenario, p template.Preset, tolerance uint8) (Report, error) {
 	r := Report{Preset: p.Name}
-	var err error
-	if r.Official, err = Play(ctx, o, officialDir, out, "official", s); err != nil {
-		return r, fmt.Errorf("loading the official build: %w", err)
-	}
-	if r.Slim, err = Play(ctx, o, slimDir, out, "slim", s); err != nil {
-		return r, fmt.Errorf("loading the slim build: %w", err)
+	for _, play := range []struct {
+		dir, label string
+		into       *Run
+	}{{officialDir, "official", &r.Official}, {officialDir, "official-again", &r.OfficialAgain}, {slimDir, "slim", &r.Slim}} {
+		var err error
+		if *play.into, err = Play(ctx, o, play.dir, out, play.label, s); err != nil {
+			return r, fmt.Errorf("loading the %s build: %w", play.label, err)
+		}
 	}
 	for _, st := range s {
 		if st.Op != "screenshot" {
@@ -42,12 +47,18 @@ func Verify(ctx context.Context, o Options, officialDir, slimDir, out string, s 
 			if err != nil {
 				return r, err
 			}
+			var again image.Image
+			if path := r.OfficialAgain.Screenshots[st.Arg]; path != "" {
+				if again, err = readPNG(path); err != nil {
+					return r, err
+				}
+			}
 			b, err := readPNG(shot.Slim)
 			if err != nil {
 				return r, err
 			}
-			shot.Diff = Compare(a, b, tolerance)
-			if shot.Differing > 0 && shot.Image != nil {
+			shot.Diff = Compare(a, again, b, tolerance)
+			if shot.Differing+shot.Unstable > 0 && shot.Image != nil {
 				shot.DiffPNG = filepath.Join(out, "diff-"+st.Arg+".png")
 				if err := writePNG(shot.DiffPNG, shot.Image); err != nil {
 					return r, err
@@ -56,7 +67,13 @@ func Verify(ctx context.Context, o Options, officialDir, slimDir, out string, s 
 		}
 		r.Shots = append(r.Shots, shot)
 	}
-	r.Verdict, err = Judge(p, r.Official, r.Slim, r.Shots)
+	baseline := r.Official
+	baseline.Errors = mostOf(r.Official.Errors, r.OfficialAgain.Errors)
+	if baseline.Failure == "" && r.OfficialAgain.Failure != "" {
+		baseline.Failure = "on the second load: " + r.OfficialAgain.Failure
+	}
+	var err error
+	r.Verdict, err = Judge(p, baseline, r.Slim, r.Shots)
 	return r, err
 }
 

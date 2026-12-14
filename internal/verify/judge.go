@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"slices"
 	"strings"
 
 	"github.com/kevintcoughlin/gdslim/internal/template"
@@ -11,42 +12,62 @@ import (
 
 // Diff compares two screenshots of the same moment.
 type Diff struct {
-	Pixels    int `json:"pixels"`
+	Pixels int `json:"pixels"`
+	// Unstable pixels differ between two loads of the official build, such
+	// as a random puzzle or a blinking caret; they are not compared.
+	Unstable  int `json:"unstable"`
 	Differing int `json:"differing"`
-	// Fraction is Differing / Pixels; 1 when the sizes differ.
+	// Fraction is Differing over the stable pixels; 1 when the sizes differ.
 	Fraction float64 `json:"fraction"`
 	// SizeMismatch is set when the screenshots are not the same size.
 	SizeMismatch bool `json:"size_mismatch,omitempty"`
-	// Image shows the official screenshot faded, with differing pixels red.
+	// Image shows the official screenshot faded, differing pixels red and
+	// unstable ones blue.
 	Image *image.RGBA `json:"-"`
 }
 
-// Compare counts the pixels whose color differs by more than tolerance in
-// any channel (8 bits each).
-func Compare(official, slim image.Image, tolerance uint8) Diff {
+// Compare counts the pixels of slim whose color differs from official's by
+// more than tolerance in any channel (8 bits each). Pixels where again, a
+// second screenshot of the official build, differs from official are
+// unstable and left out; again may be nil.
+func Compare(official, again, slim image.Image, tolerance uint8) Diff {
 	ob, sb := official.Bounds(), slim.Bounds()
 	if ob.Dx() != sb.Dx() || ob.Dy() != sb.Dy() {
 		return Diff{Pixels: ob.Dx() * ob.Dy(), Differing: ob.Dx() * ob.Dy(), Fraction: 1, SizeMismatch: true}
 	}
+	if again != nil && (again.Bounds().Dx() != ob.Dx() || again.Bounds().Dy() != ob.Dy()) {
+		again = nil
+	}
 	d := Diff{Pixels: ob.Dx() * ob.Dy(), Image: image.NewRGBA(image.Rect(0, 0, ob.Dx(), ob.Dy()))}
+	at := func(img image.Image, x, y int) color.NRGBA {
+		b := img.Bounds()
+		return color.NRGBAModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
+	}
 	for y := 0; y < ob.Dy(); y++ {
 		for x := 0; x < ob.Dx(); x++ {
-			a := color.NRGBAModel.Convert(official.At(ob.Min.X+x, ob.Min.Y+y)).(color.NRGBA)
-			b := color.NRGBAModel.Convert(slim.At(sb.Min.X+x, sb.Min.Y+y)).(color.NRGBA)
-			if channelDiff(a.R, b.R) > tolerance || channelDiff(a.G, b.G) > tolerance ||
-				channelDiff(a.B, b.B) > tolerance || channelDiff(a.A, b.A) > tolerance {
+			a := at(official, x, y)
+			switch {
+			case again != nil && differs(a, at(again, x, y), tolerance):
+				d.Unstable++
+				d.Image.SetRGBA(x, y, color.RGBA{B: 255, A: 255})
+			case differs(a, at(slim, x, y), tolerance):
 				d.Differing++
 				d.Image.SetRGBA(x, y, color.RGBA{R: 255, A: 255})
-				continue
+			default:
+				g := uint8((uint(a.R) + uint(a.G) + uint(a.B)) / 3 / 4)
+				d.Image.SetRGBA(x, y, color.RGBA{R: 192 + g, G: 192 + g, B: 192 + g, A: 255})
 			}
-			g := uint8((uint(a.R) + uint(a.G) + uint(a.B)) / 3 / 4)
-			d.Image.SetRGBA(x, y, color.RGBA{R: 192 + g, G: 192 + g, B: 192 + g, A: 255})
 		}
 	}
-	if d.Pixels > 0 {
-		d.Fraction = float64(d.Differing) / float64(d.Pixels)
+	if stable := d.Pixels - d.Unstable; stable > 0 {
+		d.Fraction = float64(d.Differing) / float64(stable)
 	}
 	return d
+}
+
+func differs(a, b color.NRGBA, tolerance uint8) bool {
+	return channelDiff(a.R, b.R) > tolerance || channelDiff(a.G, b.G) > tolerance ||
+		channelDiff(a.B, b.B) > tolerance || channelDiff(a.A, b.A) > tolerance
 }
 
 func channelDiff(a, b uint8) uint8 {
@@ -95,6 +116,12 @@ func Judge(p template.Preset, official, slim Run, shots []Shot) (Verdict, error)
 	if official.Failure != "" {
 		return Verdict{}, fmt.Errorf("the official build failed, so the scenario cannot judge the slim one: %s", official.Failure)
 	}
+	for _, s := range shots {
+		if s.Pixels > 0 && s.Unstable*2 > s.Pixels {
+			return Verdict{}, fmt.Errorf("screenshot %s: %s of pixels change between two loads of the official build, too many to compare: make the scenario deterministic, such as with a fixed seed",
+				s.Name, percent(float64(s.Unstable)/float64(s.Pixels)))
+		}
+	}
 	var v Verdict
 	if slim.Failure != "" {
 		v.Reasons = append(v.Reasons, "the slim build failed: "+slim.Failure)
@@ -125,6 +152,24 @@ func percent(f float64) string {
 		return "0 %"
 	}
 	return fmt.Sprintf("%.2f %%", f*100)
+}
+
+// mostOf returns each message as many times as a or b has it, whichever
+// is more: the errors either load of the official build can log.
+func mostOf(a, b []string) []string {
+	count := map[string]int{}
+	for _, m := range a {
+		count[m]++
+	}
+	out := slices.Clone(a)
+	for _, m := range b {
+		if count[m] > 0 {
+			count[m]--
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // newMessages returns the messages slim logged more often than official,

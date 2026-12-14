@@ -137,18 +137,24 @@ func solid(w, h int, c color.Color) *image.RGBA {
 func TestCompare(t *testing.T) {
 	a := solid(10, 10, color.RGBA{100, 100, 100, 255})
 	b := solid(10, 10, color.RGBA{100, 100, 100, 255})
-	if d := Compare(a, b, 0); d.Differing != 0 || d.Fraction != 0 || d.Pixels != 100 {
+	if d := Compare(a, nil, b, 0); d.Differing != 0 || d.Fraction != 0 || d.Pixels != 100 {
 		t.Errorf("same images: %+v", d)
 	}
 	b.Set(3, 4, color.RGBA{100, 102, 100, 255})
 	b.Set(5, 5, color.RGBA{0, 0, 0, 255})
-	if d := Compare(a, b, 0); d.Differing != 2 || d.Fraction != 0.02 || d.Image.RGBAAt(5, 5) != (color.RGBA{R: 255, A: 255}) {
+	if d := Compare(a, nil, b, 0); d.Differing != 2 || d.Fraction != 0.02 || d.Image.RGBAAt(5, 5) != (color.RGBA{R: 255, A: 255}) {
 		t.Errorf("two pixels: %+v", d)
 	}
-	if d := Compare(a, b, 2); d.Differing != 1 {
+	if d := Compare(a, nil, b, 2); d.Differing != 1 {
 		t.Errorf("tolerance 2: %+v", d)
 	}
-	if d := Compare(a, solid(10, 11, color.Black), 0); !d.SizeMismatch || d.Fraction != 1 {
+	// A pixel that differs between two official screenshots is not compared.
+	again := solid(10, 10, color.RGBA{100, 100, 100, 255})
+	again.Set(5, 5, color.RGBA{1, 2, 3, 255})
+	if d := Compare(a, again, b, 0); d.Differing != 1 || d.Unstable != 1 || d.Fraction != 1.0/99 || d.Image.RGBAAt(5, 5) != (color.RGBA{B: 255, A: 255}) {
+		t.Errorf("one unstable pixel: %+v", d)
+	}
+	if d := Compare(a, nil, solid(10, 11, color.Black), 0); !d.SizeMismatch || d.Fraction != 1 {
 		t.Errorf("sizes differ: %+v", d)
 	}
 }
@@ -166,6 +172,14 @@ func TestClassify(t *testing.T) {
 	wantWarns := []string{"WARNING: 2D MSAA is not yet supported for GLES3. at: render_target_set_msaa (drivers/gles3/storage/texture_storage.cpp:3949)"}
 	if !slices.Equal(errs, wantErrs) || !slices.Equal(warns, wantWarns) {
 		t.Errorf("errors %q, warnings %q", errs, warns)
+	}
+}
+
+func TestMostOf(t *testing.T) {
+	got := mostOf([]string{"a", "b", "b"}, []string{"c", "b", "a", "a"})
+	want := []string{"a", "b", "b", "c", "a"}
+	if !slices.Equal(got, want) {
+		t.Errorf("mostOf = %q, want %q", got, want)
 	}
 }
 
@@ -213,6 +227,10 @@ func TestJudge(t *testing.T) {
 	v, _ := Judge(smallest, ok, ok, []Shot{text})
 	if len(v.Visible) != 1 || !strings.Contains(v.Visible[0], "fallback text server") {
 		t.Errorf("visible changes = %q", v.Visible)
+	}
+	if _, err := Judge(safe, ok, ok, []Shot{{Name: "start", Official: "o", Slim: "s", Diff: Diff{Pixels: 100, Unstable: 51}}}); err == nil ||
+		!strings.Contains(err.Error(), "fixed seed") {
+		t.Errorf("unstable screenshot: %v", err)
 	}
 	if _, err := Judge(safe, Run{Failure: "boom"}, ok, nil); err == nil {
 		t.Error("a failing official build was judged")

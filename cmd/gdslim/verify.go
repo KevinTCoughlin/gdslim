@@ -19,9 +19,11 @@ const verifyUsage = `usage: gdslim verify [flags] <build-folder>
 
 Loads the official and the slim export that gdslim build wrote in headless
 Chrome, plays the same scenario against both, and compares their
-screenshots. The preset is refused if the slim build does not start, fails a
-step, logs an error the official one does not, or looks different by more
-than the preset allows (safe: not one pixel). Writes verify.json and the
+screenshots. The official build is played twice: pixels that differ between
+its two runs (a random puzzle, a blinking caret) are not compared. The
+preset is refused if the slim build does not start, fails a step, logs an
+error the official one does not, or looks different by more than the preset
+allows (safe: not one pixel). Writes verify.json and the
 screenshots in the folder's verify/ and prints the report.
 
 Exit status: 0 accepted, 3 refused, 1 when verification itself failed
@@ -134,9 +136,9 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	_, _ = fmt.Fprintf(stdout, "%s\n", data)
-	_, _ = fmt.Fprintf(stderr, "First frame: official %d ms, slim %d ms (unthrottled)\n", report.Official.ReadyMs, report.Slim.ReadyMs)
+	_, _ = fmt.Fprintf(stderr, "First frame: official %d ms, slim %d ms (served locally, unthrottled)\n", report.Official.ReadyMs, report.Slim.ReadyMs)
 	for _, s := range report.Shots {
-		_, _ = fmt.Fprintf(stderr, "Screenshot %s: %d of %d pixels differ\n", s.Name, s.Differing, s.Pixels)
+		_, _ = fmt.Fprintf(stderr, "Screenshot %s: %d of %d pixels differ (%d unstable, not compared)\n", s.Name, s.Differing, s.Pixels, s.Unstable)
 	}
 	for _, v := range report.Verdict.Visible {
 		_, _ = fmt.Fprintf(stderr, "Visible: %s\n", v)
