@@ -2,6 +2,8 @@ package analyze
 
 import (
 	"encoding/json"
+	"maps"
+	"math/rand/v2"
 	"os"
 	"slices"
 	"strings"
@@ -130,4 +132,68 @@ func readFile(t *testing.T, name string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// KeepReasons on random used sets over Godot 4.8's class tree: it keeps the
+// closure a plain fixed point computes, every reason holds, and every chain of
+// reasons ends at a used or always-kept class.
+func TestKeepReasonsOnRandomProjects(t *testing.T) {
+	db, deps := loadGodot(t, "4.8")
+	names := slices.Sorted(maps.Keys(db))
+	always := map[string]bool{}
+	for _, root := range alwaysKept {
+		for _, name := range names {
+			if db.isA(name, root) {
+				always[name] = true
+			}
+		}
+	}
+	rng := rand.New(rand.NewPCG(1, 2))
+	for run := range 300 {
+		used := map[string]struct{}{"NotAClass": {}}
+		for range rng.IntN(40) {
+			used[names[rng.IntN(len(names))]] = struct{}{}
+		}
+
+		want := map[string]bool{}
+		for name := range always {
+			want[name] = true
+		}
+		for name := range used {
+			if _, ok := db[name]; ok {
+				want[name] = true
+			}
+		}
+		for grew := true; grew; {
+			grew = false
+			for name := range maps.Clone(want) {
+				for _, next := range append([]string{db[name].Parent}, deps[name]...) {
+					if _, ok := db[next]; ok && !want[next] {
+						want[next], grew = true, true
+					}
+				}
+			}
+		}
+
+		reasons := KeepReasons(used, db, deps)
+		if len(reasons) != len(want) {
+			t.Fatalf("run %d: %d kept, want %d", run, len(reasons), len(want))
+		}
+		for name, why := range reasons {
+			_, isUsed := used[name]
+			ok := want[name] && (why.How == "used" && isUsed ||
+				why.How == "always" && always[name] ||
+				why.How == "ancestor" && db[why.Of].Parent == name ||
+				why.How == "dependency" && slices.Contains(deps[why.Of], name))
+			if !ok {
+				t.Fatalf("run %d: %s kept as %+v", run, name, why)
+			}
+			for steps, at := 0, name; reasons[at].Of != ""; steps++ {
+				if steps > len(db) {
+					t.Fatalf("run %d: the reasons for %s loop", run, name)
+				}
+				at = reasons[at].Of
+			}
+		}
+	}
 }
