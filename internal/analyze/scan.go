@@ -286,10 +286,11 @@ func projectDataDir(project fs.FS) string {
 
 // walkProject calls visit with each file of the project the editor's file
 // system holds (EditorFileSystem::_scan_new_dir), in path order: it skips
-// hidden files and folders, the project data folder, and any folder that
-// holds a .gdignore file or another project. The export reads the same file
-// system, so it ships none of them. It also skips the paths the export leaves
-// out (excluded); an .import file goes with its source.
+// hidden folders, the project data folder, and any folder that holds a
+// .gdignore file or another project. The export reads the same file system,
+// so it ships none of them. Hidden files are kept: the editor lists them on
+// Windows, and over-detecting is safe. It also skips the paths the export
+// leaves out (excluded); an .import file goes with its source.
 func walkProject(project fs.FS, dataDir string, excluded []*regexp.Regexp, visit func(p string) error) error {
 	return fs.WalkDir(project, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -305,7 +306,7 @@ func walkProject(project fs.FS, dataDir string, excluded []*regexp.Regexp, visit
 			return nil
 		}
 		source, _ := strings.CutSuffix(p, ".import")
-		if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") || isExcluded(source, excluded) {
+		if !d.Type().IsRegular() || isExcluded(source, excluded) {
 			return nil
 		}
 		return visit(p)

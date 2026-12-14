@@ -107,7 +107,8 @@ func TestUsedClasses(t *testing.T) {
 	}
 	// Control and Theme are declared types, kept without the class filter;
 	// Image is in icon.svg's imported file. Tree is only in .godot's editor
-	// cache and an excluded path; Tween only in a hidden file.
+	// cache and an excluded path; Tween only in a file named ".gd", which has
+	// no suffix.
 	want := []string{"CompressedTexture2D", "Control", "GDScript", "Image", "PackedScene", "Theme", "Timer"}
 	if keys := sortedKeys(got); !slices.Equal(keys, want) {
 		t.Errorf("UsedClasses = %q, want %q", keys, want)
@@ -163,7 +164,7 @@ func TestUsedClassesReadsOnlyImportedFilesOfExportedSources(t *testing.T) {
 }
 
 // The editor's file system, which the export reads too, leaves out hidden
-// files and folders, folders with a .gdignore file, and nested projects.
+// folders, folders with a .gdignore file, and nested projects.
 func TestClassScanSkipsWhatTheEditorSkips(t *testing.T) {
 	classes := map[string]bool{"Button": true, "Timer": true}
 	msdf := []byte("[remap]\nimporter=\"font_data_dynamic\"\n[params]\nmultichannel_signed_distance_field=true\n")
@@ -176,9 +177,7 @@ func TestClassScanSkipsWhatTheEditorSkips(t *testing.T) {
 		"vendor/demo/project.godot":  {Data: []byte("config_version=5\n")},
 		"vendor/demo/demo.gd":        {Data: []byte("extends Timer")},
 		".github/x.tscn":             {Data: []byte(`[node type="Label"]`)},
-		"ui/.backup.tscn":            {Data: []byte(`[node type="Label"]`)},
 		"ui/.hidden/font.ttf.import": {Data: msdf},
-		"ui/.font.ttf.import":        {Data: msdf},
 	}
 	got, err := UsedClasses(project, func(n string) bool { return classes[n] }, nil)
 	if err != nil {

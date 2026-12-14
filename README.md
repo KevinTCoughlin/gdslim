@@ -40,8 +40,8 @@ profile that disables the engine classes the project does not use and turns
 off the build options it does not need, such as 3D, physics or XR, by the
 editor's own rules. Godot 4.8 is supported. `-exclude` takes the paths your
 export leaves out; the JSON report lists the classes used and disabled and the
-build options set. Like the editor, the scan skips hidden files and folders,
-folders with a `.gdignore` file and nested projects, and reads only the
+build options set. Like the editor, the scan skips hidden folders, folders
+with a `.gdignore` file and nested projects, and reads only the
 imported files in `.godot`, so the profile is the same whether or not the
 project was exported before.
 
