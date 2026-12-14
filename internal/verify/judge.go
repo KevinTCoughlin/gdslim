@@ -14,7 +14,8 @@ import (
 type Diff struct {
 	Pixels int `json:"pixels"`
 	// Unstable pixels differ between two loads of the official build, such
-	// as a random puzzle or a blinking caret; they are not compared.
+	// as a blinking caret; they are not compared. Two loads only catch
+	// some of what is random: a scenario should seed the game first.
 	Unstable  int `json:"unstable"`
 	Differing int `json:"differing"`
 	// Fraction is Differing over the stable pixels; 1 when the sizes differ.

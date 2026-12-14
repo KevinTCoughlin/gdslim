@@ -20,7 +20,8 @@ const verifyUsage = `usage: gdslim verify [flags] <build-folder>
 Loads the official and the slim export that gdslim build wrote in headless
 Chrome, plays the same scenario against both, and compares their
 screenshots. The official build is played twice: pixels that differ between
-its two runs (a random puzzle, a blinking caret) are not compared. The
+its two runs, such as a blinking caret, are not compared. Two runs don't
+catch everything random, so seed the game first. The
 preset is refused if the slim build does not start, fails a step, logs an
 error the official one does not, or looks different by more than the preset
 allows (safe: not one pixel). Writes verify.json and the
