@@ -1,0 +1,13 @@
+# magic-square at 960x640, as spike/scripts/interact.mjs plays it: open the
+# difficulty dropdown, then start a game from seed 42.
+wait 800
+click 420 174
+wait 500
+screenshot dropdown
+key Escape
+wait 300
+click 535 174
+type 42
+click 607 174
+wait 800
+screenshot seed42
