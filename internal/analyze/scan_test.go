@@ -487,3 +487,23 @@ func TestClassSourcesCSVTranslationNeverImported(t *testing.T) {
 		})
 	}
 }
+
+// The Ogg Vorbis importer's AudioStreamOggVorbis holds an OggPacketSequence,
+// which a fresh clone only names through the importer.
+func TestClassSourcesOggNeverImported(t *testing.T) {
+	project := fstest.MapFS{
+		"project.godot":    {Data: []byte("config_version=5\n")},
+		"music.ogg.import": {Data: []byte("[remap]\n\nimporter=\"oggvorbisstr\"\ntype=\"AudioStreamOggVorbis\"\n")},
+	}
+	got, err := ClassSources(project, func(string) bool { return false }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Source{
+		"AudioStreamOggVorbis": {"music.ogg.import", 4},
+		"OggPacketSequence":    {Path: "music.ogg.import"},
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("ClassSources = %v\nwant %v", got, want)
+	}
+}

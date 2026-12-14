@@ -242,25 +242,33 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 }
 
 // importerClasses returns the classes an import's output holds besides the
-// type its .import file declares, for importers that write their output next
-// to the source rather than in the project data folder. A project that was
-// never imported has no such output to read: a fresh clone only has the
-// .import file, which names the importer and its options.
+// type its .import file declares. A project that was never imported has no
+// output to read, only the .import file, which names the importer and its
+// options; the export imports it first, so the output's classes are needed.
 //
-// In Godot 4.8 only the CSV translation importer does: it writes one
-// Translation per locale, compressed to an OptimizedTranslation unless its
-// compress option is Disabled (0). Auto (1, the default) compresses when the
-// file has no context or plural columns; this keeps OptimizedTranslation
-// whenever it may.
+// In Godot 4.8:
+//   - the CSV translation importer writes one Translation per locale next to
+//     the source, compressed to an OptimizedTranslation unless its compress
+//     option is Disabled (0). Auto (1, the default) compresses when the file
+//     has no context or plural columns; this keeps OptimizedTranslation
+//     whenever it may.
+//   - the Ogg Vorbis importer writes an AudioStreamOggVorbis that holds its
+//     data in an OggPacketSequence.
+//
+// Other importers' outputs are only known once imported: a fresh clone's
+// imported 3D scenes, for one, are read only after an import.
 func importerClasses(values map[string]string) []string {
-	if settingValue(values["remap/importer"]) != "csv_translation" {
-		return nil
+	switch settingValue(values["remap/importer"]) {
+	case "csv_translation":
+		switch values["params/compress"] {
+		case "0", "false":
+			return nil
+		}
+		return []string{"OptimizedTranslation"}
+	case "oggvorbisstr":
+		return []string{"OggPacketSequence"}
 	}
-	switch values["params/compress"] {
-	case "0", "false":
-		return nil
-	}
-	return []string{"OptimizedTranslation"}
+	return nil
 }
 
 // importedFiles returns the files in the project data folder's imported/ an
