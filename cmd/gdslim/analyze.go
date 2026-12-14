@@ -16,7 +16,8 @@ import (
 const analyzeUsage = `usage: gdslim analyze [flags] <project>
 
 Scans a Godot project and writes a build profile (.gdbuild) that disables the
-engine classes the project does not use. Prints a JSON report on stdout.
+engine classes the project does not use and sets the build options (2D, 3D,
+physics, XR, ...) it does not need. Prints a JSON report on stdout.
 
 Flags:
 `
