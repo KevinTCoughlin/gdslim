@@ -2,6 +2,7 @@ package analyze
 
 import (
 	"bytes"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -112,6 +113,38 @@ func TestUsedClasses(t *testing.T) {
 	}
 }
 
+func TestClassSources(t *testing.T) {
+	classes := map[string]bool{"Button": true, "Timer": true, "Image": true, "Label": true}
+	project := fstest.MapFS{
+		".godot/imported/a.ctex": {Data: []byte("RSRC\x00Image\x00Button")},
+		"a.png.ctex":             {Data: []byte("RSRC\x00Image")},
+		"main.gd":                {Data: []byte("extends Control\n\n# a Timer\nvar t := Timer.new()\n")},
+		"main.tscn":              {Data: []byte("[gd_scene]\n[node type=\"Control\"]\n\xff\n[node type=\"Button\"]\n")},
+		"z/menu.tscn":            {Data: []byte("[node type=\"Label\"]\n")},
+		"z/label.gd":             {Data: []byte("# Label\n")},
+	}
+	got, err := ClassSources(project, func(n string) bool { return classes[n] }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Source{
+		// A line in the project's text beats a binary resource, which beats
+		// the .godot cache; a line beats the file's own type.
+		"Button": {"main.tscn", 4}, // a byte that isn't UTF-8 still ends no line
+		"Image":  {"a.png.ctex", 0},
+		// The first mention wins, comments included: the scan over-detects.
+		"Timer": {"main.gd", 3},
+		// main.gd's Control isn't a class here; the scene declares it.
+		"Control":     {"main.tscn", 2},
+		"Label":       {"z/label.gd", 1},
+		"GDScript":    {"main.gd", 0},
+		"PackedScene": {"main.tscn", 0},
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("ClassSources = %v\nwant %v", got, want)
+	}
+}
+
 func TestCompileExcludesMatchesWholePath(t *testing.T) {
 	excluded, err := CompileExcludes([]string{`a|ab`})
 	if err != nil {
@@ -152,7 +185,19 @@ func FuzzTypeDeclarations(f *testing.F) {
 				t.Fatalf("%q is not declared in %q", name, text)
 			}
 		}
+		checkSpans(t, text, typeDeclarations(text))
 	})
+}
+
+// checkSpans: each span's offset is where its name starts in text, and the
+// offsets only grow, as ClassSources' line count needs.
+func checkSpans(t *testing.T, text string, spans []span) {
+	t.Helper()
+	for i, sp := range spans {
+		if !strings.HasPrefix(text[sp.at:], sp.name) || i > 0 && sp.at <= spans[i-1].at {
+			t.Fatalf("span %d %+v of %q", i, sp, text)
+		}
+	}
 }
 
 func FuzzScriptIdentifiers(f *testing.F) {
@@ -170,6 +215,7 @@ func FuzzScriptIdentifiers(f *testing.F) {
 				t.Fatalf("%q is not in %q", name, text)
 			}
 		}
+		checkSpans(t, text, scriptIdentifiers(text))
 	})
 }
 
