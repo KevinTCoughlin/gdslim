@@ -4,7 +4,11 @@
 //   - <version>/classdb.json: the class tree, written by
 //     spike/scripts/dump_classdb.gd from that version's editor;
 //   - <version>/class_dependencies.json: the ADD_CLASS_DEPENDENCY table, read
-//     from that version's source by analyze.ClassDependencies.
+//     from that version's source by analyze.ClassDependencies;
+//   - <version>/build_options.json: the editor's build option table
+//     (EditorBuildProfile in editor/settings/editor_build_profile.cpp), with
+//     the defaults of the project settings it checks (main/main.cpp,
+//     servers/), in analyze.BuildOptions' format.
 //
 // A version is Godot's major.minor, as project.godot's config/features names it.
 package godotdata
@@ -38,6 +42,9 @@ func ClassDB(version string) ([]byte, error) { return read(version, "classdb.jso
 func ClassDependencies(version string) ([]byte, error) {
 	return read(version, "class_dependencies.json")
 }
+
+// BuildOptions returns the build option table for a Godot version.
+func BuildOptions(version string) ([]byte, error) { return read(version, "build_options.json") }
 
 func read(version, name string) ([]byte, error) {
 	if !slices.Contains(Versions(), version) {

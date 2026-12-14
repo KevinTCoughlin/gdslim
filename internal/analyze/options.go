@@ -1,0 +1,122 @@
+package analyze
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"github.com/kevintcoughlin/gdslim/internal/godotdata"
+)
+
+// BuildOption is one SCons option a build profile can set, with the editor's
+// rules for when a project needs it (EditorBuildProfile, in Godot's
+// editor/settings/editor_build_profile.cpp).
+type BuildOption struct {
+	ID string `json:"id"`
+	// DisableValue turns the feature off: true for disable_3d, false for
+	// module_jolt_physics_enabled.
+	DisableValue      bool `json:"disable_value"`
+	DisabledByDefault bool `json:"disabled_by_default"`
+	// ExplicitUse options are off unless a setting or an imported file asks
+	// for them.
+	ExplicitUse bool `json:"explicit_use"`
+	// Requires: the option is off when every option listed is off.
+	Requires []string `json:"requires"`
+	// Classes: the option stays when any of these classes is kept.
+	Classes []string `json:"classes"`
+	// Settings: the option stays when a project setting has one of the values.
+	Settings map[string][]any `json:"settings"`
+}
+
+// BuildOptions is a Godot version's build option table, in the editor's
+// order: an option's Requires come before it.
+type BuildOptions struct {
+	Options []BuildOption `json:"options"`
+	// SettingDefaults are the values of settings project.godot leaves out.
+	SettingDefaults map[string]any `json:"setting_defaults"`
+}
+
+// LoadBuildOptions parses a build option table.
+func LoadBuildOptions(data []byte) (BuildOptions, error) {
+	var b BuildOptions
+	err := json.Unmarshal(data, &b)
+	return b, err
+}
+
+const (
+	textServerAdvanced = "module_text_server_adv_enabled"
+	textServerFallback = "module_text_server_fb_enabled"
+)
+
+// Disabled returns the build options a profile sets, with the values to
+// write, by the editor's rules (EditorBuildProfileManager::_detect_from_project).
+// Each option, in order:
+//
+//  1. is off if it requires options and they are all off;
+//  2. otherwise stays if one of its classes is kept, a project setting has one
+//     of its values, or an imported file asks for it (buildDeps);
+//  3. otherwise is off if it has classes or settings to check or is
+//     explicit-use, and keeps its default if it has none.
+//
+// The fallback text server comes in when the advanced one goes. Only options
+// that differ from their defaults are returned. settings are project.godot's
+// values (ConfigValues); a setting it leaves out has its default.
+//
+// The editor reads settings with its own platform's overrides: on macOS
+// rendering/rendering_device/driver reads driver.macos if the project sets
+// it. This reads each name as written, so the answer is the same everywhere.
+func (b BuildOptions) Disabled(kept map[string]bool, settings map[string]string, buildDeps map[string]bool) map[string]bool {
+	off := map[string]bool{}
+	for _, o := range b.Options {
+		off[o.ID] = o.DisabledByDefault
+	}
+	for _, o := range b.Options {
+		if len(o.Requires) > 0 && !slices.ContainsFunc(o.Requires, func(r string) bool { return !off[r] }) {
+			off[o.ID] = true
+			continue
+		}
+		if slices.ContainsFunc(o.Classes, func(c string) bool { return kept[c] }) ||
+			b.settingWants(o, settings) || buildDeps[o.ID] {
+			continue
+		}
+		if len(o.Classes) > 0 || len(o.Settings) > 0 || o.ExplicitUse {
+			off[o.ID] = true
+		}
+	}
+	if off[textServerAdvanced] {
+		off[textServerFallback] = false
+	}
+
+	values := map[string]bool{}
+	for _, o := range b.Options {
+		if off[o.ID] != o.DisabledByDefault {
+			values[o.ID] = o.DisableValue == off[o.ID]
+		}
+	}
+	return values
+}
+
+func (b BuildOptions) settingWants(o BuildOption, settings map[string]string) bool {
+	for name, wants := range o.Settings {
+		have := b.SettingDefaults[name]
+		if text, ok := settings[name]; ok {
+			have = settingValue(text)
+		}
+		if slices.Contains(wants, have) {
+			return true
+		}
+	}
+	return false
+}
+
+func loadBuildOptions(version string) (BuildOptions, error) {
+	table, err := godotdata.BuildOptions(version)
+	if err != nil {
+		return BuildOptions{}, err
+	}
+	options, err := LoadBuildOptions(table)
+	if err != nil {
+		return BuildOptions{}, fmt.Errorf("build option table for Godot %s: %w", version, err)
+	}
+	return options, nil
+}
