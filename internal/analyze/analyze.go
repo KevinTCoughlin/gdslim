@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,8 +41,12 @@ type Result struct {
 	UsedClasses []string
 	// DisabledClasses are the classes the build profile disables, sorted.
 	DisabledClasses []string
-	// BuildOptions are the build options the profile sets, with their values.
+	// BuildOptions are the build options the profile sets, with their values:
+	// the editor's, then module_<name>_enabled=false for each module the
+	// project doesn't need.
 	BuildOptions map[string]bool
+	// Modules is what the profile does with each engine module, and why.
+	Modules map[string]ModuleChoice
 }
 
 // Analyze scans a project and computes its build profile with the given Godot
@@ -76,11 +81,23 @@ func Analyze(project fs.FS, version string, excluded []*regexp.Regexp) (Result, 
 	}
 	slices.Sort(names)
 	keep := KeptClasses(used, db, deps)
+	table, rules, err := loadModules(version)
+	if err != nil {
+		return Result{}, err
+	}
+	facts, err := ProjectModuleFacts(project, excluded)
+	if err != nil {
+		return Result{}, err
+	}
+	buildOptions := options.Disabled(keep, ConfigValues(projectGodot), buildDeps)
+	modules := DeriveModules(table, rules, buildOptions, keep, facts, project)
+	maps.Copy(buildOptions, DisabledModules(modules))
 	return Result{
 		GodotVersion:    version,
 		UsedClasses:     names,
 		DisabledClasses: disabledClasses(keep, db),
-		BuildOptions:    options.Disabled(keep, ConfigValues(projectGodot), buildDeps),
+		BuildOptions:    buildOptions,
+		Modules:         modules,
 	}, nil
 }
 

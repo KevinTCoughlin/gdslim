@@ -42,6 +42,10 @@ type report struct {
 	UsedClasses     []string        `json:"used_classes"`
 	DisabledClasses []string        `json:"disabled_classes"`
 	BuildOptions    map[string]bool `json:"build_options"`
+	Modules         struct {
+		Kept     map[string]string `json:"kept"`
+		Disabled []string          `json:"disabled"`
+	} `json:"modules"`
 }
 
 func TestAnalyzeWritesProfileAndReport(t *testing.T) {
@@ -76,6 +80,21 @@ func TestAnalyzeWritesProfileAndReport(t *testing.T) {
 	}
 	if _, ok := r.BuildOptions["opengl3"]; ok {
 		t.Errorf("opengl3 is needed, but build_options = %v", r.BuildOptions)
+	}
+
+	// The scripts need GDScript; nothing needs networking. Each disabled
+	// module is turned off in the profile, and modules a build option decides
+	// are in neither list.
+	if r.Modules.Kept["gdscript"] != "class GDScript is kept" || !slices.Contains(r.Modules.Disabled, "websocket") {
+		t.Errorf("modules = %+v", r.Modules)
+	}
+	for _, m := range r.Modules.Disabled {
+		if v, ok := r.BuildOptions["module_"+m+"_enabled"]; !ok || v {
+			t.Errorf("module %s is disabled, but build_options has %v", m, v)
+		}
+	}
+	if _, ok := r.Modules.Kept["text_server_adv"]; ok || slices.Contains(r.Modules.Disabled, "godot_physics_2d") {
+		t.Errorf("modules lists ones a build option decides: %+v", r.Modules)
 	}
 
 	var profile struct {

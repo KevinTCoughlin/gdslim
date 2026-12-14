@@ -43,6 +43,15 @@ file's own resource type, every class that keeps a hardcoded one, and the
 over-detects on purpose: keeping an unused class costs bytes, and dropping a
 used one breaks the game.
 
+Engine modules (`module_<name>_enabled`) get the same treatment. A table
+generated from that version's source lists the classes each module declares
+and the modules it depends on; hand-written rules say what else needs each
+one: an image format the game loads as it is (the project icon is stored
+unimported), a script word such as `rpc`, an import that may hold
+VRAM-compressed textures. A module is kept when one of its classes is kept,
+a rule asks for it or a kept module depends on it; a module without a rule is
+kept.
+
 A class used only by name at run time (`ClassDB.instantiate("Name")`) can't be
 seen by a scan. The project can list such classes, and the report states what
 verification exercised and what it didn't.

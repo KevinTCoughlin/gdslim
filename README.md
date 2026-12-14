@@ -38,7 +38,9 @@ go build ./cmd/gdslim
 `gdslim analyze` scans the project and writes `gdslim.gdbuild`, a build
 profile that disables the engine classes the project does not use and turns
 off the build options it does not need, such as 3D, physics or XR, by the
-editor's own rules. Godot 4.8 is supported. `-exclude` takes the paths your
+editor's own rules. It also turns off the engine modules the project does not
+need, such as networking, audio codecs or image formats; the report says why
+it keeps each one it keeps. Godot 4.8 is supported. `-exclude` takes the paths your
 export leaves out; the JSON report lists the classes used and disabled and the
 build options set. Like the editor, the scan skips hidden folders, folders
 with a `.gdignore` file and nested projects, and reads only the
@@ -76,8 +78,7 @@ differing pixel, smallest 2 %.
   whole engine feature in the build, and what removing them would save. For
   magic-square: one `OptionButton` keeps the advanced GUI classes; replacing it
   would save 0.22 MB more.
-- `gdslim build`: only the modules a project needs, and time to first frame
-  on a throttled connection in `gdslim verify`.
+- Time to first frame on a throttled connection in `gdslim verify`.
 - `gdslim serve`: the same engine behind a web interface and a job queue.
 - Targets after Web: Android, desktop, retro handhelds.
 

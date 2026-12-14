@@ -8,7 +8,13 @@
 //   - <version>/build_options.json: the editor's build option table
 //     (EditorBuildProfile in editor/settings/editor_build_profile.cpp), with
 //     the defaults of the project settings it checks (main/main.cpp,
-//     servers/), in analyze.BuildOptions' format.
+//     servers/), in analyze.BuildOptions' format;
+//   - <version>/modules.json: the engine modules, with the classes each
+//     declares and the modules it depends on, written from that version's
+//     source by genmodules (go run ./internal/godotdata/genmodules -src
+//     <godot source> -version <version>);
+//   - <version>/module_rules.json: what a project needs each module for, by
+//     hand, in analyze.ModuleRules' format.
 //
 // A version is Godot's major.minor, as project.godot's config/features names it.
 package godotdata
@@ -45,6 +51,12 @@ func ClassDependencies(version string) ([]byte, error) {
 
 // BuildOptions returns the build option table for a Godot version.
 func BuildOptions(version string) ([]byte, error) { return read(version, "build_options.json") }
+
+// Modules returns the module table for a Godot version.
+func Modules(version string) ([]byte, error) { return read(version, "modules.json") }
+
+// ModuleRules returns the rules that say which modules a project needs.
+func ModuleRules(version string) ([]byte, error) { return read(version, "module_rules.json") }
 
 func read(version, name string) ([]byte, error) {
 	if !slices.Contains(Versions(), version) {
