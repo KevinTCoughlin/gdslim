@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/kevintcoughlin/gdslim/internal/godotdata"
 )
@@ -127,18 +126,12 @@ func loadBuildOptions(version string) (BuildOptions, error) {
 // BuildDependencies returns the build options the project's imported files
 // ask for, as Godot's importers' get_build_dependencies do. In Godot 4.8 only
 // fonts do: one imported as a multichannel signed distance field needs
-// module_msdfgen_enabled. excluded paths and hidden folders are skipped.
+// module_msdfgen_enabled. It reads the .import files the editor would (see
+// walkProject), skipping excluded sources.
 func BuildDependencies(project fs.FS, excluded []*regexp.Regexp) (map[string]bool, error) {
 	deps := map[string]bool{}
-	err := fs.WalkDir(project, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && p != "." && strings.HasPrefix(d.Name(), ".") {
-			return fs.SkipDir
-		}
-		source, ok := strings.CutSuffix(p, ".import")
-		if !d.Type().IsRegular() || !ok || isExcluded(source, excluded) {
+	err := walkProject(project, projectDataDir(project), excluded, func(p string) error {
+		if suffix(p) != ".import" {
 			return nil
 		}
 		text, err := fs.ReadFile(project, p)

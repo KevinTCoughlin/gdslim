@@ -68,12 +68,19 @@ func TestDisabledClassesSurvivesAParentLoop(t *testing.T) {
 	}
 }
 
-// The profile for magic-square, from the 61 classes the scan finds there and
-// Godot 4.8's embedded class tree and dependency table. It is the spike's
-// measured profile with one correction: the spike gave Tree's dependencies to
-// TreeItem, the first class in tree.h, so it disabled Slider although
-// FileDialog (kept, as a Window) needs Tree, and Tree needs HSlider. Slider
-// is kept now and VSlider, its other child, is the disabled root.
+// The profile for magic-square, from the 32 classes the scan finds there with
+// -exclude 'tests/.*' -exclude 'addons/gut/.*' (the same with or without an
+// earlier export's caches in .godot), and Godot 4.8's embedded class tree and
+// dependency table. It is the spike's measured profile with two corrections.
+//
+// The spike gave Tree's dependencies to TreeItem, the first class in tree.h,
+// so it disabled Slider although FileDialog (kept, as a Window) needs Tree,
+// and Tree needs HSlider. Slider is kept now and VSlider, its other child, is
+// the disabled root.
+//
+// The spike also read classes from .godot's caches, among them the converted
+// scenes of an export that included GUT (#13). Without them these classes are
+// disabled too, and with them, everything below them.
 func TestDisabledClassesForMagicSquare(t *testing.T) {
 	db, deps := loadGodot(t, "4.8")
 	used := map[string]struct{}{}
@@ -84,13 +91,25 @@ func TestDisabledClassesForMagicSquare(t *testing.T) {
 	if err := json.Unmarshal(readFile(t, "../../spike/results/magic-square.gdbuild"), &spike); err != nil {
 		t.Fatal(err)
 	}
-	want := slices.DeleteFunc(slices.Clone(spike.DisabledClasses), func(c string) bool { return c == "Slider" })
-	want = append(want, "VSlider")
+	onlyInCaches := []string{"ButtonGroup", "CanvasLayer", "CheckBox", "CheckButton", "ColorRect", "DPITexture",
+		"Node2D", "Panel", "ProgressBar", "RichTextLabel", "ScrollContainer", "Shortcut", "SplitContainer",
+		"StatusIndicator", "SyntaxHighlighter", "TabBar", "TabContainer", "TextureButton"}
+	roots := map[string]bool{"VSlider": true}
+	for _, c := range append(spike.DisabledClasses, onlyInCaches...) {
+		roots[c] = c != "Slider"
+	}
+	var want []string
+	for c, root := range roots {
+		// A profile lists no class below another it disables.
+		if root && !slices.ContainsFunc(onlyInCaches, func(r string) bool { return r != c && db.isA(c, r) }) {
+			want = append(want, c)
+		}
+	}
 	slices.Sort(want)
 
 	got := DisabledClasses(used, db, deps)
-	if len(used) != 61 || len(got) != 187 || !slices.Equal(got, want) {
-		t.Errorf("used %d, disabled %d: %q", len(used), len(got), got)
+	if len(used) != 32 || len(got) != 168 || !slices.Equal(got, want) {
+		t.Errorf("used %d, disabled %d: %q\nwant %q", len(used), len(got), got, want)
 	}
 }
 
