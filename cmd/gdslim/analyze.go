@@ -35,6 +35,7 @@ type analyzeReport struct {
 	UsedClasses     []string        `json:"used_classes"`
 	DisabledClasses []string        `json:"disabled_classes"`
 	BuildOptions    map[string]bool `json:"build_options"`
+	Tips            []analyze.Tip   `json:"tips"`
 }
 
 func runAnalyze(args []string, stdout, stderr io.Writer) int {
@@ -95,6 +96,7 @@ func analyzeProject(dir, version string, excluded []*regexp.Regexp, out string, 
 		UsedClasses:     result.UsedClasses,
 		DisabledClasses: result.DisabledClasses,
 		BuildOptions:    result.BuildOptions,
+		Tips:            result.Tips,
 	}, "", "  ")
 	if err != nil {
 		return err

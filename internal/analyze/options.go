@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -63,12 +64,25 @@ const (
 //
 // The fallback text server comes in when the advanced one goes. Only options
 // that differ from their defaults are returned. settings are project.godot's
-// values (ConfigValues); a setting it leaves out has its default.
+// values (ConfigValues); a setting it leaves out has its default. buildDeps
+// are from BuildDependencies.
 //
 // The editor reads settings with its own platform's overrides: on macOS
 // rendering/rendering_device/driver reads driver.macos if the project sets
 // it. This reads each name as written, so the answer is the same everywhere.
-func (b BuildOptions) Disabled(kept map[string]bool, settings map[string]string, buildDeps map[string]bool) map[string]bool {
+func (b BuildOptions) Disabled(kept map[string]bool, settings map[string]string, buildDeps map[string]string) map[string]bool {
+	off := b.off(kept, settings, buildDeps)
+	values := map[string]bool{}
+	for _, o := range b.Options {
+		if off[o.ID] != o.DisabledByDefault {
+			values[o.ID] = o.DisableValue == off[o.ID]
+		}
+	}
+	return values
+}
+
+// off says, for each option, whether the build goes without its feature.
+func (b BuildOptions) off(kept map[string]bool, settings map[string]string, buildDeps map[string]string) map[string]bool {
 	off := map[string]bool{}
 	for _, o := range b.Options {
 		off[o.ID] = o.DisabledByDefault
@@ -79,7 +93,7 @@ func (b BuildOptions) Disabled(kept map[string]bool, settings map[string]string,
 			continue
 		}
 		if slices.ContainsFunc(o.Classes, func(c string) bool { return kept[c] }) ||
-			b.settingWants(o, settings) || buildDeps[o.ID] {
+			len(b.wantingSettings(o, settings)) > 0 || buildDeps[o.ID] != "" {
 			continue
 		}
 		if len(o.Classes) > 0 || len(o.Settings) > 0 || o.ExplicitUse {
@@ -89,27 +103,23 @@ func (b BuildOptions) Disabled(kept map[string]bool, settings map[string]string,
 	if off[textServerAdvanced] {
 		off[textServerFallback] = false
 	}
-
-	values := map[string]bool{}
-	for _, o := range b.Options {
-		if off[o.ID] != o.DisabledByDefault {
-			values[o.ID] = o.DisableValue == off[o.ID]
-		}
-	}
-	return values
+	return off
 }
 
-func (b BuildOptions) settingWants(o BuildOption, settings map[string]string) bool {
-	for name, wants := range o.Settings {
-		have := b.SettingDefaults[name]
-		if text, ok := settings[name]; ok {
-			have = settingValue(text)
+// wantingSettings returns the settings that ask for o's feature, by name.
+func (b BuildOptions) wantingSettings(o BuildOption, settings map[string]string) []Keeper {
+	var found []Keeper
+	for _, name := range slices.Sorted(maps.Keys(o.Settings)) {
+		have, set := settings[name]
+		value := b.SettingDefaults[name]
+		if set {
+			value = settingValue(have)
 		}
-		if slices.Contains(wants, have) {
-			return true
+		if slices.Contains(o.Settings[name], value) {
+			found = append(found, Keeper{Setting: name, Value: value, Default: !set})
 		}
 	}
-	return false
+	return found
 }
 
 func loadBuildOptions(version string) (BuildOptions, error) {
@@ -125,11 +135,12 @@ func loadBuildOptions(version string) (BuildOptions, error) {
 }
 
 // BuildDependencies returns the build options the project's imported files
-// ask for, as Godot's importers' get_build_dependencies do. In Godot 4.8 only
+// ask for, as Godot's importers' get_build_dependencies do, each with the
+// first .import file that asks. In Godot 4.8 only
 // fonts do: one imported as a multichannel signed distance field needs
 // module_msdfgen_enabled. excluded paths and hidden folders are skipped.
-func BuildDependencies(project fs.FS, excluded []*regexp.Regexp) (map[string]bool, error) {
-	deps := map[string]bool{}
+func BuildDependencies(project fs.FS, excluded []*regexp.Regexp) (map[string]string, error) {
+	deps := map[string]string{}
 	err := fs.WalkDir(project, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -148,7 +159,9 @@ func BuildDependencies(project fs.FS, excluded []*regexp.Regexp) (map[string]boo
 		v := ConfigValues(text)
 		if settingValue(v["remap/importer"]) == "font_data_dynamic" &&
 			settingValue(v["params/multichannel_signed_distance_field"]) == true {
-			deps["module_msdfgen_enabled"] = true
+			if deps["module_msdfgen_enabled"] == "" {
+				deps["module_msdfgen_enabled"] = p
+			}
 		}
 		return nil
 	})

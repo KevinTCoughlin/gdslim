@@ -42,6 +42,8 @@ type Result struct {
 	DisabledClasses []string
 	// BuildOptions are the build options the profile sets, with their values.
 	BuildOptions map[string]bool
+	// Tips say what keeps each build option the profile leaves on.
+	Tips []Tip
 }
 
 // Analyze scans a project and computes its build profile with the given Godot
@@ -60,9 +62,13 @@ func Analyze(project fs.FS, version string, excluded []*regexp.Regexp) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
-	used, err := UsedClasses(project, func(name string) bool { _, ok := db[name]; return ok }, excluded)
+	sources, err := ClassSources(project, func(name string) bool { _, ok := db[name]; return ok }, excluded)
 	if err != nil {
 		return Result{}, err
+	}
+	used := map[string]struct{}{}
+	for name := range sources {
+		used[name] = struct{}{}
 	}
 	buildDeps, err := BuildDependencies(project, excluded)
 	if err != nil {
@@ -75,12 +81,18 @@ func Analyze(project fs.FS, version string, excluded []*regexp.Regexp) (Result, 
 		}
 	}
 	slices.Sort(names)
-	keep := KeptClasses(used, db, deps)
+	reasons := KeepReasons(used, db, deps)
+	keep := map[string]bool{}
+	for name := range reasons {
+		keep[name] = true
+	}
+	settings := ConfigValues(projectGodot)
 	return Result{
 		GodotVersion:    version,
 		UsedClasses:     names,
 		DisabledClasses: disabledClasses(keep, db),
-		BuildOptions:    options.Disabled(keep, ConfigValues(projectGodot), buildDeps),
+		BuildOptions:    options.Disabled(keep, settings, buildDeps),
+		Tips:            options.Tips(reasons, sources, settings, buildDeps),
 	}, nil
 }
 
