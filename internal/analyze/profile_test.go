@@ -102,7 +102,7 @@ func loadGodot(t *testing.T, version string) (ClassDB, map[string][]string) {
 }
 
 func TestBuildProfileMarshal(t *testing.T) {
-	got, err := NewBuildProfile(nil).Marshal()
+	got, err := NewBuildProfile(nil, nil).Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,8 +110,9 @@ func TestBuildProfileMarshal(t *testing.T) {
 	if string(got) != want {
 		t.Errorf("Marshal = %q, want %q", got, want)
 	}
-	got, _ = NewBuildProfile([]string{"Node3D"}).Marshal()
-	if !strings.Contains(string(got), "\"disabled_classes\": [\n\t\t\"Node3D\"\n\t]") {
+	got, _ = NewBuildProfile([]string{"Node3D"}, map[string]bool{"disable_3d": true, "d3d12": false}).Marshal()
+	if !strings.Contains(string(got), "\"disabled_classes\": [\n\t\t\"Node3D\"\n\t]") ||
+		!strings.Contains(string(got), "\"disabled_build_options\": {\n\t\t\"d3d12\": false,\n\t\t\"disable_3d\": true\n\t}") {
 		t.Errorf("Marshal = %q", got)
 	}
 }

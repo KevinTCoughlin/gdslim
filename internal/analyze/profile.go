@@ -119,13 +119,16 @@ type BuildProfile struct {
 	DisabledBuildOptions map[string]bool `json:"disabled_build_options"`
 }
 
-// NewBuildProfile returns a profile that disables the given classes and no
-// build options.
-func NewBuildProfile(disabled []string) BuildProfile {
+// NewBuildProfile returns a profile that disables the given classes and sets
+// the given build options.
+func NewBuildProfile(disabled []string, options map[string]bool) BuildProfile {
 	if disabled == nil {
 		disabled = []string{}
 	}
-	return BuildProfile{Type: "build_profile", DisabledClasses: disabled, DisabledBuildOptions: map[string]bool{}}
+	if options == nil {
+		options = map[string]bool{}
+	}
+	return BuildProfile{Type: "build_profile", DisabledClasses: disabled, DisabledBuildOptions: options}
 }
 
 // Marshal encodes the profile as the spike does: tab-indented JSON.

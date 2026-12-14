@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,7 +28,8 @@ func writeProject(t *testing.T, files map[string]string) string {
 }
 
 var smallProject = map[string]string{
-	"project.godot":   "config_version=5\n\n[application]\n\nconfig/features=PackedStringArray(\"4.8\", \"GL Compatibility\")\n",
+	"project.godot": "config_version=5\n\n[application]\n\nconfig/features=PackedStringArray(\"4.8\", \"GL Compatibility\")\n" +
+		"\n[rendering]\n\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
 	"main.tscn":       "[gd_scene format=3]\n\n[node name=\"Main\" type=\"Control\"]\n\n[node name=\"Play\" type=\"Button\" parent=\".\"]\n",
 	"main.gd":         "extends Control\n",
 	"tests/test.gd":   "extends Node3D\n",
@@ -35,10 +37,11 @@ var smallProject = map[string]string{
 }
 
 type report struct {
-	GodotVersion    string   `json:"godot_version"`
-	Profile         string   `json:"profile"`
-	UsedClasses     []string `json:"used_classes"`
-	DisabledClasses []string `json:"disabled_classes"`
+	GodotVersion    string          `json:"godot_version"`
+	Profile         string          `json:"profile"`
+	UsedClasses     []string        `json:"used_classes"`
+	DisabledClasses []string        `json:"disabled_classes"`
+	BuildOptions    map[string]bool `json:"build_options"`
 }
 
 func TestAnalyzeWritesProfileAndReport(t *testing.T) {
@@ -66,16 +69,26 @@ func TestAnalyzeWritesProfileAndReport(t *testing.T) {
 		t.Errorf("Node3D should be disabled: used %q", r.UsedClasses)
 	}
 
+	// No 3D anywhere but in tests/, and the project renders with Compatibility
+	// everywhere, so RenderingDevice goes.
+	if rd, ok := r.BuildOptions["rendering_device"]; !r.BuildOptions["disable_3d"] || !ok || rd {
+		t.Errorf("build_options = %v", r.BuildOptions)
+	}
+	if _, ok := r.BuildOptions["opengl3"]; ok {
+		t.Errorf("opengl3 is needed, but build_options = %v", r.BuildOptions)
+	}
+
 	var profile struct {
-		Type            string   `json:"type"`
-		DisabledClasses []string `json:"disabled_classes"`
+		Type                 string          `json:"type"`
+		DisabledClasses      []string        `json:"disabled_classes"`
+		DisabledBuildOptions map[string]bool `json:"disabled_build_options"`
 	}
 	data, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal(data, &profile); err != nil || profile.Type != "build_profile" ||
-		!slices.Equal(profile.DisabledClasses, r.DisabledClasses) {
+		!slices.Equal(profile.DisabledClasses, r.DisabledClasses) || !maps.Equal(profile.DisabledBuildOptions, r.BuildOptions) {
 		t.Errorf("profile %s does not match the report: %v", data, err)
 	}
 	if !strings.Contains(stderr.String(), "wrote "+out) {
