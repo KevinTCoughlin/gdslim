@@ -82,6 +82,9 @@ func channelDiff(a, b uint8) uint8 {
 type Run struct {
 	// ReadyMs is the time from navigation until the game's first frame.
 	ReadyMs int64 `json:"ready_ms"`
+	// Frames is how many frames the game ran after its first, all at the
+	// game's own 60 a second.
+	Frames int `json:"frames"`
 	// Errors and Warnings are what the page logged, Godot's warnings
 	// (with their "at:" lines) apart from everything else.
 	Errors   []string `json:"errors"`

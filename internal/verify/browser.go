@@ -5,6 +5,7 @@ package verify
 
 import (
 	"context"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -27,7 +28,8 @@ type Options struct {
 	Chrome string
 	// Width and Height are the page's size in CSS pixels.
 	Width, Height int
-	// Timeout bounds the wait for the game's first frame.
+	// Timeout bounds the wait for the game's first frame, and the real
+	// time each step may take to run its frames.
 	Timeout time.Duration
 	// Log receives the browser's own output.
 	Log io.Writer
@@ -48,13 +50,24 @@ func FindChrome() (string, error) {
 	return "", errors.New("no Chrome or Chromium found: pass -chrome or set CHROME")
 }
 
+// clockJS runs in the page before the game: it holds the game's frames
+// until a step lets them run, and gives every frame the same time.
+//
+//go:embed clock.js
+var clockJS string
+
 // readyCheck is what the page says about Godot's start: its default shell
-// removes #status once the engine has drawn, and shows #status-notice when
-// it cannot start.
+// removes #status once the engine has drawn its first frame, and shows
+// #status-notice when it cannot start. #status is only missing once the page
+// has been read, and the game is only running once its main loop asks for
+// a frame.
 const readyCheck = `(() => {
-	if (!document.getElementById('status')) return 'ready';
+	if (!window.__gdslim) return 'noclock';
+	if (document.readyState === 'loading') return '';
 	const n = document.getElementById('status-notice');
-	return n && n.style.display === 'block' ? 'notice: ' + n.innerText.trim() : '';
+	if (n && n.style.display === 'block') return 'notice: ' + n.innerText.trim();
+	if (document.getElementById('status')) return '';
+	return window.__gdslim.stats().waiting > 0 ? 'ready' : '';
 })()`
 
 // Play loads the export in dir, runs the scenario and writes its screenshots
@@ -194,11 +207,14 @@ func Play(ctx context.Context, o Options, dir, shots, label string, s Scenario) 
 	if err := c.send(ctx, "", "Target.attachToTarget", map[string]any{"targetId": target.TargetID, "flatten": true}, &attached); err != nil {
 		return run, err
 	}
-	p := page{c: c, session: attached.SessionID}
+	p := page{s: session{c: c, id: attached.SessionID}, timeout: o.Timeout}
 	for _, m := range []string{"Runtime.enable", "Log.enable", "Page.enable"} {
 		if err := p.send(ctx, m, nil, nil); err != nil {
 			return run, err
 		}
+	}
+	if err := p.send(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": clockJS}, nil); err != nil {
+		return run, err
 	}
 	if err := p.send(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{
 		"width": o.Width, "height": o.Height, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
@@ -236,6 +252,16 @@ func Play(ctx context.Context, o Options, dir, shots, label string, s Scenario) 
 	}
 	run.ReadyMs = time.Since(start).Milliseconds()
 
+	defer func() {
+		var stats struct {
+			Frames int `json:"frames"`
+		}
+		statsCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if ctx.Err() == nil && p.evaluate(statsCtx, "window.__gdslim.stats()", &stats) == nil {
+			run.Frames = stats.Frames
+		}
+	}()
 	for _, st := range s {
 		if err := p.step(ctx, st, shots, label, run.Screenshots); err != nil {
 			if ctx.Err() != nil {
@@ -248,19 +274,124 @@ func Play(ctx context.Context, o Options, dir, shots, label string, s Scenario) 
 	return run, nil
 }
 
+// sender calls DevTools methods on one page.
+type sender interface {
+	send(ctx context.Context, method string, params, result any) error
+}
+
+// session is a page's DevTools session.
+type session struct {
+	c  *cdp
+	id string
+}
+
+func (s session) send(ctx context.Context, method string, params, result any) error {
+	return s.c.send(ctx, s.id, method, params, result)
+}
+
+// page plays a scenario. Its game runs only the frames that steps grant
+// (see clock.js): wait runs its frames, and each input step runs one more
+// so the game takes the input before the next step. timeout bounds the
+// real time a step may take.
 type page struct {
-	c       *cdp
-	session string
+	s       sender
+	timeout time.Duration
 }
 
 func (p page) send(ctx context.Context, method string, params, result any) error {
-	return p.c.send(ctx, p.session, method, params, result)
+	return p.s.send(ctx, method, params, result)
+}
+
+// framesFor is how many frames of the game's clock (60 a second) a wait of
+// ms milliseconds lasts, rounded up.
+func framesFor(ms int) int {
+	return (ms*60 + 999) / 1000
+}
+
+// evaluate runs a JavaScript expression in the page, waits for it if it is
+// a promise, and decodes its value into v.
+func (p page) evaluate(ctx context.Context, expr string, v any) error {
+	var r struct {
+		Result struct {
+			Value json.RawMessage `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text      string `json:"text"`
+			Exception struct {
+				Description string `json:"description"`
+			} `json:"exception"`
+		} `json:"exceptionDetails"`
+	}
+	if err := p.send(ctx, "Runtime.evaluate", map[string]any{"expression": expr, "awaitPromise": true, "returnByValue": true}, &r); err != nil {
+		return err
+	}
+	if e := r.ExceptionDetails; e != nil {
+		return fmt.Errorf("%s: %s", expr, strings.TrimSpace(e.Text+" "+e.Exception.Description))
+	}
+	if len(r.Result.Value) == 0 {
+		return fmt.Errorf("%s: no value", expr)
+	}
+	return json.Unmarshal(r.Result.Value, v)
+}
+
+// answerGrace is how much longer than its own timeout gdslim waits for the
+// page to answer.
+var answerGrace = 10 * time.Second
+
+// advance lets the game run n frames and waits until it has.
+func (p page) advance(ctx context.Context, n int) error {
+	if n <= 0 {
+		return nil
+	}
+	var r struct {
+		Ran     int  `json:"ran"`
+		Done    bool `json:"done"`
+		Waiting int  `json:"waiting"`
+	}
+	// The page answers by itself after timeout; past that, it is stuck.
+	stepCtx, cancel := context.WithTimeout(ctx, p.timeout+answerGrace)
+	defer cancel()
+	if err := p.evaluate(stepCtx, fmt.Sprintf("window.__gdslim.advance(%d, %d)", n, p.timeout.Milliseconds()), &r); err != nil {
+		if ctx.Err() == nil && stepCtx.Err() != nil {
+			return fmt.Errorf("the page did not answer for %s: the game may be stuck in a loop", p.timeout+answerGrace)
+		}
+		return err
+	}
+	if r.Done {
+		return nil
+	}
+	if r.Waiting == 0 {
+		return fmt.Errorf("the game ran %d of %d frames and stopped asking for more", r.Ran, n)
+	}
+	return fmt.Errorf("the game ran %d of %d frames in %s", r.Ran, n, p.timeout)
+}
+
+// soundPeak is the quietest peak (of 1) that counts as sound: -60 dB.
+const soundPeak = 0.001
+
+// sound checks that sound reached the speakers since the last check.
+func (p page) sound(ctx context.Context) error {
+	var r struct {
+		Peak     float64  `json:"peak"`
+		Contexts []string `json:"contexts"`
+	}
+	if err := p.evaluate(ctx, "window.__gdslim.sound()", &r); err != nil {
+		return err
+	}
+	if r.Peak >= soundPeak {
+		return nil
+	}
+	if len(r.Contexts) == 0 {
+		return errors.New("no sound: the game played nothing through an audio context")
+	}
+	return fmt.Errorf("no sound: the loudest sample was %.4f (audio context %s)", r.Peak, strings.Join(r.Contexts, ", "))
 }
 
 // waitReady polls until Godot has drawn its first frame and returns "", or
 // returns why it did not.
 func (p page) waitReady(ctx context.Context, timeout time.Duration) string {
 	deadline := time.Now().Add(timeout)
+	noClock := false
 	for {
 		var r struct {
 			Result struct {
@@ -275,9 +406,13 @@ func (p page) waitReady(ctx context.Context, timeout time.Duration) string {
 			return ""
 		case err == nil && strings.HasPrefix(r.Result.Value, "notice: "):
 			return "the engine did not start: " + strings.TrimPrefix(r.Result.Value, "notice: ")
+		case time.Now().After(deadline) && noClock:
+			return fmt.Sprintf("gdslim's clock was not in the page after %s", timeout)
 		case time.Now().After(deadline):
 			return fmt.Sprintf("no first frame after %s", timeout)
 		}
+		// Right after navigating, the old page may still answer.
+		noClock = err == nil && r.Result.Value == "noclock"
 		time.Sleep(50 * time.Millisecond)
 	}
 }
@@ -285,12 +420,7 @@ func (p page) waitReady(ctx context.Context, timeout time.Duration) string {
 func (p page) step(ctx context.Context, st Step, shots, label string, taken map[string]string) error {
 	switch st.Op {
 	case "wait":
-		select {
-		case <-time.After(time.Duration(st.Ms) * time.Millisecond):
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		return p.advance(ctx, framesFor(st.Ms))
 	case "click":
 		for _, t := range []string{"mouseMoved", "mousePressed", "mouseReleased"} {
 			ev := map[string]any{"type": t, "x": st.X, "y": st.Y, "button": "left", "clickCount": 1}
@@ -305,17 +435,42 @@ func (p page) step(ctx context.Context, st Step, shots, label string, taken map[
 				return err
 			}
 		}
-		return nil
+		return p.advance(ctx, 1)
 	case "key":
+		// Down for one frame, so a game that polls the key sees it.
 		k, _ := keyFor(st.Arg)
-		return p.press(ctx, k)
+		if err := p.key(ctx, k, true); err != nil {
+			return err
+		}
+		if err := p.advance(ctx, 1); err != nil {
+			return err
+		}
+		if err := p.key(ctx, k, false); err != nil {
+			return err
+		}
+		return p.advance(ctx, 1)
+	case "press", "release":
+		k, _ := keyFor(st.Arg)
+		if err := p.key(ctx, k, st.Op == "press"); err != nil {
+			return err
+		}
+		return p.advance(ctx, 1)
 	case "type":
 		for _, r := range st.Arg {
-			if err := p.press(ctx, charKey(r)); err != nil {
+			k := charKey(r)
+			if err := p.key(ctx, k, true); err != nil {
+				return err
+			}
+			if err := p.key(ctx, k, false); err != nil {
+				return err
+			}
+			if err := p.advance(ctx, 1); err != nil {
 				return err
 			}
 		}
 		return nil
+	case "sound":
+		return p.sound(ctx)
 	case "screenshot":
 		var shot struct {
 			Data string `json:"data"`
@@ -337,18 +492,18 @@ func (p page) step(ctx context.Context, st Step, shots, label string, taken map[
 	return fmt.Errorf("unknown step %q", st.Op)
 }
 
-func (p page) press(ctx context.Context, k key) error {
+// key presses (down) or releases k.
+func (p page) key(ctx context.Context, k key, down bool) error {
 	modifiers := 0
 	if k.Shift {
 		modifiers = 8
 	}
-	down := map[string]any{"type": "keyDown", "key": k.Key, "code": k.Code, "windowsVirtualKeyCode": k.KeyCode, "modifiers": modifiers}
-	if k.Text != "" {
-		down["text"] = k.Text
+	ev := map[string]any{"type": "keyUp", "key": k.Key, "code": k.Code, "windowsVirtualKeyCode": k.KeyCode, "modifiers": modifiers}
+	if down {
+		ev["type"] = "keyDown"
+		if k.Text != "" {
+			ev["text"] = k.Text
+		}
 	}
-	if err := p.send(ctx, "Input.dispatchKeyEvent", down, nil); err != nil {
-		return err
-	}
-	return p.send(ctx, "Input.dispatchKeyEvent", map[string]any{
-		"type": "keyUp", "key": k.Key, "code": k.Code, "windowsVirtualKeyCode": k.KeyCode, "modifiers": modifiers}, nil)
+	return p.send(ctx, "Input.dispatchKeyEvent", ev, nil)
 }

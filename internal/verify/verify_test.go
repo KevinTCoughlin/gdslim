@@ -23,6 +23,10 @@ key Escape
 type 42 # typed, '#' and all
 key a
 screenshot seed42
+press ArrowRight
+sound
+release ArrowRight
+press ArrowRight
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +39,10 @@ screenshot seed42
 		{Op: "type", Arg: "42 # typed, '#' and all", Line: 6},
 		{Op: "key", Arg: "a", Line: 7},
 		{Op: "screenshot", Arg: "seed42", Line: 8},
+		{Op: "press", Arg: "ArrowRight", Line: 9},
+		{Op: "sound", Line: 10},
+		{Op: "release", Arg: "ArrowRight", Line: 11},
+		{Op: "press", Arg: "ArrowRight", Line: 12},
 	}
 	if !slices.Equal(s, want) {
 		t.Errorf("ParseScenario =\n%+v\nwant\n%+v", s, want)
@@ -46,20 +54,27 @@ screenshot seed42
 
 func TestParseScenarioErrors(t *testing.T) {
 	tests := map[string]string{
-		"wait 1\n":                       "takes no screenshot",
-		"screenshot a\nwait -1\n":        "line 2: wait takes",
-		"screenshot a\nwait 60001\n":     "line 2: wait takes",
-		"click 1\nscreenshot a\n":        "line 1: click takes x and y",
-		"click 1 x\nscreenshot a\n":      "line 1: click takes x and y in pixels",
-		"key F13\nscreenshot a\n":        `unknown key "F13"`,
-		"key\nscreenshot a\n":            "key takes one key name",
-		"type\nscreenshot a\n":           "type takes",
-		"screenshot a\nscreenshot a\n":   `"a" was already taken on line 1`,
-		"screenshot ../x\n":              "screenshot takes one name",
-		"jump 1\nscreenshot a\n":         `unknown step "jump"`,
-		"screenshot a\nscreenshot b c\n": "screenshot takes one name",
-		"screenshot a\nkey \x01\n":       `unknown key`,
-		"screenshot a\nclick 99999 1\n":  "from 0 to 16384",
+		"wait 1\n":                                      "takes no screenshot",
+		"screenshot a\nwait -1\n":                       "line 2: wait takes",
+		"screenshot a\nwait 60001\n":                    "line 2: wait takes",
+		"click 1\nscreenshot a\n":                       "line 1: click takes x and y",
+		"click 1 x\nscreenshot a\n":                     "line 1: click takes x and y in pixels",
+		"key F13\nscreenshot a\n":                       `unknown key "F13"`,
+		"key\nscreenshot a\n":                           "key takes one key name",
+		"type\nscreenshot a\n":                          "type takes",
+		"screenshot a\nscreenshot a\n":                  `"a" was already taken on line 1`,
+		"screenshot ../x\n":                             "screenshot takes one name",
+		"jump 1\nscreenshot a\n":                        `unknown step "jump"`,
+		"screenshot a\nscreenshot b c\n":                "screenshot takes one name",
+		"screenshot a\nkey \x01\n":                      `unknown key`,
+		"screenshot a\nclick 99999 1\n":                 "from 0 to 16384",
+		"press\nscreenshot a\n":                         "press takes one key name",
+		"press F13\nscreenshot a\n":                     `unknown key "F13"`,
+		"release a\nscreenshot a\n":                     "a is not held: press it first",
+		"press a\npress a\nscreenshot a\n":              "a is held: release it first",
+		"press a\nkey a\nscreenshot a\n":                "a is held: release it first",
+		"press a\nrelease a\nrelease a\nscreenshot a\n": "line 3: a is not held",
+		"sound 1\nscreenshot a\n":                       "sound takes nothing",
 	}
 	for in, want := range tests {
 		if _, err := ParseScenario(in); err == nil || !strings.Contains(err.Error(), want) {
@@ -71,28 +86,36 @@ func TestParseScenarioErrors(t *testing.T) {
 func FuzzParseScenario(f *testing.F) {
 	f.Add(DefaultScenario)
 	f.Add("click 1 2\nkey Escape\ntype hé#llo\nscreenshot a-b_c\n")
+	f.Add("press ArrowLeft\nwait 100\nrelease ArrowLeft\nsound\nscreenshot a\n")
 	f.Fuzz(func(t *testing.T, text string) {
 		s, err := ParseScenario(text)
 		if err != nil {
 			return
 		}
 		shots := map[string]bool{}
+		held := map[string]bool{}
 		for _, st := range s {
 			switch st.Op {
 			case "wait":
 				if st.Ms < 0 || st.Ms > 60000 {
 					t.Fatalf("wait %d", st.Ms)
 				}
-			case "key":
+			case "key", "press", "release":
 				if _, ok := keyFor(st.Arg); !ok {
 					t.Fatalf("key %q", st.Arg)
+				}
+				if held[st.Arg] == (st.Op != "release") {
+					t.Fatalf("%s %q, held %v", st.Op, st.Arg, held[st.Arg])
+				}
+				if st.Op != "key" {
+					held[st.Arg] = st.Op == "press"
 				}
 			case "screenshot":
 				if shots[st.Arg] || !screenshotName.MatchString(st.Arg) {
 					t.Fatalf("screenshot %q", st.Arg)
 				}
 				shots[st.Arg] = true
-			case "click", "type":
+			case "click", "type", "sound":
 			default:
 				t.Fatalf("op %q", st.Op)
 			}
@@ -238,8 +261,8 @@ func TestJudge(t *testing.T) {
 }
 
 // TestPlayFakeGame loads a page that behaves like Godot's shell (it removes
-// #status once "started") in a real browser. Opt in with GDSLIM_E2E=1;
-// CHROME names the browser.
+// #status once "started", and draws every frame from the clock) in a real
+// browser. Opt in with GDSLIM_E2E=1; CHROME names the browser.
 func TestPlayFakeGame(t *testing.T) {
 	if os.Getenv("GDSLIM_E2E") == "" {
 		t.Skip("set GDSLIM_E2E=1 to run headless Chrome")
@@ -251,16 +274,27 @@ func TestPlayFakeGame(t *testing.T) {
 			t.Skip(err)
 		}
 	}
-	page := func(color string, broken bool) string {
+	page := func(color, kind string) string {
 		dir := t.TempDir()
-		script := `setTimeout(() => document.getElementById('status').remove(), 200);
-document.addEventListener('keydown', (e) => { if (e.key === 'x') document.body.style.background = 'blue'; });
+		// The page's color follows the game's clock and frame count, as a
+		// game's animations do; x turns it blue. The 'stops' game stops
+		// asking for frames once started.
+		script := `let frames = 0, blue = false;
+function frame(now) {
+	frames++;
+	document.getElementById('clock').style.background = 'hsl(' + Math.floor(performance.now() / 10 + Date.now() % 7 + frames) % 360 + ', 80%, 50%)';
+	if (blue) document.body.style.background = 'blue';
+	if ('` + kind + `' !== 'stops') requestAnimationFrame(frame);
+}
+setTimeout(() => { document.getElementById('status').remove(); requestAnimationFrame(frame); }, 200);
+document.addEventListener('keydown', (e) => { if (e.key === 'x') blue = true; });
 document.addEventListener('mousedown', (e) => { if (e.clientX > 100) console.error('ERROR: clicked'); });
 console.error('WARNING: 2D MSAA is not yet supported for GLES3.');`
-		if broken {
+		if kind == "broken" {
 			script = `const n = document.getElementById('status-notice'); n.style.display = 'block'; n.innerText = 'WebGL not available';`
 		}
 		html := `<!DOCTYPE html><html><body style="margin:0;background:` + color + `">` +
+			`<div id="clock" style="width:50px;height:50px"></div>` +
 			`<div id="status"><div id="status-notice" style="display:none"></div></div><script>` + script + `</script></body></html>`
 		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(html), 0o644); err != nil {
 			t.Fatal(err)
@@ -276,19 +310,32 @@ console.error('WARNING: 2D MSAA is not yet supported for GLES3.');`
 	defer cancel()
 
 	out := t.TempDir()
-	r, err := Verify(ctx, o, page("red", false), page("red", false), out, s, template.Presets["safe"], 0)
+	r, err := Verify(ctx, o, page("red", ""), page("red", ""), out, s, template.Presets["safe"], 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !r.Verdict.Accepted || len(r.Shots) != 2 || r.Shots[1].Pixels != 320*200 || r.Official.ReadyMs < 200 {
 		t.Errorf("same page: %+v", r)
 	}
+	// wait 100 (6 frames), key (2), click (1), wait 100 (6): the clock-driven
+	// square is the same in every load.
+	for _, run := range []Run{r.Official, r.OfficialAgain, r.Slim} {
+		if run.Frames != 15 {
+			t.Errorf("frames = %d, want 15", run.Frames)
+		}
+	}
+	for _, shot := range r.Shots {
+		if shot.Unstable != 0 || shot.Differing != 0 {
+			t.Errorf("screenshot %s: %+v", shot.Name, shot.Diff)
+		}
+	}
 	if !slices.Contains(r.Official.Errors, "ERROR: clicked") || !slices.Contains(r.Official.Warnings, "WARNING: 2D MSAA is not yet supported for GLES3.") {
 		t.Errorf("console: errors %q, warnings %q", r.Official.Errors, r.Official.Warnings)
 	}
 
-	r, err = Verify(ctx, o, page("red", false), page("green", false), out, s, template.Presets["safe"], 0)
-	if err != nil || r.Verdict.Accepted || r.Shots[0].Fraction != 1 || r.Shots[0].DiffPNG == "" {
+	r, err = Verify(ctx, o, page("red", ""), page("green", ""), out, s, template.Presets["safe"], 0)
+	// All but the clock square, which follows the same clock in both.
+	if err != nil || r.Verdict.Accepted || r.Shots[0].Differing != 320*200-50*50 || r.Shots[0].DiffPNG == "" {
 		t.Errorf("different page: %+v, %v", r, err)
 	}
 	// Pressing x turned both pages blue.
@@ -296,8 +343,13 @@ console.error('WARNING: 2D MSAA is not yet supported for GLES3.');`
 		t.Errorf("after key x: %+v", r.Shots[1].Diff)
 	}
 
-	r, err = Verify(ctx, o, page("red", false), page("red", true), out, s, template.Presets["safe"], 0)
+	r, err = Verify(ctx, o, page("red", ""), page("red", "broken"), out, s, template.Presets["safe"], 0)
 	if err != nil || r.Verdict.Accepted || !strings.Contains(r.Slim.Failure, "WebGL not available") {
 		t.Errorf("broken page: %+v, %v", r, err)
+	}
+
+	r, err = Verify(ctx, o, page("red", ""), page("red", "stops"), out, s, template.Presets["safe"], 0)
+	if err != nil || r.Verdict.Accepted || !strings.Contains(r.Slim.Failure, "scenario line 1 (wait): the game ran 1 of 6 frames and stopped asking for more") {
+		t.Errorf("page that stops drawing: %+v, %v", r, err)
 	}
 }
