@@ -2,7 +2,10 @@
 // in headless Chrome on a throttled connection, and report bytes transferred,
 // time until the game's first frame, console errors, and a screenshot.
 // usage: node loadtest.mjs <export-dir> <label> [downMbps=10] [latencyMs=40]
+// BROTLI_CACHE=<dir> keeps each compressed file by content hash, so a file
+// every export shares (the template's index.wasm) is compressed only once.
 import { chromium } from 'playwright-core';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,10 +16,21 @@ const dir = path.resolve(rawDir);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.pck': 'application/octet-stream', '.png': 'image/png' };
 const cache = new Map();
 let served = 0;
+function brotli(file) {
+  const data = fs.readFileSync(file);
+  const compress = () => zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 } });
+  if (!process.env.BROTLI_CACHE) return compress();
+  const kept = path.join(process.env.BROTLI_CACHE, crypto.createHash('sha256').update(data).digest('hex') + '.br');
+  if (!fs.existsSync(kept)) {
+    fs.mkdirSync(process.env.BROTLI_CACHE, { recursive: true });
+    fs.writeFileSync(kept, compress());
+  }
+  return fs.readFileSync(kept);
+}
 const server = http.createServer((req, res) => {
   const file = path.join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname.replace(/^\/$/, '/index.html')));
   if (!file.startsWith(path.resolve(dir)) || !fs.existsSync(file)) { res.writeHead(404).end(); return; }
-  if (!cache.has(file)) cache.set(file, zlib.brotliCompressSync(fs.readFileSync(file), { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 } }));
+  if (!cache.has(file)) cache.set(file, brotli(file));
   const body = cache.get(file);
   served += body.length;
   res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Content-Encoding': 'br', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
@@ -24,7 +38,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const url = `http://127.0.0.1:${server.address().port}/index.html`;
-for (const f of fs.readdirSync(dir)) { const p = path.join(dir, f); if (fs.statSync(p).isFile()) cache.set(p, zlib.brotliCompressSync(fs.readFileSync(p), { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 } })); }
+for (const f of fs.readdirSync(dir)) { const p = path.join(dir, f); if (fs.statSync(p).isFile()) cache.set(p, brotli(p)); }
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME || '/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary', args: ['--use-angle=metal', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
