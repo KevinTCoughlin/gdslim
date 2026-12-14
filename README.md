@@ -66,11 +66,14 @@ builds with full link-time optimization for size; **smallest** also swaps in
 the simpler text server (no kerning or shaping).
 
 `gdslim verify` loads both exports in headless Chrome or Chromium, plays a
-scenario (`wait`, `click`, `key`, `type`, `screenshot`; see
-[benchmarks/scenarios](benchmarks/scenarios/)) and compares the screenshots.
-It refuses the preset, with exit status 3, if the slim build doesn't start,
-logs an error the official one doesn't, or looks different: safe allows no
-differing pixel, smallest 2 %.
+scenario (`wait`, `click`, `key`, `press`, `release`, `type`, `sound`,
+`screenshot`; see [benchmarks/scenarios](benchmarks/scenarios/)) and
+compares the screenshots. The game runs on verify's own clock, a frame at a
+time at 60 frames a second of game time, so a scenario plays the same on a
+busy machine. It refuses the preset, with exit status 3, if the slim build
+doesn't start, fails a step (such as playing no sound), logs an error the
+official one doesn't, or looks different: safe allows no differing pixel,
+smallest 2 %.
 
 ## Planned
 

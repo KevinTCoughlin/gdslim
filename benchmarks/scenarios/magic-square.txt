@@ -1,7 +1,9 @@
 # magic-square at 960x640, as spike/scripts/interact.mjs plays it, but seeded
 # first: the game starts on a random puzzle, which no two loads share.
 # Start a game from seed 42, then open the difficulty dropdown (an
-# OptionButton's PopupMenu, one of the advanced GUI classes).
+# OptionButton's PopupMenu, one of the advanced GUI classes). Waits are in
+# the game's own time (60 frames a second), and each click and typed
+# character runs one frame, so the game has taken it before the next step.
 wait 800
 click 535 174
 type 42

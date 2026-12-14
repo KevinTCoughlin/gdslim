@@ -30,13 +30,21 @@ screenshots in the folder's verify/ and prints the report.
 Exit status: 0 accepted, 3 refused, 1 when verification itself failed
 (including when the official build fails the scenario), 2 for bad usage.
 
-Without -scenario, gdslim waits 1.5 s after the first frame and compares
-one screenshot. A scenario file has one step per line:
+The game runs on gdslim's clock: it starts paused after its first frame
+and runs only the frames a step lets it, each 1/60 s of game time however
+long it takes, so a loaded machine plays the same game. A step fails if
+the game does not run its frames within -timeout.
 
-  wait 800             # milliseconds
-  click 420 174        # x y in CSS pixels
-  key Escape           # a key name or one character
+Without -scenario, gdslim lets the game run 1.5 s and compares one
+screenshot. A scenario file has one step per line:
+
+  wait 800             # run 800 ms of game time (48 frames)
+  click 420 174        # x y in CSS pixels, then one frame
+  key Escape           # a key name or one character, down for one frame
+  press ArrowRight     # hold a key down...
+  release ArrowRight   # ...and let go, each then one frame
   type 42              # every character of the rest of the line
+  sound                # sound reached the speakers since the last check
   screenshot seed42    # a screenshot to compare
 
 Flags:
@@ -56,7 +64,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	presetName := flags.String("preset", "", "judge as this preset (default: the one gdslim build used)")
 	chrome := flags.String("chrome", os.Getenv("CHROME"), "Chrome or Chromium (env CHROME; default: the first found on PATH)")
 	size := flags.String("size", "960x640", "the page size in CSS pixels")
-	timeout := flags.Duration("timeout", 2*time.Minute, "the longest wait for each build's first frame")
+	timeout := flags.Duration("timeout", 2*time.Minute, "the longest wait for each build's first frame, and for each step's frames")
 	tolerance := flags.Uint("tolerance", 0, "how much a pixel's color channel may differ (0-255) and still count as the same")
 	if err := flags.Parse(args); err != nil {
 		return 2

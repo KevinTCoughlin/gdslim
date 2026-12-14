@@ -10,7 +10,7 @@ import (
 
 // Step is one action of a scenario.
 type Step struct {
-	Op   string // wait, click, key, type or screenshot
+	Op   string // wait, click, key, press, release, type, sound or screenshot
 	X, Y int    // click
 	Ms   int    // wait
 	Arg  string // key name, text to type or screenshot name
@@ -19,20 +19,29 @@ type Step struct {
 
 // Scenario is what a player does once the game has started: the same steps
 // run against the official and the slim build, and their screenshots are
-// compared.
+// compared. Time in a scenario is the game's own: it starts at the game's
+// first frame, and a wait runs a number of frames (60 a second) however
+// long they take, so a loaded machine plays the same game.
 type Scenario []Step
 
 // DefaultScenario lets the game settle, then takes one screenshot.
 const DefaultScenario = "wait 1500\nscreenshot start\n"
 
 const scenarioHelp = `a scenario has one step per line ('#' starts a comment):
-  wait <ms>            wait, up to 60000 ms
+  wait <ms>            let the game run, up to 60000 ms of its own time
+                       (60 frames a second, however long they take)
   click <x> <y>        left-click at a point of the page, in CSS pixels
-  key <name>           press and release a key: Escape, Enter, Tab, Space,
+  key <name>           press a key for one frame: Escape, Enter, Tab, Space,
                        Backspace, Delete, Arrow{Up,Down,Left,Right}, Home,
                        End, PageUp, PageDown, or one character
+  press <name>         hold a key down, until release <name>
+  release <name>       let go of a held key
   type <text>          type each character of the rest of the line
-  screenshot <name>    take a screenshot to compare; name is [A-Za-z0-9_-]+`
+  sound                check that the game played sound since the start or
+                       the last sound step
+  screenshot <name>    take a screenshot to compare; name is [A-Za-z0-9_-]+
+Each click, key and typed character also runs one frame, so the game takes
+it before the next step.`
 
 var screenshotName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
@@ -40,6 +49,7 @@ var screenshotName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 func ParseScenario(text string) (Scenario, error) {
 	var s Scenario
 	shots := map[string]int{}
+	held := map[string]bool{}
 	n := 0
 	for line := range strings.Lines(text) {
 		n++
@@ -73,14 +83,26 @@ func ParseScenario(text string) (Scenario, error) {
 				return fail("click takes x and y in pixels, from 0 to 16384")
 			}
 			st.X, st.Y = x, y
-		case "key":
+		case "key", "press", "release":
 			if len(fields) != 1 {
-				return fail("key takes one key name")
+				return fail("%s takes one key name", op)
 			}
 			if _, ok := keyFor(fields[0]); !ok {
 				return fail("unknown key %q", fields[0])
 			}
+			switch {
+			case op != "release" && held[fields[0]]:
+				return fail("%s is held: release it first", fields[0])
+			case op == "release" && !held[fields[0]]:
+				return fail("%s is not held: press it first", fields[0])
+			case op != "key":
+				held[fields[0]] = op == "press"
+			}
 			st.Arg = fields[0]
+		case "sound":
+			if len(fields) != 0 {
+				return fail("sound takes nothing")
+			}
 		case "type":
 			if rest == "" || !utf8.ValidString(rest) {
 				return fail("type takes the text to type")
