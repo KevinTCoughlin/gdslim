@@ -322,11 +322,12 @@ func hasFile(project fs.FS, dir, name string) bool {
 func CompileExcludes(patterns []string) ([]*regexp.Regexp, error) {
 	out := make([]*regexp.Regexp, len(patterns))
 	for i, p := range patterns {
-		re, err := regexp.Compile(`^(?:` + p + `)$`)
-		if err != nil {
+		// Alone first: wrapped, an unbalanced pattern such as `a)|(b` would
+		// compile, and match where it shouldn't.
+		if _, err := regexp.Compile(p); err != nil {
 			return nil, err
 		}
-		out[i] = re
+		out[i] = regexp.MustCompile(`^(?:` + p + `)$`)
 	}
 	return out, nil
 }

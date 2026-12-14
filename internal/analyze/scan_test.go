@@ -254,8 +254,11 @@ func TestCompileExcludesMatchesWholePath(t *testing.T) {
 			t.Errorf("isExcluded(%q) = %v, want %v", p, got, want)
 		}
 	}
-	if _, err := CompileExcludes([]string{`(`}); err == nil {
-		t.Error("CompileExcludes accepted an invalid pattern")
+	// Each is invalid alone, though `^(?:p)$` would compile for the last two.
+	for _, p := range []string{`(`, `a)|(b`, `tests/.*)|(.*`} {
+		if _, err := CompileExcludes([]string{p}); err == nil {
+			t.Errorf("CompileExcludes accepted the invalid pattern %q", p)
+		}
 	}
 }
 
@@ -335,6 +338,29 @@ func FuzzRSRCTokens(f *testing.F) {
 			if !token.MatchString(name) || !utf8.ValidString(name) || !bytes.Contains(data, []byte(name)) {
 				t.Fatalf("bad token %q", name)
 			}
+		}
+	})
+}
+
+func FuzzCompileExcludes(f *testing.F) {
+	for _, s := range [][2]string{{`tests/.*`, "tests/a.gd"}, {`a|ab`, "ab"}, {`a)|(b`, "abc"}, {`(?i)X`, "x"}, {`a$|^b`, "b"}} {
+		f.Add(s[0], s[1])
+	}
+	f.Fuzz(func(t *testing.T, pattern, p string) {
+		re, err := regexp.Compile(pattern)
+		excluded, err2 := CompileExcludes([]string{pattern})
+		if (err == nil) != (err2 == nil) {
+			t.Fatalf("CompileExcludes(%q): %v; regexp.Compile: %v", pattern, err2, err)
+		}
+		if err != nil {
+			return
+		}
+		// A pattern excludes a path when it matches all of it: the longest
+		// match at its start is the whole path.
+		re.Longest()
+		loc := re.FindStringIndex(p)
+		if whole := loc != nil && loc[0] == 0 && loc[1] == len(p); isExcluded(p, excluded) != whole {
+			t.Fatalf("%q excludes %q: %v, but its longest match there is %v", pattern, p, !whole, loc)
 		}
 	})
 }
