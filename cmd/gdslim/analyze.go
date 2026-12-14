@@ -6,9 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 
 	"github.com/kevintcoughlin/gdslim/internal/analyze"
 )
@@ -17,7 +19,8 @@ const analyzeUsage = `usage: gdslim analyze [flags] <project>
 
 Scans a Godot project and writes a build profile (.gdbuild) that disables the
 engine classes the project does not use and sets the build options (2D, 3D,
-physics, XR, ...) it does not need. Prints a JSON report on stdout.
+physics, XR, ...) and turns off the engine modules it does not need. Prints a
+JSON report on stdout.
 
 Flags:
 `
@@ -35,6 +38,29 @@ type analyzeReport struct {
 	UsedClasses     []string        `json:"used_classes"`
 	DisabledClasses []string        `json:"disabled_classes"`
 	BuildOptions    map[string]bool `json:"build_options"`
+	Modules         modulesReport   `json:"modules"`
+}
+
+// modulesReport says which engine modules the profile keeps, and why, and
+// which it turns off. Modules a build option or the platform decides are
+// left out.
+type modulesReport struct {
+	Kept     map[string]string `json:"kept"`
+	Disabled []string          `json:"disabled"`
+}
+
+func newModulesReport(choices map[string]analyze.ModuleChoice) modulesReport {
+	r := modulesReport{Kept: map[string]string{}, Disabled: []string{}}
+	for _, name := range slices.Sorted(maps.Keys(choices)) {
+		c := choices[name]
+		switch {
+		case c.Keep:
+			r.Kept[name] = c.Why
+		case !c.Leave:
+			r.Disabled = append(r.Disabled, name)
+		}
+	}
+	return r
 }
 
 func runAnalyze(args []string, stdout, stderr io.Writer) int {
@@ -95,12 +121,14 @@ func analyzeProject(dir, version string, excluded []*regexp.Regexp, out string, 
 		UsedClasses:     result.UsedClasses,
 		DisabledClasses: result.DisabledClasses,
 		BuildOptions:    result.BuildOptions,
+		Modules:         newModulesReport(result.Modules),
 	}, "", "  ")
 	if err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "%s\n", report)
-	_, _ = fmt.Fprintf(stderr, "Godot %s: %d engine classes used, %d disabled, %d build options set; wrote %s\n",
-		result.GodotVersion, len(result.UsedClasses), len(result.DisabledClasses), len(result.BuildOptions), out)
+	modules := newModulesReport(result.Modules)
+	_, _ = fmt.Fprintf(stderr, "Godot %s: %d engine classes used, %d disabled, %d modules disabled, %d build options set; wrote %s\n",
+		result.GodotVersion, len(result.UsedClasses), len(result.DisabledClasses), len(modules.Disabled), len(result.BuildOptions), out)
 	return nil
 }

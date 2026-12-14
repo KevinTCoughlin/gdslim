@@ -199,8 +199,12 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 			text := decodeLossy(data)
 			add(p, text, typeDeclarations(text), false)
 		case ".import":
-			for _, f := range importedFiles(ConfigValues(data), dataDir) {
+			values := ConfigValues(data)
+			for _, f := range importedFiles(values, dataDir) {
 				imported[f] = true
+			}
+			for _, name := range importerClasses(values) {
+				add1(name, Source{Path: p})
 			}
 			fallthrough
 		case ".tres", ".godot":
@@ -235,6 +239,36 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 		addBinary(p, data)
 	}
 	return sources, nil
+}
+
+// importerClasses returns the classes an import's output holds besides the
+// type its .import file declares. A project that was never imported has no
+// output to read, only the .import file, which names the importer and its
+// options; the export imports it first, so the output's classes are needed.
+//
+// In Godot 4.8:
+//   - the CSV translation importer writes one Translation per locale next to
+//     the source, compressed to an OptimizedTranslation unless its compress
+//     option is Disabled (0). Auto (1, the default) compresses when the file
+//     has no context or plural columns; this keeps OptimizedTranslation
+//     whenever it may.
+//   - the Ogg Vorbis importer writes an AudioStreamOggVorbis that holds its
+//     data in an OggPacketSequence.
+//
+// Other importers' outputs are only known once imported: a fresh clone's
+// imported 3D scenes, for one, are read only after an import.
+func importerClasses(values map[string]string) []string {
+	switch settingValue(values["remap/importer"]) {
+	case "csv_translation":
+		switch values["params/compress"] {
+		case "0", "false":
+			return nil
+		}
+		return []string{"OptimizedTranslation"}
+	case "oggvorbisstr":
+		return []string{"OggPacketSequence"}
+	}
+	return nil
 }
 
 // importedFiles returns the files in the project data folder's imported/ an
