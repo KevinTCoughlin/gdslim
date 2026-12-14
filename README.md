@@ -26,12 +26,26 @@ Each custom template compiled in 65 to 112 seconds on a 10-core laptop.
 magic-square is a best case (UI only); the benchmark set will show what
 heavier games gain. Details and the scripts are in [spike/](spike/).
 
+## Use
+
+From a clone, with Go 1.26 or later:
+
+```sh
+go build ./cmd/gdslim
+./gdslim analyze -exclude 'tests/.*' path/to/project > report.json
+```
+
+`gdslim analyze` scans the project and writes `gdslim.gdbuild`, a build
+profile that disables the engine classes the project does not use, by the
+editor's own rules. Godot 4.8 is supported. `-exclude` takes the paths your
+export leaves out; the JSON report lists the classes used and disabled.
+
 ## Planned
 
-- `gdslim analyze`: what the project uses, project checks, and **tips**: which
-  of your nodes keep a whole engine feature in the build, and what removing
-  them would save. For magic-square: one `OptionButton` keeps the advanced GUI
-  classes; replacing it would save 0.22 MB more.
+- Project checks and **tips** in `gdslim analyze`: which of your nodes keep a
+  whole engine feature in the build, and what removing them would save. For
+  magic-square: one `OptionButton` keeps the advanced GUI classes; replacing it
+  would save 0.22 MB more.
 - `gdslim build --target web --preset safe|smallest`
 - `gdslim verify`: load, play a script, compare screenshots with the official build.
 - `gdslim serve`: the same engine behind a web interface and a job queue.

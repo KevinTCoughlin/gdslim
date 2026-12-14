@@ -13,6 +13,7 @@ var version = "dev"
 const usage = `usage: gdslim <command>
 
 Commands:
+  analyze   write a build profile for a Godot project (gdslim analyze -h)
   version   print the gdslim version
   help      show this help
 
@@ -31,6 +32,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "help", "-h", "--help":
 		_, _ = fmt.Fprint(stdout, usage)
 		return 0
+	case "analyze":
+		return runAnalyze(args[1:], stdout, stderr)
 	case "version":
 		_, _ = fmt.Fprintf(stdout, "gdslim %s\n", version)
 		return 0
