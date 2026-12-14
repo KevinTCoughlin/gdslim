@@ -438,3 +438,52 @@ func FuzzClassSources(f *testing.F) {
 		}
 	})
 }
+
+// Issue #5: the CSV translation importer writes its .translation files next
+// to the source, not in .godot, so a fresh clone has none. Its .import file
+// says whether they are compressed to OptimizedTranslation.
+func TestClassSourcesCSVTranslationNeverImported(t *testing.T) {
+	csv := func(compress string) *fstest.MapFile {
+		text := "[remap]\n\nimporter=\"csv_translation\"\ntype=\"Translation\"\n\n[params]\n\n"
+		if compress != "" {
+			text += "compress=" + compress + "\n"
+		}
+		return &fstest.MapFile{Data: []byte(text)}
+	}
+	tests := []struct {
+		compress string
+		want     bool
+	}{
+		{"", true},  // the default, Auto
+		{"1", true}, // Auto
+		{"true", true},
+		{"0", false}, // Disabled
+		{"false", false},
+	}
+	for _, tc := range tests {
+		t.Run("compress="+tc.compress, func(t *testing.T) {
+			project := fstest.MapFS{
+				"project.godot":                    {Data: []byte("config_version=5\n")},
+				"translations/text.csv":            {Data: []byte("keys,en\nHELLO,Hello\n")},
+				"translations/text.csv.import":     csv(tc.compress),
+				"excluded/other.csv.import":        csv("1"),
+				"translations/not_csv.json.import": {Data: []byte("[remap]\nimporter=\"keep\"\n[params]\ncompress=1\n")},
+			}
+			excluded, err := CompileExcludes([]string{`excluded/.*`})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ClassSources(project, func(string) bool { return false }, excluded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]Source{"Translation": {"translations/text.csv.import", 4}}
+			if tc.want {
+				want["OptimizedTranslation"] = Source{Path: "translations/text.csv.import"}
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("ClassSources = %v\nwant %v", got, want)
+			}
+		})
+	}
+}

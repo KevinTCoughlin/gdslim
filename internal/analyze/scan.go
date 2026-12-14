@@ -199,8 +199,12 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 			text := decodeLossy(data)
 			add(p, text, typeDeclarations(text), false)
 		case ".import":
-			for _, f := range importedFiles(ConfigValues(data), dataDir) {
+			values := ConfigValues(data)
+			for _, f := range importedFiles(values, dataDir) {
 				imported[f] = true
+			}
+			for _, name := range importerClasses(values) {
+				add1(name, Source{Path: p})
 			}
 			fallthrough
 		case ".tres", ".godot":
@@ -235,6 +239,28 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 		addBinary(p, data)
 	}
 	return sources, nil
+}
+
+// importerClasses returns the classes an import's output holds besides the
+// type its .import file declares, for importers that write their output next
+// to the source rather than in the project data folder. A project that was
+// never imported has no such output to read: a fresh clone only has the
+// .import file, which names the importer and its options.
+//
+// In Godot 4.8 only the CSV translation importer does: it writes one
+// Translation per locale, compressed to an OptimizedTranslation unless its
+// compress option is Disabled (0). Auto (1, the default) compresses when the
+// file has no context or plural columns; this keeps OptimizedTranslation
+// whenever it may.
+func importerClasses(values map[string]string) []string {
+	if settingValue(values["remap/importer"]) != "csv_translation" {
+		return nil
+	}
+	switch values["params/compress"] {
+	case "0", "false":
+		return nil
+	}
+	return []string{"OptimizedTranslation"}
 }
 
 // importedFiles returns the files in the project data folder's imported/ an
