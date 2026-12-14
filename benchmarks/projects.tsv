@@ -1,0 +1,9 @@
+# One benchmark project per line, tab-separated: name, repository, commit,
+# folder in the repository (. for the root) and what it exercises.
+# fetch.sh checks the repository's own license file at the commit is MIT.
+magic-square	https://github.com/KevinTCoughlin/magic-square	9ebd85e07f12d26df39a26b7301def78f0f6638e	.	UI puzzle
+physics-platformer	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	2d/physics_platformer	2D physics, tilemaps, particles, audio
+isometric	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	2d/isometric	2D tilemaps, particles
+screen-space-shaders	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	2d/screen_space_shaders	2D shaders
+3d-platformer	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	3d/platformer	3D physics, particles, audio
+starter-kit-3d-platformer	https://github.com/KenneyNL/Starter-Kit-3D-Platformer	3fa8a04b1c01ab23db43123d4ce814a34c3fc7f0	.	3D game, Forward+, audio
