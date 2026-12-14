@@ -16,17 +16,30 @@ const (
 
 var (
 	dependencyCall = regexp.MustCompile(`ADD_CLASS_DEPENDENCY\("([A-Za-z0-9_]+)"\)`)
+	bindMethods    = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)::_bind_methods\(`)
 	classDecl      = regexp.MustCompile(`GDCLASS\((` + pyWord + `+),` + pySpace + `*` + pyWord + `+\)`)
 )
 
-// DependencyCalls returns the class named in each ADD_CLASS_DEPENDENCY("Name")
-// call in Godot C++ source.
-func DependencyCalls(src []byte) []string {
-	var names []string
-	for _, m := range dependencyCall.FindAllStringSubmatch(decodeLossy(src), -1) {
-		names = append(names, m[1])
+// BoundDependencies returns the ADD_CLASS_DEPENDENCY("Name") calls in Godot
+// C++ source, by the class that makes them. The macro passes the enclosing
+// class's get_class_static(), and the calls sit in Class::_bind_methods, so a
+// call belongs to the nearest Class::_bind_methods( before it. Calls with none
+// before them are listed under "".
+func BoundDependencies(src []byte) map[string][]string {
+	text := decodeLossy(src)
+	binds := bindMethods.FindAllStringSubmatchIndex(text, -1)
+	deps := map[string][]string{}
+	for _, call := range dependencyCall.FindAllStringSubmatchIndex(text, -1) {
+		owner := ""
+		for _, b := range binds {
+			if b[1] > call[0] {
+				break
+			}
+			owner = text[b[2]:b[3]]
+		}
+		deps[owner] = append(deps[owner], text[call[2]:call[3]])
 	}
-	return names
+	return deps
 }
 
 // FirstClassDecl returns the class declared by the first GDCLASS(Name, Parent)
@@ -40,9 +53,10 @@ func FirstClassDecl(src []byte) (string, bool) {
 }
 
 // ClassDependencies reads the ADD_CLASS_DEPENDENCY table from a Godot source
-// tree: for each class, the classes it declares it needs. A call in foo.cpp
-// belongs to the first class declared in foo.h, or in foo.cpp when there is no
-// header. Each list is sorted and has no duplicates.
+// tree: for each class, the classes it declares it needs (see
+// BoundDependencies). A call outside any _bind_methods belongs to the first
+// class declared in the matching header, or in the .cpp when there is none.
+// Each list is sorted and has no duplicates.
 func ClassDependencies(src fs.FS) (map[string][]string, error) {
 	deps := map[string][]string{}
 	err := fs.WalkDir(src, ".", func(p string, d fs.DirEntry, err error) error {
@@ -56,16 +70,18 @@ func ClassDependencies(src fs.FS) (map[string][]string, error) {
 		if err != nil {
 			return err
 		}
-		found := DependencyCalls(text)
-		if len(found) == 0 {
-			return nil
-		}
-		declText := text
-		if header, err := fs.ReadFile(src, headerFor(p)); err == nil {
-			declText = header
-		}
-		if class, ok := FirstClassDecl(declText); ok {
-			deps[class] = append(deps[class], found...)
+		for owner, found := range BoundDependencies(text) {
+			if owner == "" {
+				declText := text
+				if header, err := fs.ReadFile(src, headerFor(p)); err == nil {
+					declText = header
+				}
+				var ok bool
+				if owner, ok = FirstClassDecl(declText); !ok {
+					continue
+				}
+			}
+			deps[owner] = append(deps[owner], found...)
 		}
 		return nil
 	})

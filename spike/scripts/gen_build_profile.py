@@ -17,19 +17,29 @@ TYPE_RE = re.compile(r'\btype="([A-Za-z_][A-Za-z0-9_]*)"')
 IDENT_RE = re.compile(r"\b[A-Z][A-Za-z0-9_]*\b")
 DEP_RE = re.compile(r'ADD_CLASS_DEPENDENCY\("([A-Za-z0-9_]+)"\)')
 CLASS_DECL_RE = re.compile(r"GDCLASS\((\w+),\s*\w+\)")
+BIND_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)::_bind_methods\(")
 
 def class_dependencies(godot_src):
-    """ADD_CLASS_DEPENDENCY calls, keyed by the class declared in the same file pair."""
+    """ADD_CLASS_DEPENDENCY calls, keyed by the class that makes them.
+
+    The macro passes the enclosing class's get_class_static(), and the calls sit
+    in Class::_bind_methods, so a call belongs to the nearest
+    Class::_bind_methods( before it. A file can declare several classes
+    (dialogs.cpp, tree.cpp), so the header's first class is only the fallback.
+    """
     deps = {}
     for cpp in pathlib.Path(godot_src).rglob("*.cpp"):
         text = cpp.read_text(errors="ignore")
-        found = DEP_RE.findall(text)
-        if not found:
+        calls = list(DEP_RE.finditer(text))
+        if not calls:
             continue
         header = cpp.with_suffix(".h")
         decls = CLASS_DECL_RE.findall(header.read_text(errors="ignore") if header.exists() else text)
-        for cls in decls[:1]:  # the file's main class
-            deps.setdefault(cls, set()).update(found)
+        for call in calls:
+            owners = [b.group(1) for b in BIND_RE.finditer(text, 0, call.start())]
+            cls = owners[-1] if owners else (decls[0] if decls else None)
+            if cls:
+                deps.setdefault(cls, set()).add(call.group(1))
     return deps
 
 def used_classes(project, excluded, classdb):

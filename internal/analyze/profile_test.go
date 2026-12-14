@@ -66,17 +66,14 @@ func TestDisabledClassesSurvivesAParentLoop(t *testing.T) {
 	}
 }
 
-// The spike's profile for magic-square, reproduced from the 61 classes the scan
-// finds there and Godot 4.8's class tree and dependency table.
-func TestDisabledClassesMatchesSpikeForMagicSquare(t *testing.T) {
-	db, err := LoadClassDB(readFile(t, "../../spike/results/classdb-4.8.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var deps map[string][]string
-	if err := json.Unmarshal(readFile(t, "testdata/class_dependencies-4.8.json"), &deps); err != nil {
-		t.Fatal(err)
-	}
+// The profile for magic-square, from the 61 classes the scan finds there and
+// Godot 4.8's embedded class tree and dependency table. It is the spike's
+// measured profile with one correction: the spike gave Tree's dependencies to
+// TreeItem, the first class in tree.h, so it disabled Slider although
+// FileDialog (kept, as a Window) needs Tree, and Tree needs HSlider. Slider
+// is kept now and VSlider, its other child, is the disabled root.
+func TestDisabledClassesForMagicSquare(t *testing.T) {
+	db, deps := loadGodot(t, "4.8")
 	used := map[string]struct{}{}
 	for _, name := range strings.Fields(string(readFile(t, "testdata/magic-square-used.txt"))) {
 		used[name] = struct{}{}
@@ -85,11 +82,27 @@ func TestDisabledClassesMatchesSpikeForMagicSquare(t *testing.T) {
 	if err := json.Unmarshal(readFile(t, "../../spike/results/magic-square.gdbuild"), &spike); err != nil {
 		t.Fatal(err)
 	}
+	want := slices.DeleteFunc(slices.Clone(spike.DisabledClasses), func(c string) bool { return c == "Slider" })
+	want = append(want, "VSlider")
+	slices.Sort(want)
 
 	got := DisabledClasses(used, db, deps)
-	if len(used) != 61 || len(got) != 187 || !slices.Equal(got, spike.DisabledClasses) {
-		t.Errorf("used %d, disabled %d; differs from the spike's 187: %q", len(used), len(got), got)
+	if len(used) != 61 || len(got) != 187 || !slices.Equal(got, want) {
+		t.Errorf("used %d, disabled %d: %q", len(used), len(got), got)
 	}
+}
+
+func loadGodot(t *testing.T, version string) (ClassDB, map[string][]string) {
+	t.Helper()
+	db, err := LoadClassDB(readFile(t, "../../spike/results/classdb-"+version+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deps map[string][]string
+	if err := json.Unmarshal(readFile(t, "testdata/class_dependencies-"+version+".json"), &deps); err != nil {
+		t.Fatal(err)
+	}
+	return db, deps
 }
 
 func TestBuildProfileMarshal(t *testing.T) {
