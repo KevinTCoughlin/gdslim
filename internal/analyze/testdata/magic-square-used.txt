@@ -1,0 +1,8 @@
+AcceptDialog Button ButtonGroup CanvasLayer CenterContainer CheckBox CheckButton CodeHighlighter
+ColorRect CompressedTexture2D ConfirmationDialog Control DPITexture DirAccess FileAccess FileDialog
+FontFile GDScript GridContainer HBoxContainer HFlowContainer HSeparator HSplitContainer InputEvent
+InputEventKey JSON Label LineEdit MarginContainer Node Node2D OptimizedTranslation OptionButton
+PackedScene Panel PanelContainer ProgressBar RandomNumberGenerator RefCounted Resource RichTextLabel
+Script ScrollContainer Shortcut Sprite2D StatusIndicator StyleBoxEmpty StyleBoxFlat TabContainer
+TextEdit Texture2D TextureButton Theme Time Timer Translation TranslationServer Tree VBoxContainer
+VSplitContainer Window
