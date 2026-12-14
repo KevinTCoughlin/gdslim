@@ -1,0 +1,47 @@
+// Package godotdata holds the per-version engine data gdslim needs, embedded
+// in the binary:
+//
+//   - <version>/classdb.json: the class tree, written by
+//     spike/scripts/dump_classdb.gd from that version's editor;
+//   - <version>/class_dependencies.json: the ADD_CLASS_DEPENDENCY table, read
+//     from that version's source by analyze.ClassDependencies.
+//
+// A version is Godot's major.minor, as project.godot's config/features names it.
+package godotdata
+
+import (
+	"embed"
+	"fmt"
+	"io/fs"
+	"slices"
+	"strings"
+)
+
+//go:embed */*.json
+var files embed.FS
+
+// Versions returns the Godot versions with data, sorted.
+func Versions() []string {
+	entries, _ := fs.ReadDir(files, ".")
+	var versions []string
+	for _, e := range entries {
+		versions = append(versions, e.Name())
+	}
+	slices.Sort(versions)
+	return versions
+}
+
+// ClassDB returns the class tree for a Godot version.
+func ClassDB(version string) ([]byte, error) { return read(version, "classdb.json") }
+
+// ClassDependencies returns the ADD_CLASS_DEPENDENCY table for a Godot version.
+func ClassDependencies(version string) ([]byte, error) {
+	return read(version, "class_dependencies.json")
+}
+
+func read(version, name string) ([]byte, error) {
+	if !slices.Contains(Versions(), version) {
+		return nil, fmt.Errorf("no data for Godot %q (have %s)", version, strings.Join(Versions(), ", "))
+	}
+	return files.ReadFile(version + "/" + name)
+}
