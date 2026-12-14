@@ -1,0 +1,26 @@
+# physics-platformer at 960x640: run right off the first ledge, drop into the
+# pit, and jump over the raised block through its three coins, with the music
+# playing. Waits are in the game's own time (60 frames a second), so
+# the physics play out the same on any machine: no seed is needed, the demo
+# has no randomness.
+wait 500
+screenshot start
+# Nothing but the Ogg Vorbis music has played yet: check it reached the
+# speakers.
+sound
+press ArrowRight
+wait 850
+release ArrowRight
+wait 900
+# Landed in the pit, coins over the block ahead.
+screenshot pit
+press ArrowRight
+press ArrowUp
+wait 450
+# Mid-air, the coins' "taken" animation playing.
+screenshot coins
+release ArrowUp
+wait 100
+release ArrowRight
+wait 600
+screenshot landed
