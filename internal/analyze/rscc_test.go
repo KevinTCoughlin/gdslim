@@ -1,0 +1,263 @@
+package analyze
+
+import (
+	"bytes"
+	"encoding/binary"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+func readTestdata(t testing.TB, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile("testdata/rscc/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// asRSCC gives a file FileAccess.open_compressed wrote (magic GCPF) the
+// compressed resource's magic: the container is the same.
+func asRSCC(t testing.TB, data []byte) []byte {
+	t.Helper()
+	if !bytes.HasPrefix(data, []byte("GCPF")) {
+		t.Fatalf("not written by open_compressed: %q", data[:min(4, len(data))])
+	}
+	return append(slices.Clip(rsccMagic), data[4:]...)
+}
+
+// Each mode Godot 4.8 writes, as it wrote it (testdata/rscc/gen.gd): a
+// resource over several blocks, exactly two blocks (the last one empty) and
+// a block FastLZ pads to 16 bytes.
+func TestDecompressRSCCModes(t *testing.T) {
+	for _, input := range []string{"resource", "two", "short"} {
+		want := readTestdata(t, input+".plain")
+		for _, mode := range []string{"fastlz", "deflate", "zstd", "gzip"} {
+			t.Run(input+"."+mode, func(t *testing.T) {
+				got, err := DecompressRSCC(asRSCC(t, readTestdata(t, input+"."+mode)), maxResourceSize)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(got, want) {
+					t.Errorf("got %d bytes, want the %d of %s.plain", len(got), len(want), input)
+				}
+			})
+		}
+	}
+}
+
+// An AnimationLibrary saved with ResourceSaver.FLAG_COMPRESS, as the editor
+// saves an imported 3D scene: its classes are found once decompressed, and
+// not before.
+func TestResourceBytesCompressedResource(t *testing.T) {
+	compressed := readTestdata(t, "library.res")
+	plain := readTestdata(t, "resource.plain")
+	got, err := resourceBytes("library.res", compressed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same resource saved plain, but for its resources' offsets: a
+	// compressed file counts them from after its magic, 4 bytes earlier.
+	if len(got) != len(plain) || !slices.Equal(RSRCTokens(got), RSRCTokens(plain)) {
+		t.Fatalf("resourceBytes gave %d bytes with %q, want the %d of the same resource saved plain with %q",
+			len(got), RSRCTokens(got), len(plain), RSRCTokens(plain))
+	}
+	for _, name := range []string{"AnimationLibrary", "Animation"} {
+		if !slices.Contains(RSRCTokens(got), name) {
+			t.Errorf("%s not found in the decompressed resource", name)
+		}
+		if bytes.Contains(compressed, []byte(name)) {
+			t.Errorf("%s is readable in the compressed file: the fixture tests nothing", name)
+		}
+	}
+	other := []byte("RSRC\x00Image")
+	if got, err := resourceBytes("a.res", other); err != nil || !bytes.Equal(got, other) {
+		t.Errorf("resourceBytes(RSRC) = %q, %v; want it as it is", got, err)
+	}
+}
+
+// Issue #5: on starter-kit-3d-platformer, character.glb's imported scene, a
+// compressed resource, is the only file that names AnimationLibrary.
+func TestClassSourcesCompressedImport(t *testing.T) {
+	importFile := []byte("[remap]\nimporter=\"scene\"\ntype=\"PackedScene\"\npath=\"res://.godot/imported/character.glb-1.scn\"\n")
+	library := readTestdata(t, "library.res")
+	isClass := func(name string) bool { return name == "AnimationLibrary" || name == "Animation" }
+	project := fstest.MapFS{
+		"project.godot":                       {Data: []byte("config_version=5\n")},
+		"models/character.glb":                {Data: []byte("glTF")},
+		"models/character.glb.import":         {Data: importFile},
+		".godot/imported/character.glb-1.scn": {Data: library},
+	}
+	got, err := ClassSources(project, isClass, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at, ok := got["AnimationLibrary"]; !ok || at.Path != ".godot/imported/character.glb-1.scn" {
+		t.Errorf("AnimationLibrary from %+v, %v; want the imported scene", at, ok)
+	}
+
+	// One that cannot be read fails the scan, naming the file.
+	broken := slices.Clone(library)
+	broken = broken[:len(broken)/2]
+	project[".godot/imported/character.glb-1.scn"] = &fstest.MapFile{Data: broken}
+	_, err = ClassSources(project, isClass, nil)
+	if err == nil || !strings.Contains(err.Error(), ".godot/imported/character.glb-1.scn") || !strings.Contains(err.Error(), "cut short") {
+		t.Errorf("ClassSources with a truncated scene: %v; want an error naming it", err)
+	}
+
+	// So does a compressed resource saved in the project itself, for the
+	// module rules' words as well.
+	delete(project, ".godot/imported/character.glb-1.scn")
+	project["level.scn"] = &fstest.MapFile{Data: broken}
+	if _, err := ClassSources(project, isClass, nil); err == nil || !strings.Contains(err.Error(), "level.scn") {
+		t.Errorf("ClassSources with a truncated level.scn: %v", err)
+	}
+	if _, err := ProjectModuleFacts(project, nil); err == nil || !strings.Contains(err.Error(), "level.scn") {
+		t.Errorf("ProjectModuleFacts with a truncated level.scn: %v", err)
+	}
+	project["level.scn"] = &fstest.MapFile{Data: library}
+	facts, err := ProjectModuleFacts(project, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.Words["AnimationLibrary"] != "level.scn" {
+		t.Errorf("words of level.scn not read: %v", facts.Words["AnimationLibrary"])
+	}
+}
+
+// rscc builds a compressed file's header: mode, block size, total and the
+// block sizes.
+func rscc(mode, blockSize, total uint32, csizes ...uint32) []byte {
+	b := slices.Clone(rsccMagic)
+	for _, v := range append([]uint32{mode, blockSize, total}, csizes...) {
+		b = binary.LittleEndian.AppendUint32(b, v)
+	}
+	return b
+}
+
+func TestDecompressRSCCRefuses(t *testing.T) {
+	two := asRSCC(t, readTestdata(t, "two.zstd"))
+	withU32 := func(at int, v uint32) []byte {
+		b := slices.Clone(two)
+		binary.LittleEndian.PutUint32(b[at:], v)
+		return b
+	}
+	// resource.zstd is 8795 bytes: 3 blocks, the last 603 bytes.
+	resource := func(total uint32) []byte {
+		b := asRSCC(t, readTestdata(t, "resource.zstd"))
+		binary.LittleEndian.PutUint32(b[12:], total)
+		return b
+	}
+	corrupt := slices.Clone(two)
+	corrupt[16+3*4+10] ^= 0xff // inside the first block
+	tests := []struct {
+		name string
+		data []byte
+		want string
+	}{
+		{"not compressed", []byte("RSRC\x00\x00"), "does not start with RSCC"},
+		{"header cut short", two[:15], "header cut short"},
+		{"block size 0", withU32(8, 0), "block size 0"},
+		{"brotli", withU32(4, modeBrotli), "Brotli"},
+		{"unknown mode", withU32(4, 9), "unknown compression mode 9"},
+		{"over the limit", withU32(12, 1<<30), "more than the"},
+		{"huge block count", rscc(modeZstd, 1, 1<<28), "sizes need"},
+		{"block table cut short", two[:16+2*4], "sizes need"},
+		{"block cut short", two[:len(two)-20], "cut short: block 2 of 3"},
+		{"block size past the end", withU32(16, 1<<31), "cut short: block 1 of 3"},
+		// The same number of blocks, so they are still where the header
+		// says: the last one decompresses to 0 bytes, not total % 4096.
+		{"total too large", withU32(12, 8192+4095), "decompresses to 0 bytes, want 4095"},
+		{"total too small", resource(8192 + 2), "decompresses to more than 2 bytes"},
+		{"corrupt block", corrupt, "block 1 of 3"},
+		{"fastlz overruns", rscc(modeFastLZ, 4096, 20, 3, 0x1f, 'a', 'b'), "more than 20 bytes"},
+		{"deflate garbage", rscc(modeDeflate, 4096, 4, 2, 0, 0), "block 1 of 1"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := DecompressRSCC(tc.data, maxResourceSize)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("DecompressRSCC = %d bytes, %v; want an error with %q", len(got), err, tc.want)
+			}
+		})
+	}
+}
+
+// fastLZ2Input is fastlz2.c's input.
+func fastLZ2Input() []byte {
+	in := make([]byte, 20000)
+	x := uint32(1)
+	for i := range 9000 {
+		x = x*1103515245 + 12345
+		in[i] = byte(x >> 16)
+	}
+	copy(in[9000:], in[:9000])
+	return in
+}
+
+// FastLZ level 2, which Godot reads but never writes in a compressed file
+// (its blocks are 4096 bytes, under the 65536 it switches to level 2 at):
+// a match 9000 bytes back and a 2000-byte run.
+func TestDecodeFastLZLevel2(t *testing.T) {
+	want := fastLZ2Input()
+	got := make([]byte, len(want))
+	n, err := DecodeFastLZ(got, readTestdata(t, "fastlz2.bin"))
+	if err != nil || n != len(want) || !bytes.Equal(got, want) {
+		t.Fatalf("DecodeFastLZ = %d, %v; want the %d bytes of fastlz2.c's input", n, err, len(want))
+	}
+	if n, err := DecodeFastLZ(got[:len(want)-1], readTestdata(t, "fastlz2.bin")); err == nil {
+		t.Errorf("DecodeFastLZ into a buffer 1 byte short = %d, nil", n)
+	}
+}
+
+func FuzzDecompressRSCC(f *testing.F) {
+	for _, input := range []string{"resource", "two", "short"} {
+		for _, mode := range []string{"fastlz", "deflate", "zstd", "gzip"} {
+			f.Add(asRSCC(f, readTestdata(f, input+"."+mode)))
+		}
+	}
+	f.Add(readTestdata(f, "library.res"))
+	f.Add(rscc(modeZstd, 1, 1<<28))
+	f.Add(rscc(modeFastLZ, 4096, 20, 3, 0x1f, 'a', 'b'))
+	f.Add(rscc(modeDeflate, 0, 0, 0))
+	const limit = 1 << 20
+	f.Fuzz(func(t *testing.T, data []byte) {
+		got, err := DecompressRSCC(data, limit)
+		if err != nil {
+			if got != nil {
+				t.Fatalf("%d bytes with the error %v", len(got), err)
+			}
+			return
+		}
+		// What it returns is exactly the size the header says.
+		if total := binary.LittleEndian.Uint32(data[12:]); uint64(len(got)) != uint64(total) || len(got) > limit {
+			t.Fatalf("%d bytes, the header says %d", len(got), total)
+		}
+		again, err := DecompressRSCC(data, limit)
+		if err != nil || !bytes.Equal(again, got) {
+			t.Fatalf("a second read differs: %v", err)
+		}
+	})
+}
+
+func FuzzDecodeFastLZ(f *testing.F) {
+	f.Add(readTestdata(f, "fastlz2.bin"), 20000)
+	for _, input := range []string{"short", "two"} {
+		data := readTestdata(f, input+".fastlz")
+		f.Add(data[20:], 4096)
+	}
+	f.Add([]byte{0xe0, 0xff, 0xff}, 64)
+	f.Fuzz(func(t *testing.T, src []byte, size int) {
+		if size < 0 || size > 1<<16 {
+			return
+		}
+		dst := make([]byte, size)
+		n, err := DecodeFastLZ(dst, src)
+		if n < 0 || n > size {
+			t.Fatalf("wrote %d bytes into %d (err %v)", n, size, err)
+		}
+	})
+}

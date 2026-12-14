@@ -8,6 +8,7 @@ package analyze
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"path"
@@ -24,6 +25,22 @@ var rsrcMagic = []byte("RSRC")
 // rsrcToken is a run that could be a class name in a binary resource. Binary
 // resources store class names as plain ASCII.
 var rsrcToken = regexp.MustCompile(`[A-Z][A-Za-z0-9_]{2,}`)
+
+// resourceBytes returns a file's bytes as the resource loader reads them: a
+// compressed resource (RSCC) as the plain one (RSRC) it holds, any other file
+// as it is. A compressed resource that cannot be read is an error naming the
+// file: the classes it names are unknown, and a profile that guessed could
+// disable one.
+func resourceBytes(p string, data []byte) ([]byte, error) {
+	if !bytes.HasPrefix(data, rsccMagic) {
+		return data, nil
+	}
+	body, err := DecompressRSCC(data, maxResourceSize)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w; gdslim cannot tell which classes it names, so it makes no profile", p, err)
+	}
+	return append(slices.Clip(rsrcMagic), body...), nil
+}
 
 // TypeDeclarations returns each NAME in `type="NAME"` in a text scene,
 // resource, .import or project file. `type` must start a word: `script_type`
@@ -176,14 +193,19 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 			add1(sp.name, Source{p, line})
 		}
 	}
-	// Binary resources: imported files, and importer output next to its
-	// source, such as .translation files.
-	addBinary := func(p string, data []byte) {
+	// Binary resources, plain or compressed: imported files, and importer
+	// output next to its source, such as .translation files.
+	addBinary := func(p string, data []byte) error {
+		data, err := resourceBytes(p, data)
+		if err != nil {
+			return err
+		}
 		for _, name := range RSRCTokens(data) {
 			if isClass(name) {
 				add1(name, Source{Path: p})
 			}
 		}
+		return nil
 	}
 	imported := map[string]bool{}
 	err := walkProject(project, dataDir, excluded, func(p string) error {
@@ -191,7 +213,9 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 		if err != nil {
 			return err
 		}
-		addBinary(p, data)
+		if err := addBinary(p, data); err != nil {
+			return err
+		}
 		// Each file's own resource type counts too, as in the editor.
 		switch suffix(p) {
 		case ".tscn":
@@ -236,7 +260,9 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 		if err != nil {
 			return sources, err
 		}
-		addBinary(p, data)
+		if err := addBinary(p, data); err != nil {
+			return sources, err
+		}
 	}
 	return sources, nil
 }
@@ -256,7 +282,8 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 //     data in an OggPacketSequence.
 //
 // Other importers' outputs are only known once imported: a fresh clone's
-// imported 3D scenes, for one, are read only after an import.
+// imported 3D scenes, for one, are read only after an import (they are
+// compressed resources; see DecompressRSCC).
 func importerClasses(values map[string]string) []string {
 	switch settingValue(values["remap/importer"]) {
 	case "csv_translation":
