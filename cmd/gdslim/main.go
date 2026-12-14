@@ -1,0 +1,41 @@
+// Command gdslim builds smaller Godot exports and verifies they still work.
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+)
+
+// version is set at release time with -ldflags "-X main.version=...".
+var version = "dev"
+
+const usage = `usage: gdslim <command>
+
+Commands:
+  version   print the gdslim version
+  help      show this help
+
+gdslim is a prototype; see docs/design.md for the planned commands.
+`
+
+func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+
+// run executes one CLI invocation and returns the process exit code.
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprint(stderr, usage)
+		return 2
+	}
+	switch args[0] {
+	case "help", "-h", "--help":
+		_, _ = fmt.Fprint(stdout, usage)
+		return 0
+	case "version":
+		_, _ = fmt.Fprintf(stdout, "gdslim %s\n", version)
+		return 0
+	default:
+		_, _ = fmt.Fprintf(stderr, "gdslim: unknown command %q\n\n%s", args[0], usage)
+		return 2
+	}
+}
