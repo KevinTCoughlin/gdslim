@@ -44,7 +44,8 @@ it keeps each one it keeps. Godot 4.8 is supported. `-exclude` takes the paths y
 export leaves out; the JSON report lists the classes used and disabled and the
 build options set. Like the editor, the scan skips hidden folders, folders
 with a `.gdignore` file and nested projects, and reads only the
-imported files in `.godot`, so the profile is the same whether or not the
+imported files in `.godot` (compressed ones, such as imported 3D scenes,
+decompressed), so the profile is the same whether or not the
 project was exported before. A project that was never imported, such as a
 fresh clone, is imported on a copy first when `-editor` (or `GODOT`) names a
 Godot editor at the project's version.
