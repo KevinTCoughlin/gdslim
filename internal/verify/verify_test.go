@@ -128,12 +128,13 @@ func FuzzParseScenario(f *testing.F) {
 
 func TestKeyFor(t *testing.T) {
 	tests := map[string]key{
-		"Escape": {Key: "Escape", Code: "Escape", KeyCode: 27},
-		"a":      {Key: "a", Code: "KeyA", KeyCode: 65, Text: "a"},
-		"A":      {Key: "A", Code: "KeyA", KeyCode: 65, Text: "A", Shift: true},
-		"4":      {Key: "4", Code: "Digit4", KeyCode: 52, Text: "4"},
-		" ":      {Key: " ", Code: "Space", KeyCode: 32, Text: " "},
-		"é":      {Key: "é", Text: "é"},
+		"Escape":  {Key: "Escape", Code: "Escape", KeyCode: 27},
+		"Control": {Key: "Control", Code: "ControlLeft", KeyCode: 17},
+		"a":       {Key: "a", Code: "KeyA", KeyCode: 65, Text: "a"},
+		"A":       {Key: "A", Code: "KeyA", KeyCode: 65, Text: "A", Shift: true},
+		"4":       {Key: "4", Code: "Digit4", KeyCode: 52, Text: "4"},
+		" ":       {Key: " ", Code: "Space", KeyCode: 32, Text: " "},
+		"é":       {Key: "é", Text: "é"},
 	}
 	for name, want := range tests {
 		if got, ok := keyFor(name); !ok || got != want {

@@ -33,7 +33,8 @@ const scenarioHelp = `a scenario has one step per line ('#' starts a comment):
   click <x> <y>        left-click at a point of the page, in CSS pixels
   key <name>           press a key for one frame: Escape, Enter, Tab, Space,
                        Backspace, Delete, Arrow{Up,Down,Left,Right}, Home,
-                       End, PageUp, PageDown, or one character
+                       End, PageUp, PageDown, Control, Shift (the left
+                       ones), or one character
   press <name>         hold a key down, until release <name>
   release <name>       let go of a held key
   type <text>          type each character of the rest of the line
@@ -143,6 +144,8 @@ var namedKeys = map[string]key{
 	"ArrowLeft": {Key: "ArrowLeft", Code: "ArrowLeft", KeyCode: 37}, "ArrowRight": {Key: "ArrowRight", Code: "ArrowRight", KeyCode: 39},
 	"Home": {Key: "Home", Code: "Home", KeyCode: 36}, "End": {Key: "End", Code: "End", KeyCode: 35},
 	"PageUp": {Key: "PageUp", Code: "PageUp", KeyCode: 33}, "PageDown": {Key: "PageDown", Code: "PageDown", KeyCode: 34},
+	// Games bind actions such as shoot or run to a modifier key alone.
+	"Control": {Key: "Control", Code: "ControlLeft", KeyCode: 17}, "Shift": {Key: "Shift", Code: "ShiftLeft", KeyCode: 16},
 }
 
 // keyFor returns the key for a name from namedKeys or a single character.
