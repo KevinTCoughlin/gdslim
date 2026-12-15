@@ -37,6 +37,13 @@ md5 checks), analyze imports a copy with the Godot editor first if -editor
 files under not_imported. Compressed resources, such as imported 3D
 scenes, are decompressed and read; one that cannot be read is an error.
 
+Classes a script reaches without naming them are kept too: GDScript needs
+the classes in the signature of each engine method or property it calls or
+reads, such as World3D for get_world_3d(). For each kept class, analyze
+keeps the classes its members use, for the members the project's scripts
+name, until nothing new is added; -all-members follows every member
+instead. The report lists these classes under reached.
+
 Old class names Godot 4 still loads (Spatial, OpenSimplexNoise) keep the
 class they stand for. Classes the game makes from names it builds at run
 time, which no scan can see, go in a gdslim.keep file at the project root:
@@ -86,6 +93,9 @@ func suggestGodotFlag(editorVersion string) string {
 	return fmt.Sprintf("pass -godot %s to build it as a %s project (the editor upgrades it when it imports the copy), or ", v, v)
 }
 
+// allMembersUsage is -all-members' usage, the same in analyze and build.
+const allMembersUsage = "keep the classes every engine method and property of a kept class uses,\nnot only those of the members the project's scripts name"
+
 // repeated collects a flag given more than once.
 type repeated []string
 
@@ -101,11 +111,15 @@ type analyzeReport struct {
 	ExportPreset string `json:"export_preset,omitempty"`
 	// ExcludeFilter is every file pattern the scan left out, as the
 	// editor's export filter: the preset's and -exclude's.
-	ExcludeFilter   string          `json:"exclude_filter"`
-	UsedClasses     []string        `json:"used_classes"`
-	DisabledClasses []string        `json:"disabled_classes"`
-	BuildOptions    map[string]bool `json:"build_options"`
-	Modules         modulesReport   `json:"modules"`
+	ExcludeFilter   string   `json:"exclude_filter"`
+	UsedClasses     []string `json:"used_classes"`
+	DisabledClasses []string `json:"disabled_classes"`
+	// Reached are the classes kept only because scripts may reach them
+	// through an engine member, each with the member, as
+	// "Node3D.get_world_3d".
+	Reached      map[string]string `json:"reached"`
+	BuildOptions map[string]bool   `json:"build_options"`
+	Modules      modulesReport     `json:"modules"`
 	// NotImported are the files the editor would import before an export
 	// that were read without that import, so classes named only in what it
 	// writes may be missing from the profile.
@@ -147,6 +161,8 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 	version := flags.String("godot", "", godotVersionUsage)
 	out := flags.String("o", "gdslim.gdbuild", "where to write the build profile")
 	editor := flags.String("editor", os.Getenv("GODOT"), "the Godot editor, at the project's version, to import a never-imported project with, on a copy (env GODOT)")
+	var opts analyze.Options
+	flags.BoolVar(&opts.AllMembers, "all-members", false, allMembersUsage)
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -163,14 +179,14 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "gdslim analyze: %v\n", err)
 		return 2
 	}
-	if err := analyzeProject(flags.Arg(0), *version, *editor, *presetName, extra, *out, stdout, stderr); err != nil {
+	if err := analyzeProject(flags.Arg(0), *version, *editor, *presetName, extra, opts, *out, stdout, stderr); err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim analyze: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func analyzeProject(dir, version, editor, presetName string, extra analyze.Excludes, out string, stdout, stderr io.Writer) error {
+func analyzeProject(dir, version, editor, presetName string, extra analyze.Excludes, opts analyze.Options, out string, stdout, stderr io.Writer) error {
 	projectGodot, err := os.ReadFile(filepath.Join(dir, "project.godot"))
 	if err != nil {
 		return fmt.Errorf("%s: no project.godot, so not a Godot project", dir)
@@ -216,7 +232,7 @@ func analyzeProject(dir, version, editor, presetName string, extra analyze.Exclu
 			}
 		}
 	}
-	report, profile, err := profileProject(dir, version, preset, excluded, notImported)
+	report, profile, err := profileProject(dir, version, preset, excluded, opts, notImported)
 	if err != nil {
 		return err
 	}
@@ -234,8 +250,8 @@ func analyzeProject(dir, version, editor, presetName string, extra analyze.Exclu
 // profileProject analyzes the project in dir as it is, without importing
 // it, and returns the report and the build profile. notImported are the
 // files the editor would import first, for the report.
-func profileProject(dir, version string, preset export.WebPreset, excluded analyze.Excludes, notImported []analyze.Unimported) (analyzeReport, []byte, error) {
-	result, err := analyze.Analyze(os.DirFS(dir), version, excluded)
+func profileProject(dir, version string, preset export.WebPreset, excluded analyze.Excludes, opts analyze.Options, notImported []analyze.Unimported) (analyzeReport, []byte, error) {
+	result, err := analyze.AnalyzeWith(os.DirFS(dir), version, excluded, opts)
 	if err != nil {
 		return analyzeReport{}, nil, err
 	}
@@ -252,6 +268,7 @@ func profileProject(dir, version string, preset export.WebPreset, excluded analy
 		ExcludeFilter:   excluded.Filter(),
 		UsedClasses:     result.UsedClasses,
 		DisabledClasses: result.DisabledClasses,
+		Reached:         result.Reached,
 		BuildOptions:    result.BuildOptions,
 		Modules:         newModulesReport(result.Modules),
 		NotImported:     notImported,
@@ -265,8 +282,8 @@ func writeAnalysis(report *analyzeReport, profile []byte, out string, stderr io.
 		return err
 	}
 	report.Profile = out
-	_, _ = fmt.Fprintf(stderr, "Godot %s: %d engine classes used, %d disabled, %d modules disabled, %d build options set; wrote %s\n",
-		report.GodotVersion, len(report.UsedClasses), len(report.DisabledClasses), len(report.Modules.Disabled), len(report.BuildOptions), out)
+	_, _ = fmt.Fprintf(stderr, "Godot %s: %d engine classes used, %d reached through members, %d disabled, %d modules disabled, %d build options set; wrote %s\n",
+		report.GodotVersion, len(report.UsedClasses), len(report.Reached), len(report.DisabledClasses), len(report.Modules.Disabled), len(report.BuildOptions), out)
 	return nil
 }
 

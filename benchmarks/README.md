@@ -67,35 +67,35 @@ Smaller is the slim export against the official one, brotli. Verified is
 pixels any screenshot has differing; smallest's are text drawn by the
 fallback text server. First frame is the median of three loads, in seconds,
 at 10 Mbit/s with 40 ms latency, every file served with brotli, as `ttff.sh`
-loads them (official here is within 0.3 s of the table above).
+loads them (official here is within 0.9 s of the table above: these runs
+shared the machine with other template builds).
 
 | Project | Preset | Official | Baseline | Slim | Smaller | Verified | First frame: official | baseline | slim |
 |---|---|---:|---:|---:|---:|---|---:|---:|---:|
-| magic-square | safe | 33.87 / 8.18 | 29.17 / 7.83 | 14.79 / 3.58 | 56 % | accepted, 0 px | 7.42 | 7.26 | 3.68 |
-| magic-square | smallest | 33.87 / 8.18 | 29.17 / 7.83 | 13.22 / 3.13 | 62 % | accepted (9,248 px) | 7.46 | 7.15 | 3.23 |
-| physics-platformer | safe | 34.34 / 8.35 | 29.65 / 8.00 | 18.39 / 5.48 | 34 % | accepted, 0 px | 7.84 | 7.54 | 5.42 |
-| physics-platformer | smallest | 34.34 / 8.35 | 29.65 / 8.00 | 16.82 / 5.03 | 40 % | accepted, 0 px | 7.84 | 7.54 | 4.99 |
-| isometric | safe | 36.27 / 10.57 | 31.57 / 10.22 | 19.78 / 7.56 | 28 % | accepted, 0 px | 9.73 | 9.40 | 7.12 |
-| isometric | smallest | 36.27 / 10.57 | 31.57 / 10.22 | 18.21 / 7.11 | 33 % | accepted, 0 px | 9.70 | 9.40 | 6.75 |
-| screen-space-shaders | safe | 34.98 / 9.29 | 30.29 / 8.94 | 17.92 / 6.28 | 32 % | accepted, 0 px | 8.31 | 7.99 | 5.76 |
-| screen-space-shaders | smallest | 34.98 / 9.29 | 30.29 / 8.94 | 16.35 / 5.83 | 37 % | accepted (11,330 px) | 8.32 | 7.97 | 5.39 |
-| 3d-platformer | safe | 33.49 / 7.70 | 28.79 / 7.35 | 20.35 / 5.42 | 30 % | refused | 8.65 | 8.38 | 6.60 |
-| 3d-platformer | smallest | 33.49 / 7.70 | 28.79 / 7.35 | 18.77 / 4.98 | 35 % | refused | 8.67 | 8.32 | 6.22 |
-| starter-kit-3d-platformer | safe | 41.25 / 8.60 | 36.55 / 8.25 | 27.62 / 6.26 | 27 % | accepted, 0 px | 8.73 | 8.33 | 6.77 |
-| starter-kit-3d-platformer | smallest | 41.25 / 8.60 | 36.55 / 8.25 | 26.05 / 5.83 | 32 % | accepted, 0 px | 8.71 | 8.28 | 6.26 |
+| magic-square | safe | 33.87 / 8.18 | 29.17 / 7.83 | 14.79 / 3.58 | 56 % | accepted, 0 px | 7.50 | 7.20 | 3.62 |
+| magic-square | smallest | 33.87 / 8.18 | 29.17 / 7.83 | 13.22 / 3.13 | 62 % | accepted (9,248 px) | 7.91 | 7.42 | 3.51 |
+| physics-platformer | safe | 34.34 / 8.35 | 29.65 / 8.00 | 18.39 / 5.48 | 34 % | accepted, 0 px | 7.80 | 7.48 | 5.37 |
+| physics-platformer | smallest | 34.34 / 8.35 | 29.65 / 8.00 | 16.82 / 5.03 | 40 % | accepted, 0 px | 7.84 | 7.56 | 5.05 |
+| isometric | safe | 36.27 / 10.57 | 31.57 / 10.22 | 19.78 / 7.56 | 28 % | accepted, 0 px | 9.78 | 9.40 | 7.13 |
+| isometric | smallest | 36.27 / 10.57 | 31.57 / 10.22 | 18.21 / 7.11 | 33 % | accepted, 0 px | 10.18 | 9.69 | 7.07 |
+| screen-space-shaders | safe | 34.98 / 9.29 | 30.29 / 8.94 | 17.92 / 6.28 | 32 % | accepted, 0 px | 8.30 | 7.99 | 5.76 |
+| screen-space-shaders | smallest | 34.98 / 9.29 | 30.29 / 8.94 | 16.35 / 5.83 | 37 % | accepted (11,330 px) | 8.30 | 7.97 | 5.38 |
+| 3d-platformer | safe | 33.49 / 7.70 | 28.79 / 7.35 | 20.35 / 5.42 | 30 % | accepted, 0 px | 9.37 | 8.78 | 7.09 |
+| 3d-platformer | smallest | 33.49 / 7.70 | 28.79 / 7.35 | 18.77 / 4.98 | 35 % | accepted, 0 px | 8.76 | 8.51 | 6.42 |
+| starter-kit-3d-platformer | safe | 41.25 / 8.60 | 36.55 / 8.25 | 27.62 / 6.26 | 27 % | accepted, 0 px | 8.72 | 8.30 | 6.78 |
+| starter-kit-3d-platformer | smallest | 41.25 / 8.60 | 36.55 / 8.25 | 26.05 / 5.83 | 32 % | accepted, 0 px | 8.71 | 8.34 | 6.30 |
 
-The slim build starts 2.0 to 4.2 s sooner than the official one: at 10
+The slim build starts 1.9 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
 
-3d-platformer is refused with either preset: `player/follow_camera.gd` no
-longer parses in the slim build (`Parser Bug: Could not make datatype from
-class 'World3D'`), so the camera stays put and every screenshot differs.
-Line 50, `PhysicsServer3D.space_get_direct_state(get_world_3d().get_space())`,
-names no class but `PhysicsServer3D`; `get_world_3d()` returns a `World3D`,
-and GDScript's analyzer needs that class to type the call. analyze keeps the
-classes a project names, not those that engine methods it calls return, so
-`World3D` is disabled. The same profile with `World3D` kept was accepted
-with 0 pixels differing and sound.
+3d-platformer was refused with either preset until analyze kept the classes
+scripts reach through engine members: `player/follow_camera.gd` calls
+`PhysicsServer3D.space_get_direct_state(get_world_3d().get_space())`, which
+names no class but `PhysicsServer3D`, and GDScript needs `get_world_3d()`'s
+`World3D` to type the call (`Parser Bug: Could not make datatype from class
+'World3D'`). analyze now keeps it, and its report lists it under `reached`.
+Its profile changes by that one class (220 bytes raw); the other five
+projects' profiles are byte-identical, so their sizes are unchanged.
 
 Next: the Android and GDExtension benchmarks (#17),
 cascadiacollections/saltline and racer.

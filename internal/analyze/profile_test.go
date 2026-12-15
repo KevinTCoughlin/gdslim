@@ -194,7 +194,7 @@ func TestKeepReasonsOnRandomProjects(t *testing.T) {
 			}
 		}
 
-		reasons := KeepReasons(used, db, deps)
+		reasons := KeepReasons(used, db, deps, Reach{})
 		if len(reasons) != len(want) {
 			t.Fatalf("run %d: %d kept, want %d", run, len(reasons), len(want))
 		}

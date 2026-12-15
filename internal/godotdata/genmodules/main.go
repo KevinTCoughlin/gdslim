@@ -15,6 +15,12 @@
 //	    files the editor imports, which it lists only once its importers are
 //	    registered. They are the extensions the editor's resource loaders
 //	    recognize less the ones the runtime's do.
+//	  - <version>/member_classes.json, with -editor: the classes each class's
+//	    methods and properties use, from the extension API the editor dumps
+//	    (--dump-extension-api); see analyze.MemberClasses.
+//
+// Without -src it writes only the -editor tables; without -editor, only the
+// -src ones.
 package main
 
 import (
@@ -24,6 +30,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,8 +43,8 @@ import (
 )
 
 func main() {
-	src := flag.String("src", os.Getenv("GODOT_SRC"), "the Godot source tree (env GODOT_SRC)")
-	editor := flag.String("editor", os.Getenv("GODOT"), "the Godot editor at that version, for import_extensions.json (env GODOT; default: leave it as it is)")
+	src := flag.String("src", os.Getenv("GODOT_SRC"), "the Godot source tree, for modules.json and compat_classes.json (env GODOT_SRC; default: leave them as they are)")
+	editor := flag.String("editor", os.Getenv("GODOT"), "the Godot editor at that version, for import_extensions.json and member_classes.json (env GODOT; default: leave them as they are)")
 	version := flag.String("version", "4.8", "the Godot version, as godotdata names it")
 	out := flag.String("o", "", "the folder to write the tables to (default: internal/godotdata/<version>)")
 	flag.Parse()
@@ -48,8 +55,8 @@ func main() {
 }
 
 func run(src, editor, version, out string) error {
-	if src == "" {
-		return fmt.Errorf("pass -src or set GODOT_SRC to a Godot source tree")
+	if src == "" && editor == "" {
+		return fmt.Errorf("pass -src (or set GODOT_SRC) to a Godot source tree, -editor (or set GODOT) to its editor, or both")
 	}
 	classes, err := godotdata.ClassDB(version)
 	if err != nil {
@@ -59,49 +66,75 @@ func run(src, editor, version, out string) error {
 	if err != nil {
 		return err
 	}
-	table, err := analyze.ModuleTable(os.DirFS(src), db)
-	if err != nil {
-		return err
+	if out == "" {
+		out = filepath.Join("internal", "godotdata", version)
 	}
-	data, err := analyze.MarshalModuleTable(table)
-	if err != nil {
-		return err
+	tables := map[string][]byte{}
+	if src != "" {
+		table, err := analyze.ModuleTable(os.DirFS(src), db)
+		if err != nil {
+			return err
+		}
+		if tables["modules.json"], err = analyze.MarshalModuleTable(table); err != nil {
+			return err
+		}
+		compat, err := analyze.CompatibilityClasses(os.DirFS(src), db)
+		if err != nil {
+			return err
+		}
+		if len(compat) == 0 {
+			return fmt.Errorf("%s registers no compatibility classes: is it a Godot source tree?", src)
+		}
+		if tables["compat_classes.json"], err = analyze.MarshalCompatibilityClasses(compat); err != nil {
+			return err
+		}
 	}
-	compat, err := analyze.CompatibilityClasses(os.DirFS(src), db)
-	if err != nil {
-		return err
-	}
-	if len(compat) == 0 {
-		return fmt.Errorf("%s registers no compatibility classes: is it a Godot source tree?", src)
-	}
-	compatData, err := analyze.MarshalCompatibilityClasses(compat)
-	if err != nil {
-		return err
-	}
-	var extData []byte
 	if editor != "" {
 		exts, err := importExtensions(editor)
 		if err != nil {
 			return err
 		}
-		if extData, err = json.Marshal(exts); err != nil {
+		extData, err := json.Marshal(exts)
+		if err != nil {
 			return err
 		}
-		extData = append(bytes.ReplaceAll(extData, []byte(`","`), []byte(`", "`)), '\n')
+		tables["import_extensions.json"] = append(bytes.ReplaceAll(extData, []byte(`","`), []byte(`", "`)), '\n')
+		api, err := dumpExtensionAPI(editor)
+		if err != nil {
+			return err
+		}
+		members, err := analyze.MemberClassesFromAPI(api, db)
+		if err != nil {
+			return err
+		}
+		if tables["member_classes.json"], err = analyze.MarshalMemberClasses(members); err != nil {
+			return err
+		}
 	}
-	if out == "" {
-		out = filepath.Join("internal", "godotdata", version)
-	}
-	if err := os.WriteFile(filepath.Join(out, "modules.json"), data, 0o644); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(out, "compat_classes.json"), compatData, 0o644); err != nil {
-		return err
-	}
-	if extData != nil {
-		return os.WriteFile(filepath.Join(out, "import_extensions.json"), extData, 0o644)
+	for _, name := range slices.Sorted(maps.Keys(tables)) {
+		if err := os.WriteFile(filepath.Join(out, name), tables[name], 0o644); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// dumpExtensionAPI runs the editor's --dump-extension-api in an empty folder
+// and returns the extension_api.json it writes there.
+func dumpExtensionAPI(editor string) ([]byte, error) {
+	dir, err := os.MkdirTemp("", "gdslim-genmodules-api-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, editor, "--headless", "--dump-extension-api")
+	cmd.Dir = dir
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("%s --dump-extension-api: %w: %s", editor, err, output)
+	}
+	return os.ReadFile(filepath.Join(dir, "extension_api.json"))
 }
 
 // dumpExtensions prints the extensions the resource loaders recognize, on a

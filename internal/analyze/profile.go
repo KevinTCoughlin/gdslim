@@ -2,6 +2,7 @@ package analyze
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 )
 
@@ -42,13 +43,14 @@ var alwaysKept = []string{"Font", "InputEvent", "ShaderInclude", "StyleBox", "Wi
 //
 // Names that are not in db are ignored.
 func DisabledClasses(used map[string]struct{}, db ClassDB, deps map[string][]string) []string {
-	return disabledClasses(KeptClasses(used, db, deps), db)
+	return disabledClasses(KeptClasses(used, db, deps, Reach{}), db)
 }
 
-// KeptClasses returns the classes rules 1 and 2 of DisabledClasses keep.
-func KeptClasses(used map[string]struct{}, db ClassDB, deps map[string][]string) map[string]bool {
+// KeptClasses returns the classes rules 1 and 2 of DisabledClasses keep,
+// and those the kept classes' members reach (see KeepReasons).
+func KeptClasses(used map[string]struct{}, db ClassDB, deps map[string][]string, reach Reach) map[string]bool {
 	keep := map[string]bool{}
-	for name := range KeepReasons(used, db, deps) {
+	for name := range KeepReasons(used, db, deps, reach) {
 		keep[name] = true
 	}
 	return keep
@@ -56,16 +58,21 @@ func KeptClasses(used map[string]struct{}, db ClassDB, deps map[string][]string)
 
 // Why is why a build keeps a class. How is "used" (the project names it),
 // "always" (the editor keeps it whatever the project uses), "ancestor" (Of
-// inherits from it) or "dependency" (Of depends on it).
+// inherits from it), "dependency" (Of depends on it) or "member" (Of's
+// member Member uses it, and scripts may call or read that member).
 type Why struct {
-	How string
-	Of  string
+	How    string
+	Of     string
+	Member string
 }
 
 // KeepReasons returns the classes KeptClasses does, each with the shortest
 // reason: a breadth-first walk from the used classes, then the always-kept
-// ones, to each class's parent and declared dependencies.
-func KeepReasons(used map[string]struct{}, db ClassDB, deps map[string][]string) map[string]Why {
+// ones, to each class's parent and declared dependencies, and to the classes
+// its members use (reach.Members) that scripts name (reach.Named), until
+// nothing new is added. A kept class's inherited members are its ancestors'
+// own, and ancestors are kept, so they are followed too.
+func KeepReasons(used map[string]struct{}, db ClassDB, deps map[string][]string, reach Reach) map[string]Why {
 	children := map[string][]string{}
 	for name, c := range db {
 		children[c.Parent] = append(children[c.Parent], name)
@@ -111,6 +118,14 @@ func KeepReasons(used map[string]struct{}, db ClassDB, deps map[string][]string)
 		visit(db[name].Parent, Why{How: "ancestor", Of: name})
 		for _, d := range deps[name] {
 			visit(d, Why{How: "dependency", Of: name})
+		}
+		members := reach.Members[name]
+		for _, m := range slices.Sorted(maps.Keys(members)) {
+			if reach.Named == nil || reach.Named(m) {
+				for _, c := range members[m] {
+					visit(c, Why{How: "member", Of: name, Member: m})
+				}
+			}
 		}
 	}
 	return reasons

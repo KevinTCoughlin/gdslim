@@ -47,12 +47,34 @@ type Result struct {
 	BuildOptions map[string]bool
 	// Modules is what the profile does with each engine module, and why.
 	Modules map[string]ModuleChoice
+	// Reached are the classes kept only because a kept class's member uses
+	// them, and scripts may call or read it: each with the member that
+	// reached it, or reached a class that keeps it, as "Node3D.get_world_3d".
+	Reached map[string]string
+}
+
+// Options change how Analyze keeps classes.
+type Options struct {
+	// AllMembers keeps the classes every member of every kept class uses,
+	// not only the members the project's scripts name.
+	AllMembers bool
 }
 
 // Analyze scans a project and computes its build profile with the given Godot
 // version's data. excluded are the paths the export leaves out (see
 // CompileExcludes).
 func Analyze(project fs.FS, version string, excluded Excludes) (Result, error) {
+	return AnalyzeWith(project, version, excluded, Options{})
+}
+
+// AnalyzeWith is Analyze with options.
+//
+// Besides the classes the project names, the profile keeps the ones scripts
+// reach through engine members (see MemberClasses): for each kept class, the
+// classes its members' signatures use, for members the scripts name (any
+// identifier in a script, see ScriptWords), or every member with
+// opts.AllMembers, until nothing new is added.
+func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options) (Result, error) {
 	db, deps, err := loadVersion(version)
 	if err != nil {
 		return Result{}, err
@@ -99,7 +121,23 @@ func Analyze(project fs.FS, version string, excluded Excludes) (Result, error) {
 		}
 	}
 	slices.Sort(names)
-	keep := KeptClasses(used, db, deps)
+	members, err := loadMemberClasses(version)
+	if err != nil {
+		return Result{}, err
+	}
+	reach := Reach{Members: members}
+	if !opts.AllMembers {
+		words, err := ScriptWords(project, excluded)
+		if err != nil {
+			return Result{}, err
+		}
+		reach.Named = func(m string) bool { return words[m] }
+	}
+	reasons := KeepReasons(used, db, deps, reach)
+	keep := map[string]bool{}
+	for name := range reasons {
+		keep[name] = true
+	}
 	facts, err := ProjectModuleFacts(project, excluded)
 	if err != nil {
 		return Result{}, err
@@ -124,7 +162,34 @@ func Analyze(project fs.FS, version string, excluded Excludes) (Result, error) {
 		DisabledClasses: disabledClasses(keep, db),
 		BuildOptions:    buildOptions,
 		Modules:         modules,
+		Reached:         reached(reasons, KeepReasons(used, db, deps, Reach{})),
 	}, nil
+}
+
+// reached returns the classes reasons keeps and without (the same walk
+// without members) doesn't: each with the nearest member in the chain of
+// reasons that leads to it. A class kept as the ancestor or dependency of a
+// reached one is reached by the same member.
+func reached(reasons, without map[string]Why) map[string]string {
+	out := map[string]string{}
+	for name := range reasons {
+		if _, ok := without[name]; ok {
+			continue
+		}
+		at := name
+		for steps := 0; steps <= len(reasons); steps++ {
+			why := reasons[at]
+			if why.How == "member" {
+				out[name] = why.Of + "." + why.Member
+				break
+			}
+			if why.Of == "" {
+				break
+			}
+			at = why.Of
+		}
+	}
+	return out
 }
 
 // readKeepList reads the project's keep file (KeepFile), if it has one.
@@ -151,6 +216,18 @@ func loadCompat(version string) (map[string]string, error) {
 		return nil, fmt.Errorf("compatibility classes for Godot %s: %w", version, err)
 	}
 	return compat, nil
+}
+
+func loadMemberClasses(version string) (MemberClasses, error) {
+	data, err := godotdata.MemberClasses(version)
+	if err != nil {
+		return nil, err
+	}
+	table, err := LoadMemberClasses(data)
+	if err != nil {
+		return nil, fmt.Errorf("member class table for Godot %s: %w", version, err)
+	}
+	return table, nil
 }
 
 func loadVersion(version string) (ClassDB, map[string][]string, error) {

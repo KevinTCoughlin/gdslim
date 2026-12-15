@@ -172,6 +172,8 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&tc.SCons, "scons", envOr("SCONS", "scons"), "the scons command (env SCONS)")
 	flags.IntVar(&tc.Jobs, "j", 0, "compile jobs at once (default: one per CPU)")
 	cache := flags.String("cache", envOr("GDSLIM_CACHE", defaultCache()), "where templates are kept (env GDSLIM_CACHE)")
+	var opts analyze.Options
+	flags.BoolVar(&opts.AllMembers, "all-members", false, allMembersUsage+"\n(when build analyzes the project)")
 	timeout := flags.Duration("timeout", time.Hour, "the longest the whole build may take, waiting for\nanother build in the same source tree included")
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -215,7 +217,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := interruptible(ctx)
 	defer stop()
 	tc.Progress = stderr
-	b := builder{tc: tc, godot: *godot, cache: *cache, official: *official, debug: *debug, stderr: stderr}
+	b := builder{tc: tc, godot: *godot, cache: *cache, official: *official, debug: *debug, analyzeOpts: opts, stderr: stderr}
 	report, err := b.run(ctx, flags.Arg(0), *version, *profile, *exportPreset, preset, extra, *out)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim build: %v\n", err)
@@ -236,8 +238,10 @@ type builder struct {
 	cache    string
 	official string
 	// debug builds and exports the debug templates.
-	debug  bool
-	stderr io.Writer
+	debug bool
+	// analyzeOpts is how build analyzes the project, without -profile.
+	analyzeOpts analyze.Options
+	stderr      io.Writer
 }
 
 func (b builder) run(ctx context.Context, project, override, profilePath, presetName string, preset template.Preset, extra analyze.Excludes, out string) (buildReport, error) {
@@ -483,7 +487,7 @@ func (b builder) analyze(work, version string, preset export.WebPreset, excluded
 		_, _ = fmt.Fprintf(b.stderr, "Note: after the import, %s still not imported (%s); classes named only in their imported files are not read\n",
 			plural(len(notImported), "file is"), describeUnimported(notImported))
 	}
-	report, profile, err := profileProject(work, version, preset, excluded, notImported)
+	report, profile, err := profileProject(work, version, preset, excluded, b.analyzeOpts, notImported)
 	if err != nil {
 		return nil, err
 	}
