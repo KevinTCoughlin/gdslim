@@ -41,14 +41,27 @@ func unsafeArchive(format string, a ...any) error {
 // more entries or declared bytes than l allows; and it stops at l while
 // writing, whatever the entries declare, so a zip bomb fills no disk.
 // Files are written through an os.Root at dst, so nothing, a symbolic link
-// already there included, can make a write land outside it.
+// already there included, can make a write land outside it. The archive's
+// directory is counted before archive/zip reads it (checkZipDirectory), so
+// reading it takes memory in proportion to l.Files, not to the archive.
 func ExtractZip(src, dst string, l Limits) error {
-	zr, err := zip.OpenReader(src)
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if err := checkZipDirectory(f, fi.Size(), l.Files); err != nil {
+		return err
+	}
+	zr, err := zip.NewReader(f, fi.Size())
 	if err != nil {
 		return unsafeArchive("not a zip archive: %v", err)
 	}
-	defer func() { _ = zr.Close() }()
-	return extractZip(&zr.Reader, dst, l)
+	return extractZip(zr, dst, l)
 }
 
 type zipEntry struct {

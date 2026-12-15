@@ -315,13 +315,24 @@ make the server do before a job runs, and how many jobs they can make:
   Without a sandbox the job's own build makes what it needs, and the cap
   has no say; there, the job's code already runs as the server's user.
 - **Archive directories.** `archive/zip` parses the whole central directory
-  before `-max-files` is checked. That takes memory in proportion to the
-  archive, bounded by `-max-upload`: about 2× for an ordinary archive, and
-  at most about 4× for a crafted one whose directory holds only minimal
-  records (measured with Go 1.27: 1 M records of 47 bytes held 186 MB).
-  Peak memory from extraction is therefore about 4 × `-max-upload` ×
-  `-max-uploads`, 8 GiB at the defaults in the worst case. Lower
-  `-max-upload` on a small machine.
+  into memory, about 190 bytes for each record however small, so a crafted
+  directory of minimal records costs about 4× its size (measured with Go
+  1.27: 1 M records of 47 bytes held 186 MB). Its count of records can't
+  bound that: `archive/zip` checks only the low 16 bits. So before
+  `archive/zip` reads the directory, a scan finds it as `archive/zip`
+  does, ZIP64 records included, and walks it reading each record's fixed
+  46 bytes. It refuses more records than `-max-files`, a directory
+  larger than 1 KiB for each entry `-max-files` allows, a name longer
+  than 4096 bytes, and records that run past the directory's end. The
+  folders names imply still count toward `-max-files` during
+  extraction, which costs nothing in `archive/zip`. Memory for the
+  directory is now bounded by `-max-files`, not `-max-upload`: at most
+  about 190 bytes per record plus twice the directory's bytes (names and
+  comments are copied), about 2.2 KB × `-max-files`. At the defaults that
+  is at most about 225 MB per upload (measured: 100 K records with
+  977-byte comments), 0.9 GB for `-max-uploads` at once, where it was 2
+  GiB and 8 GiB. The 1 M-record bomb above is refused having allocated
+  a few KiB.
 
 Retention and deletion of finished jobs are not built yet. Neither is a
 hard bound on `out/` (the disk watch samples every 2 s) or a narrower mount
