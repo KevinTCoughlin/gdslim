@@ -129,7 +129,7 @@ type Manifest struct {
 	Built        string  `json:"built"`
 }
 
-// Build returns the Web release template for a build profile and preset,
+// Build returns the Web template of the variant for a build profile and preset,
 // from cacheDir/templates/<hash> if a previous call built it, or compiled
 // with the toolchain and stored there.
 //
@@ -140,28 +140,28 @@ type Manifest struct {
 // it is complete, so the cache only ever holds whole entries. A build
 // stopped before it could remove its work folder, as by SIGKILL, leaves it
 // behind; the next build removes it once that build's process is gone.
-func Build(ctx context.Context, t Toolchain, cacheDir string, profile []byte, p Preset) (Result, error) {
+func Build(ctx context.Context, t Toolchain, cacheDir string, profile []byte, p Preset, v Variant) (Result, error) {
 	effective, err := EffectiveProfile(profile, p)
 	if err != nil {
 		return Result{}, err
 	}
-	return build(ctx, t, cacheDir, effective, Flags(p))
+	return build(ctx, t, cacheDir, effective, p, v)
 }
 
-// BuildBaseline returns the baseline for a preset: the Web release template
-// built from the same source tree, with the same Emscripten and the same
+// BuildBaseline returns the baseline for a preset and variant: the Web
+// template of the variant built from the same source tree, with the same Emscripten and the same
 // SCons flags as the preset's templates, but with no build profile, so
 // every class and module is in, as in the official template. Comparing a
 // preset's template with it isolates what the profile changes from what
 // the toolchain and flags change. It is cached as Build's templates are,
 // under a key of its own (Key.Baseline), shared by every project.
-func BuildBaseline(ctx context.Context, t Toolchain, cacheDir string, p Preset) (Result, error) {
-	return build(ctx, t, cacheDir, nil, Flags(p))
+func BuildBaseline(ctx context.Context, t Toolchain, cacheDir string, p Preset, v Variant) (Result, error) {
+	return build(ctx, t, cacheDir, nil, p, v)
 }
 
-// build builds or takes from the cache the template for an effective
-// profile (nil for the baseline) and SCons flags.
-func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, flags []string) (Result, error) {
+// build builds or takes from the cache the template of the variant for an
+// effective profile (nil for the baseline) and preset.
+func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, p Preset, v Variant) (Result, error) {
 	godot, emscripten, err := t.Versions(ctx)
 	if err != nil {
 		return Result{}, err
@@ -170,13 +170,15 @@ func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, 
 	if err != nil {
 		return Result{}, err
 	}
+	flags := Flags(p, v)
 	key := NewKey(godot, emscripten, effective, flags)
 	key.Inputs = inputs
+	key.Variant = v
 	hash := key.Hash()
 	templates := filepath.Join(cacheDir, "templates")
 	removeLeftovers(templates, t.progress())
 	dir := filepath.Join(templates, hash)
-	r := Result{Key: key, Hash: hash, Template: filepath.Join(dir, TemplateName)}
+	r := Result{Key: key, Hash: hash, Template: filepath.Join(dir, v.TemplateName())}
 	cached := func() (Result, bool) {
 		m, err := ReadEntry(dir, key)
 		if err != nil {
@@ -227,7 +229,7 @@ func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, 
 	// Never copy a template, or link one from files, left over from an
 	// earlier build. Objects SCons keeps: it rebuilds those whose inputs
 	// changed, the generated headers that the profile sets included.
-	built := filepath.Join(t.GodotSrc, filepath.FromSlash(TemplateFile))
+	built := filepath.Join(t.GodotSrc, filepath.FromSlash(v.BuiltFile()))
 	if err := removeOutputs(built); err != nil {
 		return Result{}, err
 	}
@@ -246,12 +248,12 @@ func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, 
 		return Result{}, fmt.Errorf("scons failed in %s: %w", t.GodotSrc, err)
 	}
 	r.Seconds = time.Since(start).Seconds()
-	sum, size, err := copyHashed(built, filepath.Join(work, TemplateName))
+	sum, size, err := copyHashed(built, filepath.Join(work, v.TemplateName()))
 	if err != nil {
 		return Result{}, fmt.Errorf("scons succeeded but wrote no template: %w", err)
 	}
 	r.SHA256 = sum
-	m := Manifest{Key: key, Hash: hash, Template: TemplateName, SHA256: sum, Size: size,
+	m := Manifest{Key: key, Hash: hash, Template: v.TemplateName(), SHA256: sum, Size: size,
 		BuildSeconds: r.Seconds, Built: time.Now().UTC().Format(time.RFC3339)}
 	if err := writeManifest(work, m); err != nil {
 		return Result{}, err
@@ -314,10 +316,11 @@ func ReadEntry(dir string, key Key) (Manifest, error) {
 	if m.Hash != key.Hash() || m.Key.Hash() != key.Hash() {
 		return Manifest{}, errors.New("its manifest is for another key")
 	}
-	if m.Template != TemplateName {
-		return Manifest{}, fmt.Errorf("its manifest names the template %q", m.Template)
+	name := key.Variant.TemplateName()
+	if m.Template != name {
+		return Manifest{}, fmt.Errorf("its manifest names the template %q, not %q", m.Template, name)
 	}
-	sum, size, err := hashFile(filepath.Join(dir, TemplateName))
+	sum, size, err := hashFile(filepath.Join(dir, name))
 	if errors.Is(err, fs.ErrNotExist) {
 		return Manifest{}, errors.New("it has no template")
 	}

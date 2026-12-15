@@ -44,7 +44,7 @@ func TestBuildWaitsForStraySCons(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	_, err := Build(ctx, tc, t.TempDir(), []byte(profile), Presets["safe"])
+	_, err := Build(ctx, tc, t.TempDir(), []byte(profile), Presets["safe"], Variant{})
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("refusing to build in %s: the SCons run (pid %d) of a stopped build (pid 999999999) may still be writing there", tc.GodotSrc, stray.Process.Pid)) ||
 		!strings.Contains(err.Error(), "remove "+record) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v", err)
@@ -58,7 +58,7 @@ func TestBuildWaitsForStraySCons(t *testing.T) {
 
 	// Once it exits, a waiting build goes ahead.
 	time.AfterFunc(300*time.Millisecond, func() { _ = stray.Process.Kill() })
-	if _, err := Build(context.Background(), tc, t.TempDir(), []byte(profile), Presets["safe"]); err != nil {
+	if _, err := Build(context.Background(), tc, t.TempDir(), []byte(profile), Presets["safe"], Variant{}); err != nil {
 		t.Fatal(err)
 	}
 	if want := fmt.Sprintf("Template: the SCons run (pid %d) has finished", stray.Process.Pid); !strings.Contains(progress.String(), want) {
@@ -92,7 +92,7 @@ func TestBuildRemovesDeadRecords(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if _, err := Build(ctx, tc, t.TempDir(), []byte(profile), Presets["safe"]); err != nil {
+			if _, err := Build(ctx, tc, t.TempDir(), []byte(profile), Presets["safe"], Variant{}); err != nil {
 				t.Fatal(err)
 			}
 			if n := sconsRuns(t, args); n != 1 {
@@ -113,9 +113,9 @@ func TestSConsRunIsRecorded(t *testing.T) {
 i=0
 while [ ! -s `+SConsName+` ] && [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done
 cp `+SConsName+` "$FAKE_DIR/seen"
-mkdir -p bin && echo template >`+TemplateFile+`
+mkdir -p bin && echo template >`+Variant{}.BuiltFile()+`
 `)
-	if _, err := Build(context.Background(), tc, t.TempDir(), []byte(profile), Presets["safe"]); err != nil {
+	if _, err := Build(context.Background(), tc, t.TempDir(), []byte(profile), Presets["safe"], Variant{}); err != nil {
 		t.Fatalf("%v\n%s", err, tc.Log)
 	}
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(tc.GodotSrc), "seen"))

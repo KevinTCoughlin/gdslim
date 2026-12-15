@@ -147,20 +147,31 @@ func TestProjectWebPreset(t *testing.T) {
 func TestWebPresetCheck(t *testing.T) {
 	for _, tt := range []struct {
 		options map[string]string
+		threads bool
 		err     string
 	}{
-		{map[string]string{"variant/thread_support": "false", "variant/extensions_support": "false"}, ""},
-		{map[string]string{"variant/thread_support": "0"}, ""},
-		{map[string]string{}, ""},
-		{map[string]string{"variant/thread_support": "true"}, "thread support"},
-		{map[string]string{"variant/thread_support": "1"}, "thread support"},
-		{map[string]string{"variant/thread_support": `"yes"`}, "thread support"},
-		{map[string]string{"variant/thread_support": "Vector2(0, 0)"}, "thread support"}, // unreadable: taken as on
-		{map[string]string{"variant/extensions_support": "true"}, "GDExtension"},
+		{map[string]string{"variant/thread_support": "false", "variant/extensions_support": "false"}, false, ""},
+		{map[string]string{"variant/thread_support": "0"}, false, ""},
+		{map[string]string{"variant/thread_support": "null"}, false, ""},
+		{map[string]string{}, false, ""},
+		// Thread support is a variant gdslim builds, not a refusal.
+		{map[string]string{"variant/thread_support": "true"}, true, ""},
+		{map[string]string{"variant/thread_support": "1"}, true, ""},
+		{map[string]string{"variant/thread_support": `"yes"`}, true, ""},
+		// Unreadable: the template could not match what the editor reads.
+		{map[string]string{"variant/thread_support": "Vector2(0, 0)"}, false, "cannot read"},
+		{map[string]string{"variant/thread_support": "[true]"}, false, "cannot read"},
+		{map[string]string{"variant/extensions_support": "true"}, false, "GDExtension"},
+		{map[string]string{"variant/extensions_support": "true", "variant/thread_support": "true"}, true, "dlink"},
 	} {
-		err := WebPreset{Name: "Web", Options: tt.options}.Check()
+		p := WebPreset{Name: "Web", Options: tt.options}
+		err := p.Check()
 		if (tt.err == "") != (err == nil) || err != nil && (!strings.Contains(err.Error(), tt.err) || !strings.Contains(err.Error(), "-export-preset none")) {
 			t.Errorf("%v: Check = %v, want %q", tt.options, err, tt.err)
+		}
+		threads, err := p.Threads()
+		if threads != tt.threads || (err != nil) != (tt.err == "cannot read") {
+			t.Errorf("%v: Threads = %v, %v; want %v", tt.options, threads, err, tt.threads)
 		}
 	}
 }

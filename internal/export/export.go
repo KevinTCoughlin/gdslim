@@ -34,9 +34,12 @@ type Preset struct {
 	// leave out of the pack, such as "tests/*, addons/gut/*". It replaces
 	// Base's.
 	ExcludeFilter string
-	// Template is the release template's path; empty means the official
-	// template installed for the editor's version.
+	// Template is the template's path; empty means the official template
+	// installed for the editor's version.
 	Template string
+	// Debug makes Template the debug template (custom_template/debug), for
+	// Editor.Export with debug; else it is the release one.
+	Debug bool
 }
 
 // quote writes s as a Godot config string.
@@ -58,7 +61,7 @@ func AddPresets(cfg []byte, presets ...Preset) []byte {
 			next++
 		}
 		stray := sectionValues(values, "preset."+strconv.Itoa(next)+".options")
-		out = append(out, presetConfig(next, p.Base, p.Name, p.Template, p.ExcludeFilter, stray)...)
+		out = append(out, presetConfig(next, p.Base, p.Name, p.Template, p.Debug, p.ExcludeFilter, stray)...)
 		// Taken: the next preset goes after it.
 		values["preset."+strconv.Itoa(next)+"/name"] = quote(p.Name)
 		next++
@@ -182,8 +185,10 @@ func (e Editor) Import(ctx context.Context, project string) error {
 	return ctx.Err()
 }
 
-// Export exports a project with the named preset to dir/index.html.
-func (e Editor) Export(ctx context.Context, project, preset, dir string) error {
+// Export exports a project with the named preset to dir/index.html, with
+// the preset's debug template (--export-debug) if debug is set, else its
+// release one.
+func (e Editor) Export(ctx context.Context, project, preset, dir string, debug bool) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -191,7 +196,11 @@ func (e Editor) Export(ctx context.Context, project, preset, dir string) error {
 	if err != nil {
 		return err
 	}
-	runErr := e.run(ctx, "--path", project, "--export-release", preset, abs)
+	mode := "--export-release"
+	if debug {
+		mode = "--export-debug"
+	}
+	runErr := e.run(ctx, "--path", project, mode, preset, abs)
 	if err := ctx.Err(); err != nil {
 		return err
 	}

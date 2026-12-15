@@ -90,6 +90,9 @@ type Run struct {
 	// (with their "at:" lines) apart from everything else.
 	Errors   []string `json:"errors"`
 	Warnings []string `json:"warnings"`
+	// CrossOriginIsolated is the page's self.crossOriginIsolated once the
+	// game started (or failed to), which a threaded build needs.
+	CrossOriginIsolated bool `json:"cross_origin_isolated"`
 	// Failure says why the run stopped early, if it did.
 	Failure string `json:"failure,omitempty"`
 	// Screenshots are the files taken, by name.

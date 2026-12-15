@@ -193,3 +193,27 @@ func TestMeasureFirstFrame(t *testing.T) {
 		t.Errorf("broken slim build: %+v", fast)
 	}
 }
+
+// TestServeIsolated: builds are served with COOP and COEP only when they
+// are to be cross-origin isolated, by both servers verify runs.
+func TestServeIsolated(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<p>x</p>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files, err := newEncodedFiles(context.Background(), dir, Encoder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, isolated := range []bool{false, true} {
+		o := Options{CrossOriginIsolated: isolated}
+		for name, h := range map[string]http.Handler{"files": http.FileServer(http.Dir(dir)), "encoded": files} {
+			w := httptest.NewRecorder()
+			o.serve(h).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+			coop, coep := w.Header().Get("Cross-Origin-Opener-Policy"), w.Header().Get("Cross-Origin-Embedder-Policy")
+			if w.Code != http.StatusOK || isolated != (coop == "same-origin") || isolated != (coep == "require-corp") || !isolated && coop+coep != "" {
+				t.Errorf("%s, isolated %v: %d, COOP %q, COEP %q", name, isolated, w.Code, coop, coep)
+			}
+		}
+	}
+}

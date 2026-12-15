@@ -73,15 +73,15 @@ func TestEffectiveProfile(t *testing.T) {
 
 func TestKey(t *testing.T) {
 	p := []byte(profile)
-	base := NewKey("4.8.stable", "6.0.12", p, Flags(Presets["safe"]))
-	if base.Hash() != NewKey("4.8.stable", "6.0.12", p, reversed(Flags(Presets["safe"]))).Hash() {
+	base := NewKey("4.8.stable", "6.0.12", p, Flags(Presets["safe"], Variant{}))
+	if base.Hash() != NewKey("4.8.stable", "6.0.12", p, reversed(Flags(Presets["safe"], Variant{}))).Hash() {
 		t.Error("flag order changes the key")
 	}
 	changed := map[string]Key{
-		"godot":      NewKey("4.8.1.stable", "6.0.12", p, Flags(Presets["safe"])),
-		"emscripten": NewKey("4.8.stable", "6.0.13", p, Flags(Presets["safe"])),
-		"profile":    NewKey("4.8.stable", "6.0.12", append(slices.Clone(p), ' '), Flags(Presets["safe"])),
-		"flags":      NewKey("4.8.stable", "6.0.12", p, Flags(Presets["smallest"])[:3]),
+		"godot":      NewKey("4.8.1.stable", "6.0.12", p, Flags(Presets["safe"], Variant{})),
+		"emscripten": NewKey("4.8.stable", "6.0.13", p, Flags(Presets["safe"], Variant{})),
+		"profile":    NewKey("4.8.stable", "6.0.12", append(slices.Clone(p), ' '), Flags(Presets["safe"], Variant{})),
+		"flags":      NewKey("4.8.stable", "6.0.12", p, Flags(Presets["smallest"], Variant{})[:3]),
 	}
 	for what, k := range changed {
 		if k.Hash() == base.Hash() {
@@ -94,7 +94,7 @@ func TestKey(t *testing.T) {
 }
 
 func TestBaselineKey(t *testing.T) {
-	flags := Flags(Presets["safe"])
+	flags := Flags(Presets["safe"], Variant{})
 	baseline := NewKey("4.8.stable", "6.0.12", nil, flags)
 	if !baseline.Baseline() || baseline.Profile != "" {
 		t.Errorf("baseline key = %+v", baseline)
@@ -105,7 +105,7 @@ func TestBaselineKey(t *testing.T) {
 		t.Errorf("empty profile key = %+v, same hash as the baseline's: %v", empty, empty.Hash() == baseline.Hash())
 	}
 	// Every preset with the same flags shares one baseline.
-	if NewKey("4.8.stable", "6.0.12", nil, Flags(Presets["smallest"])).Hash() != baseline.Hash() {
+	if NewKey("4.8.stable", "6.0.12", nil, Flags(Presets["smallest"], Variant{})).Hash() != baseline.Hash() {
 		t.Error("safe and smallest have different baselines")
 	}
 	// A profile's key encodes as it did before baselines, so the cache
@@ -127,14 +127,14 @@ func reversed(s []string) []string {
 }
 
 func TestSConsArgs(t *testing.T) {
-	got := SConsArgs(Flags(Presets["safe"]), "/c/profile.gdbuild", 8)
+	got := SConsArgs(Flags(Presets["safe"], Variant{}), "/c/profile.gdbuild", 8)
 	want := []string{"platform=web", "target=template_release", "threads=no", "production=yes", "lto=full",
 		"optimize=size_extra", "build_profile=/c/profile.gdbuild", "-j8"}
 	if !slices.Equal(got, want) {
 		t.Errorf("SConsArgs = %q, want %q", got, want)
 	}
 	// The baseline has no profile.
-	got = SConsArgs(Flags(Presets["safe"]), "", 8)
+	got = SConsArgs(Flags(Presets["safe"], Variant{}), "", 8)
 	if slices.ContainsFunc(got, func(a string) bool { return strings.HasPrefix(a, "build_profile") }) || got[len(got)-1] != "-j8" {
 		t.Errorf("baseline SConsArgs = %q", got)
 	}
@@ -191,11 +191,14 @@ func TestEditorMatches(t *testing.T) {
 	}
 }
 
-// fakeScons records its arguments in $FAKE_LOG and writes a template.
+// fakeScons records its arguments in $FAKE_LOG and writes a template,
+// named as SCons names the variant its arguments ask for.
 const fakeScons = `#!/bin/sh
 [ "$1" = --version ] && exit 0
 echo "$@" >>"$FAKE_LOG"
-mkdir -p bin && echo template >` + TemplateFile + `
+t=template_release s=.nothreads
+for a; do case "$a" in target=*) t=${a#target=} ;; threads=yes) s= ;; esac; done
+mkdir -p bin && echo "template $t$s" >bin/godot.web.$t.wasm32$s.zip
 `
 
 // fakeToolchain is a Godot source tree and an emsdk whose emcc and scons are
@@ -255,18 +258,18 @@ func TestTemplateBuildsOnceThenCaches(t *testing.T) {
 	cache := t.TempDir()
 	ctx := context.Background()
 
-	r, err := Build(ctx, tc, cache, []byte(profile), Presets["safe"])
+	r, err := Build(ctx, tc, cache, []byte(profile), Presets["safe"], Variant{})
 	if err != nil {
 		t.Fatalf("%v\n%s", err, tc.Log)
 	}
 	if r.Cached || r.Key.Godot != "4.8.stable" || r.Key.Emscripten != "6.0.12" || len(r.SHA256) != 64 {
 		t.Errorf("first build = %+v", r)
 	}
-	if data, err := os.ReadFile(r.Template); err != nil || string(data) != "template\n" {
+	if data, err := os.ReadFile(r.Template); err != nil || string(data) != "template template_release.nothreads\n" {
 		t.Errorf("template = %q, %v", data, err)
 	}
 	m, err := ReadEntry(filepath.Join(cache, "templates", r.Hash), r.Key)
-	if err != nil || m.SHA256 != r.SHA256 || m.Size != int64(len("template\n")) {
+	if err != nil || m.SHA256 != r.SHA256 || m.Size != int64(len("template template_release.nothreads\n")) {
 		t.Errorf("manifest = %+v, %v", m, err)
 	}
 	logged, _ := os.ReadFile(args)
@@ -280,7 +283,7 @@ func TestTemplateBuildsOnceThenCaches(t *testing.T) {
 		t.Errorf("cache holds %d entries", len(entries))
 	}
 
-	again, err := Build(ctx, tc, cache, []byte(profile), Presets["safe"])
+	again, err := Build(ctx, tc, cache, []byte(profile), Presets["safe"], Variant{})
 	if err != nil || !again.Cached || again.Template != r.Template || again.SHA256 != r.SHA256 {
 		t.Errorf("second call = %+v, %v", again, err)
 	}
@@ -289,9 +292,109 @@ func TestTemplateBuildsOnceThenCaches(t *testing.T) {
 	}
 
 	// Another preset is another template.
-	small, err := Build(ctx, tc, cache, []byte(profile), Presets["smallest"])
+	small, err := Build(ctx, tc, cache, []byte(profile), Presets["smallest"], Variant{})
 	if err != nil || small.Cached || small.Hash == r.Hash {
 		t.Errorf("smallest = %+v, %v", small, err)
+	}
+}
+
+func TestVariant(t *testing.T) {
+	for _, tt := range []struct {
+		v                     Variant
+		args, built, template string
+		name                  string
+	}{
+		{Variant{}, "platform=web target=template_release threads=no", "bin/godot.web.template_release.wasm32.nothreads.zip", "web_nothreads_release.zip", "no threads, release"},
+		{Variant{Threads: true}, "platform=web target=template_release threads=yes", "bin/godot.web.template_release.wasm32.zip", "web_release.zip", "threads, release"},
+		{Variant{Debug: true}, "platform=web target=template_debug threads=no", "bin/godot.web.template_debug.wasm32.nothreads.zip", "web_nothreads_debug.zip", "no threads, debug"},
+		{Variant{Threads: true, Debug: true}, "platform=web target=template_debug threads=yes", "bin/godot.web.template_debug.wasm32.zip", "web_debug.zip", "threads, debug"},
+	} {
+		if got := strings.Join(tt.v.SConsArgs(), " "); got != tt.args {
+			t.Errorf("%+v: SConsArgs = %s, want %s", tt.v, got, tt.args)
+		}
+		if tt.v.BuiltFile() != tt.built || tt.v.TemplateName() != tt.template || tt.v.String() != tt.name {
+			t.Errorf("%+v: %s, %s, %s", tt.v, tt.v.BuiltFile(), tt.v.TemplateName(), tt.v)
+		}
+	}
+}
+
+// Each variant has its own key, for a profile and for the baseline, and
+// the no-threads release template's key encodes as it did before
+// variants, so the entries built then stay valid.
+func TestVariantKey(t *testing.T) {
+	variants := []Variant{{}, {Threads: true}, {Debug: true}, {Threads: true, Debug: true}}
+	seen := map[string]Variant{}
+	for _, v := range variants {
+		for _, p := range [][]byte{[]byte(profile), nil} {
+			k := NewKey("4.8.stable", "6.0.12", p, Flags(Presets["safe"], v))
+			k.Variant = v
+			if other, ok := seen[k.Hash()]; ok {
+				t.Errorf("%v and %v share a key", v, other)
+			}
+			seen[k.Hash()] = v
+		}
+	}
+	k := NewKey("4.8.stable", "6.0.12", []byte("x"), Flags(Presets["safe"], Variant{}))
+	data, _ := json.Marshal(k)
+	if strings.Contains(string(data), "variant") {
+		t.Errorf("the default variant's key encodes as %s", data)
+	}
+	k.Variant = Variant{Threads: true}
+	if data, _ = json.Marshal(k); !strings.Contains(string(data), `"variant":{"threads":true,"debug":false}`) {
+		t.Errorf("a threads key encodes as %s", data)
+	}
+}
+
+// Each variant is built once into an entry of its own, named as Godot's
+// export templates name it, and so is each variant's baseline.
+func TestVariantsBuildApart(t *testing.T) {
+	tc, args := fakeToolchain(t)
+	cache := t.TempDir()
+	ctx := context.Background()
+	variants := []Variant{{}, {Threads: true}, {Debug: true}, {Threads: true, Debug: true}}
+	hashes := map[string]bool{}
+	for _, v := range variants {
+		for _, baseline := range []bool{false, true} {
+			var r Result
+			var err error
+			if baseline {
+				r, err = BuildBaseline(ctx, tc, cache, Presets["safe"], v)
+			} else {
+				r, err = Build(ctx, tc, cache, []byte(profile), Presets["safe"], v)
+			}
+			if err != nil {
+				t.Fatalf("%v: %v\n%s", v, err, tc.Log)
+			}
+			if r.Cached || hashes[r.Hash] || filepath.Base(r.Template) != v.TemplateName() || r.Key.Variant != v || r.Key.Baseline() != baseline {
+				t.Errorf("%v (baseline %v) = %+v", v, baseline, r)
+			}
+			hashes[r.Hash] = true
+			s := ".nothreads"
+			if v.Threads {
+				s = ""
+			}
+			if data, err := os.ReadFile(r.Template); err != nil || string(data) != "template "+v.Target()+s+"\n" {
+				t.Errorf("%v: template = %q, %v", v, data, err)
+			}
+			if !slices.Contains(r.Key.Flags, "target="+v.Target()) {
+				t.Errorf("%v: flags %v", v, r.Key.Flags)
+			}
+			// The entry holds for its own key only.
+			other := r.Key
+			other.Variant = Variant{Threads: !v.Threads, Debug: v.Debug}
+			if _, err := ReadEntry(filepath.Join(cache, "templates", r.Hash), other); err == nil {
+				t.Errorf("%v: the entry reads as another variant's", v)
+			}
+		}
+	}
+	for _, v := range variants {
+		r, err := Build(ctx, tc, cache, []byte(profile), Presets["safe"], v)
+		if err != nil || !r.Cached {
+			t.Errorf("%v again: %+v, %v", v, r, err)
+		}
+	}
+	if n := sconsRuns(t, args); n != 2*len(variants) {
+		t.Errorf("scons ran %d times", n)
 	}
 }
 
@@ -299,11 +402,11 @@ func TestBaselineBuildsWithNoProfileOnceThenCaches(t *testing.T) {
 	tc, args := fakeToolchain(t)
 	cache := t.TempDir()
 	ctx := context.Background()
-	slim, err := Build(ctx, tc, cache, []byte(profile), Presets["safe"])
+	slim, err := Build(ctx, tc, cache, []byte(profile), Presets["safe"], Variant{})
 	if err != nil {
 		t.Fatalf("%v\n%s", err, tc.Log)
 	}
-	b, err := BuildBaseline(ctx, tc, cache, Presets["safe"])
+	b, err := BuildBaseline(ctx, tc, cache, Presets["safe"], Variant{})
 	if err != nil {
 		t.Fatalf("%v\n%s", err, tc.Log)
 	}
@@ -319,7 +422,7 @@ func TestBaselineBuildsWithNoProfileOnceThenCaches(t *testing.T) {
 		t.Errorf("scons ran with\n%s\nwant last\n%s", logged, want)
 	}
 	// smallest has the same flags, so the same baseline: from the cache.
-	again, err := BuildBaseline(ctx, tc, cache, Presets["smallest"])
+	again, err := BuildBaseline(ctx, tc, cache, Presets["smallest"], Variant{})
 	if err != nil || !again.Cached || again.Hash != b.Hash || again.SHA256 != b.SHA256 {
 		t.Errorf("smallest's baseline = %+v, %v", again, err)
 	}
@@ -331,13 +434,13 @@ func TestBaselineBuildsWithNoProfileOnceThenCaches(t *testing.T) {
 // exclusiveScons fails if another scons is running in the same tree, then
 // sleeps so builds overlap if nothing stops them, and writes the profile it
 // was given as the template, as a real build's output depends on it.
-const exclusiveScons = `#!/bin/sh
+var exclusiveScons = `#!/bin/sh
 [ "$1" = --version ] && exit 0
 mkdir running || { echo overlap >>"$FAKE_DIR/overlaps"; exit 3; }
 echo "$@" >>"$FAKE_LOG"
 for a; do case "$a" in build_profile=*) p=${a#build_profile=} ;; esac; done
 sleep 0.3
-mkdir -p bin && cat "$p" >` + TemplateFile + `
+mkdir -p bin && cat "$p" >` + Variant{}.BuiltFile() + `
 rmdir running
 `
 
@@ -350,7 +453,7 @@ func buildAll(t *testing.T, tcs []Toolchain, cache string, presets []Preset) ([]
 	for i, p := range presets {
 		tc := tcs[i%len(tcs)]
 		tc.Log, tc.Progress = &bytes.Buffer{}, &bytes.Buffer{}
-		wg.Go(func() { results[i], errs[i] = Build(context.Background(), tc, cache, []byte(profile), p) })
+		wg.Go(func() { results[i], errs[i] = Build(context.Background(), tc, cache, []byte(profile), p, Variant{}) })
 	}
 	wg.Wait()
 	return results, errs
@@ -451,7 +554,7 @@ func TestWaitingForTheTreeHonoursTheTimeout(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	_, err = Build(ctx, tc, t.TempDir(), []byte(profile), Presets["safe"])
+	_, err = Build(ctx, tc, t.TempDir(), []byte(profile), Presets["safe"], Variant{})
 	if err == nil || !strings.Contains(err.Error(), "gave up waiting for another build") || !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v", err)
 	}
@@ -465,7 +568,7 @@ func TestWaitingForTheTreeHonoursTheTimeout(t *testing.T) {
 
 	// Once the tree is free, a waiting build goes ahead.
 	time.AfterFunc(300*time.Millisecond, unlock)
-	if _, err := Build(context.Background(), tc, t.TempDir(), []byte(profile), Presets["safe"]); err != nil {
+	if _, err := Build(context.Background(), tc, t.TempDir(), []byte(profile), Presets["safe"], Variant{}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(progress.String(), "is free") {
@@ -488,7 +591,7 @@ wait
 	cache := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()
-	_, err := Build(ctx, tc, cache, []byte(profile), Presets["safe"])
+	_, err := Build(ctx, tc, cache, []byte(profile), Presets["safe"], Variant{})
 	if err == nil || !strings.Contains(err.Error(), "every compiler it started") || !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v", err)
 	}
@@ -507,7 +610,7 @@ wait
 	if err := os.WriteFile(tc.SCons, []byte(fakeScons), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Build(context.Background(), tc, cache, []byte(profile), Presets["safe"]); err != nil {
+	if _, err := Build(context.Background(), tc, cache, []byte(profile), Presets["safe"], Variant{}); err != nil {
 		t.Errorf("build after the stopped one: %v", err)
 	}
 }
@@ -524,10 +627,10 @@ func TestUnusableEntryIsRebuilt(t *testing.T) {
 		"wrong hash in the manifest": func(t *testing.T, dir string) {
 			editManifest(t, dir, func(m *Manifest) { m.SHA256 = strings.Repeat("0", 64) })
 		},
-		"truncated template": func(t *testing.T, dir string) { must(t, os.Truncate(filepath.Join(dir, TemplateName), 3)) },
-		"no template":        func(t *testing.T, dir string) { must(t, os.Remove(filepath.Join(dir, TemplateName))) },
+		"truncated template": func(t *testing.T, dir string) { must(t, os.Truncate(filepath.Join(dir, Variant{}.TemplateName()), 3)) },
+		"no template":        func(t *testing.T, dir string) { must(t, os.Remove(filepath.Join(dir, Variant{}.TemplateName()))) },
 		"changed template": func(t *testing.T, dir string) {
-			must(t, os.WriteFile(filepath.Join(dir, TemplateName), []byte("tampered\n"), 0o644))
+			must(t, os.WriteFile(filepath.Join(dir, Variant{}.TemplateName()), []byte("tampered\n"), 0o644))
 		},
 	}
 	for name, spoil := range tests {
@@ -536,7 +639,7 @@ func TestUnusableEntryIsRebuilt(t *testing.T) {
 			progress := &bytes.Buffer{}
 			tc.Progress = progress
 			cache := t.TempDir()
-			first, err := Build(context.Background(), tc, cache, []byte(profile), Presets["safe"])
+			first, err := Build(context.Background(), tc, cache, []byte(profile), Presets["safe"], Variant{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -544,7 +647,7 @@ func TestUnusableEntryIsRebuilt(t *testing.T) {
 			if _, err := ReadEntry(filepath.Dir(first.Template), first.Key); err == nil {
 				t.Fatal("ReadEntry accepts the spoilt entry")
 			}
-			again, err := Build(context.Background(), tc, cache, []byte(profile), Presets["safe"])
+			again, err := Build(context.Background(), tc, cache, []byte(profile), Presets["safe"], Variant{})
 			if err != nil || again.Cached || again.SHA256 != first.SHA256 {
 				t.Errorf("after spoiling: %+v, %v", again, err)
 			}
@@ -591,7 +694,7 @@ func TestKeyCoversTheEnvironmentAndTree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		k := NewKey("4.8.stable", "6.0.12", []byte(profile), Flags(Presets["safe"]))
+		k := NewKey("4.8.stable", "6.0.12", []byte(profile), Flags(Presets["safe"], Variant{}))
 		k.Inputs = in
 		return k.Hash()
 	}
@@ -698,7 +801,7 @@ func TestTemplateExplainsMissingTools(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, err := Build(context.Background(), c, cache, []byte(profile), Presets["safe"])
+			_, err := Build(context.Background(), c, cache, []byte(profile), Presets["safe"], Variant{})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want it to mention %q", err, tt.want)
 			}
