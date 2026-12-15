@@ -95,6 +95,9 @@ func TestExecPipeline(t *testing.T) {
 			if (err != nil) != tc.err {
 				t.Fatalf("err = %v", err)
 			}
+			if tc.err && err.Error() != "gdslim build: scons failed (exit status 1)" {
+				t.Errorf("err = %q, want gdslim's own reason", err)
+			}
 			if st.String() != tc.stages {
 				t.Errorf("stages %q, want %q", st.String(), tc.stages)
 			}

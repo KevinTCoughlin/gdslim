@@ -72,6 +72,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	pass("j", "gdslim build's -j", &build)
 	pass("timeout", "gdslim build's -timeout, per job", &build)
 	pass("cache", "gdslim build's and verify's -cache (env GDSLIM_CACHE)", &build)
+	pass("official-template", "gdslim build's -official-template: a folder of Godot's export templates\n(default: those installed for the editor's version)", &build)
 	var verify []string
 	pass("chrome", "gdslim verify's -chrome (env CHROME)", &verify)
 	if err := flags.Parse(args); err != nil {

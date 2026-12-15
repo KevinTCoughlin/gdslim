@@ -63,9 +63,11 @@ func (p ExecPipeline) run(ctx context.Context, log io.Writer, stages *stageWrite
 	_, _ = fmt.Fprintf(log, "$ gdslim %s\n", strings.Join(args, " "))
 	cmd := proc.Command(ctx, p.Exe, args...)
 	cmd.Stdout = io.Discard // the report, which it also writes to the output folder
-	cmd.Stderr = log
+	// gdslim says why it failed in a line of its own, "gdslim build: ...".
+	why := &lastLine{prefix: "gdslim " + args[0] + ": ", w: log}
+	cmd.Stderr = why
 	if stages != nil {
-		stages.w = log
+		stages.w = why
 		cmd.Stderr = stages
 	}
 	err := cmd.Run()
@@ -73,9 +75,36 @@ func (p ExecPipeline) run(ctx context.Context, log io.Writer, stages *stageWrite
 		return ctx.Err()
 	}
 	if err != nil {
+		if why.line != "" {
+			return fmt.Errorf("%s (%w)", why.line, err)
+		}
 		return fmt.Errorf("gdslim %s: %w", args[0], err)
 	}
 	return nil
+}
+
+// lastLine passes writes to w and keeps the last whole line that starts
+// with prefix.
+type lastLine struct {
+	prefix  string
+	w       io.Writer
+	partial []byte
+	line    string
+}
+
+func (l *lastLine) Write(p []byte) (int, error) {
+	l.partial = append(l.partial, p...)
+	for {
+		i := bytes.IndexByte(l.partial, '\n')
+		if i < 0 {
+			break
+		}
+		if line := string(l.partial[:i]); strings.HasPrefix(line, l.prefix) {
+			l.line = line
+		}
+		l.partial = l.partial[i+1:]
+	}
+	return l.w.Write(p)
 }
 
 // stageWriter passes gdslim build's progress to w, and calls stage when
