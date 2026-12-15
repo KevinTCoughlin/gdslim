@@ -198,3 +198,84 @@ func TestTemplatesDir(t *testing.T) {
 		t.Errorf("missing template: %v", err)
 	}
 }
+
+// TestCopyProjectIntoItself copies a project into an output folder inside
+// it, as gdslim build . does with its default -o: the copy must not copy
+// itself, nor the output folder.
+func TestCopyProjectIntoItself(t *testing.T) {
+	src := t.TempDir()
+	for _, name := range []string{"project.godot", "main.tscn", "gdslim-web/verify/start.png"} {
+		p := filepath.Join(src, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := filepath.Join(src, "gdslim-web")
+	dst := filepath.Join(out, "project")
+	if err := CopyProject(src, dst, out); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"project.godot": true, "main.tscn": true, "gdslim-web": false} {
+		if _, err := os.Stat(filepath.Join(dst, name)); (err == nil) != want {
+			t.Errorf("%s copied: %v, want %v", name, err == nil, want)
+		}
+	}
+	// Without skip, dst itself is still left out.
+	dst2 := filepath.Join(src, "copy2")
+	if err := CopyProject(src, dst2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dst2, "copy2")); err == nil {
+		t.Error("the copy copied itself")
+	}
+}
+
+// TestCopyProjectSymlinks: a link out of the project still finds its
+// target from the copy, and a link into the project stays in the copy.
+func TestCopyProjectSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need privileges on Windows")
+	}
+	root := t.TempDir()
+	src := filepath.Join(root, "game")
+	for name, text := range map[string]string{
+		"game/project.godot":         "config_version=5\n",
+		"game/assets/icon.svg":       "<svg/>",
+		"shared/addons/x/plugin.cfg": "[plugin]\n",
+	} {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	links := map[string]string{
+		"addons":   "../shared/addons",                       // out, relative
+		"icon.svg": "assets/icon.svg",                        // in, relative
+		"abs.svg":  filepath.Join(src, "assets", "icon.svg"), // in, absolute
+	}
+	for name, to := range links {
+		if err := os.Symlink(to, filepath.Join(src, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dst := filepath.Join(t.TempDir(), "copy")
+	if err := CopyProject(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dst, "addons", "x", "plugin.cfg")); err != nil || string(data) != "[plugin]\n" {
+		t.Errorf("addons in the copy: %q, %v", data, err)
+	}
+	for _, name := range []string{"icon.svg", "abs.svg"} {
+		real, err := filepath.EvalSymlinks(filepath.Join(dst, name))
+		want, _ := filepath.EvalSymlinks(filepath.Join(dst, "assets", "icon.svg"))
+		if err != nil || real != want {
+			t.Errorf("%s in the copy leads to %s (%v), want %s", name, real, err, want)
+		}
+	}
+}

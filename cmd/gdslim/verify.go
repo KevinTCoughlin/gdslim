@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -53,6 +54,9 @@ Flags:
 // exitRefused is gdslim verify's exit status for a refused preset.
 const exitRefused = 3
 
+// verifyFile is where gdslim verify writes its report in the build folder.
+const verifyFile = "verify.json"
+
 func runVerify(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("verify", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -99,6 +103,11 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	}
 
 	dir := flags.Arg(0)
+	// An earlier verdict must not outlive a run that fails.
+	if err := os.Remove(filepath.Join(dir, verifyFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		_, _ = fmt.Fprintf(stderr, "gdslim verify: %v\n", err)
+		return 1
+	}
 	var b buildReport
 	data, err := os.ReadFile(filepath.Join(dir, buildFile))
 	if err == nil {
@@ -133,7 +142,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	}
 	report, err := verify.Verify(ctx, o, b.Official.Dir, b.Slim.Dir, out, scenario, preset, uint8(*tolerance))
 	if err == nil {
-		err = writeJSON(filepath.Join(dir, "verify.json"), report)
+		err = writeJSON(filepath.Join(dir, verifyFile), report)
 	}
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim verify: %v\n", err)

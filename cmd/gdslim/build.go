@@ -150,6 +150,13 @@ func (b builder) run(ctx context.Context, project, profilePath string, preset te
 	if err := os.MkdirAll(logs, 0o755); err != nil {
 		return buildReport{}, err
 	}
+	// A report left from an earlier build must not outlive this one: if
+	// this build fails, gdslim verify would judge the earlier one.
+	for _, f := range []string{buildFile, verifyFile} {
+		if err := os.Remove(filepath.Join(out, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return buildReport{}, err
+		}
+	}
 
 	// Check every tool before the long compile.
 	godotVersion, emscripten, err := b.tc.Versions(ctx)
@@ -203,7 +210,8 @@ func (b builder) run(ctx context.Context, project, profilePath string, preset te
 			return buildReport{}, err
 		}
 	}
-	if err := export.CopyProject(project, work); err != nil {
+	// Not the output folder itself, when it is inside the project.
+	if err := export.CopyProject(project, work, out); err != nil {
 		return buildReport{}, fmt.Errorf("copying the project: %w", err)
 	}
 	presets := filepath.Join(work, "export_presets.cfg")

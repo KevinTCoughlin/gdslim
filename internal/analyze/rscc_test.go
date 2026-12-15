@@ -261,3 +261,25 @@ func FuzzDecodeFastLZ(f *testing.F) {
 		}
 	})
 }
+
+// TestDecodeFastLZFarMatchAtEnd: a level 2 match from a 16-bit distance
+// needs a byte after its two distance bytes, as fastlz2_decompress checks
+// (ip < ip_bound); without one, Godot reads nothing, so neither may gdslim.
+func TestDecodeFastLZFarMatchAtEnd(t *testing.T) {
+	src := []byte{0x20, 'a', 0xe0} // level 2: one literal, then a long match
+	for range 32 {
+		src = append(src, 255)
+	}
+	src = append(src, 30, 0)              // 8196 + 3 bytes, 1 back: op = 8200
+	far := []byte{0x3f, 0xff, 0x00, 0x00} // 3 bytes from 8192 back
+	dst := make([]byte, 8203)
+	if n, err := DecodeFastLZ(dst, append(slices.Clone(src), far...)); err == nil {
+		t.Errorf("a far match at the very end decoded to %d bytes, want an error", n)
+	}
+	// With a literal after it, as the compressor always ends, it reads.
+	dst = make([]byte, 8204)
+	n, err := DecodeFastLZ(dst, append(append(slices.Clone(src), far...), 0, 'b'))
+	if err != nil || n != 8204 || dst[8200] != 'a' || dst[8203] != 'b' {
+		t.Errorf("DecodeFastLZ = %d, %v", n, err)
+	}
+}

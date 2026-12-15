@@ -398,10 +398,17 @@ func (p page) waitReady(ctx context.Context, timeout time.Duration) string {
 				Value string `json:"value"`
 			} `json:"result"`
 		}
-		err := p.send(ctx, "Runtime.evaluate", map[string]any{"expression": readyCheck, "returnByValue": true}, &r)
+		// A page stuck in a loop never answers: past the deadline, it is
+		// the build that failed, not gdslim.
+		pollCtx, cancel := context.WithDeadline(ctx, deadline.Add(answerGrace))
+		err := p.send(pollCtx, "Runtime.evaluate", map[string]any{"expression": readyCheck, "returnByValue": true}, &r)
+		stuck := pollCtx.Err() != nil
+		cancel()
 		switch {
 		case ctx.Err() != nil:
 			return "cancelled: " + ctx.Err().Error()
+		case stuck:
+			return fmt.Sprintf("the page did not answer for %s before its first frame: the game may be stuck in a loop", timeout+answerGrace)
 		case err == nil && r.Result.Value == "ready":
 			return ""
 		case err == nil && strings.HasPrefix(r.Result.Value, "notice: "):

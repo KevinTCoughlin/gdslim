@@ -251,3 +251,30 @@ func TestTemplateExplainsMissingTools(t *testing.T) {
 		})
 	}
 }
+
+func FuzzSourceVersion(f *testing.F) {
+	f.Add([]byte("short_name = \"godot\"\nname = \"Godot Engine\"\nmajor = 4\nminor = 8\npatch = 0\nstatus = \"stable\"\n"))
+	f.Add([]byte("major = 4\nminor = 8\npatch = 1\nstatus = \"rc2\"\n"))
+	f.Add([]byte("major=4\nminor=8\npatch=0\nstatus=\"stable\"\nstatus=\"dev\"\n"))
+	f.Fuzz(func(t *testing.T, versionPy []byte) {
+		v, err := SourceVersion(versionPy)
+		if err != nil {
+			return
+		}
+		// A version the editor's --version output can be matched against:
+		// one line, at least major.minor.status.
+		if strings.ContainsAny(v, " \t\r\n\"") || strings.Count(v, ".") < 2 || !EditorMatches(v+".official.abc", v) {
+			t.Fatalf("SourceVersion = %q", v)
+		}
+	})
+}
+
+func FuzzEmscriptenVersion(f *testing.F) {
+	f.Add([]byte("emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.12 (abc)\nclang version 22\n"))
+	f.Fuzz(func(t *testing.T, out []byte) {
+		v, err := EmscriptenVersion(out)
+		if err == nil && strings.Count(v, ".") != 2 {
+			t.Fatalf("EmscriptenVersion = %q", v)
+		}
+	})
+}

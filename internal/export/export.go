@@ -77,8 +77,33 @@ func AddPresets(cfg []byte, presets ...Preset) []byte {
 }
 
 // CopyProject copies a project to dst, leaving out .git, so that adding
-// presets and importing never touch the original.
-func CopyProject(src, dst string) error {
+// presets and importing never touch the original. It also leaves out dst
+// and each folder in skip, such as an output folder inside the project.
+// A symbolic link to a path outside the project still points there from the
+// copy; one inside the project points inside the copy.
+func CopyProject(src, dst string, skip ...string) error {
+	src, err := filepath.Abs(src)
+	if err != nil {
+		return err
+	}
+	if dst, err = filepath.Abs(dst); err != nil {
+		return err
+	}
+	leave := map[string]bool{dst: true}
+	for _, s := range skip {
+		abs, err := filepath.Abs(s)
+		if err != nil {
+			return err
+		}
+		leave[abs] = true
+	}
+	inside := func(p string) (string, bool) {
+		rel, err := filepath.Rel(src, p)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", false
+		}
+		return rel, true
+	}
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -89,6 +114,8 @@ func CopyProject(src, dst string) error {
 		}
 		target := filepath.Join(dst, rel)
 		switch {
+		case d.IsDir() && leave[p]:
+			return filepath.SkipDir
 		case d.IsDir() && d.Name() == ".git" && rel != ".":
 			return filepath.SkipDir
 		case d.IsDir():
@@ -97,6 +124,19 @@ func CopyProject(src, dst string) error {
 			link, err := os.Readlink(p)
 			if err != nil {
 				return err
+			}
+			to := link
+			if !filepath.IsAbs(to) {
+				to = filepath.Join(filepath.Dir(p), to)
+			}
+			if r, ok := inside(filepath.Clean(to)); ok {
+				// Into the project: the same file of the copy, so the
+				// editor never writes to the original.
+				if link, err = filepath.Rel(filepath.Dir(target), filepath.Join(dst, r)); err != nil {
+					return err
+				}
+			} else {
+				link = to
 			}
 			return os.Symlink(link, target)
 		case d.Type().IsRegular():
