@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -102,5 +104,27 @@ func TestServeUsage(t *testing.T) {
 	}
 	if got := serve.LoopbackHosts(8370); strings.Join(got, " ") != "localhost:8370 127.0.0.1:8370 [::1]:8370" {
 		t.Errorf("LoopbackHosts = %v", got)
+	}
+}
+
+// Limits that look set but aren't: a CPU count that is not a number, and
+// sizes whose sum overflows, are refused before anything listens.
+func TestServeRefusesBadLimits(t *testing.T) {
+	// A file where the data folder would be: were a case accepted, serve
+	// would stop there, before serving.
+	data := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(data, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"-job-cpus", "NaN"}, {"-job-cpus", "+Inf"},
+		{"-max-extract", "9223372036854775807"},
+		{"-max-upload", "9223372036854775807", "-max-extract", "1"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run(append([]string{"serve", "-sandbox", "none", "-listen", "127.0.0.1:0", "-data", filepath.Join(data, "serve")}, args...), &stdout, &stderr)
+		if code != 2 {
+			t.Errorf("serve %v: exit %d, want 2 (%s)", args, code, stderr.String())
+		}
 	}
 }

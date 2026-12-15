@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -168,10 +169,14 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		limits.Disk, err = sandbox.ParseBytes(*jobDisk)
 	}
 	limits.CPUs, limits.Tasks = *jobCPUs, *jobTasks
-	if err == nil && (limits.Memory < 64<<20 || limits.CPUs <= 0 || limits.Tasks < 16) {
+	// !(> 0), not <= 0: NaN is neither, and would set no CPU limit.
+	if err == nil && (limits.Memory < 64<<20 || !(limits.CPUs > 0) || math.IsInf(limits.CPUs, 0) || limits.Tasks < 16) {
 		err = errors.New("-job-memory must be at least 64M, -job-cpus more than 0 and -job-tasks at least 16")
 	}
-	if err == nil && limits.Disk <= *maxExtract+*maxUpload {
+	// Subtracted, not added: the two flags' sum could overflow. -job-disk
+	// is at most 1<<62, so this also bounds -max-upload well below where
+	// the upload's limit, with its form fields, would.
+	if err == nil && limits.Disk-*maxExtract <= *maxUpload {
 		err = fmt.Errorf("-job-disk (%s) must be more than -max-extract and -max-upload together, or no upload could run", sandbox.FormatBytes(limits.Disk))
 	}
 	if err != nil {
