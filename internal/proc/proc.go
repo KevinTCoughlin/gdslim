@@ -13,14 +13,17 @@ import (
 // polite signal before they are killed.
 var Grace = 10 * time.Second
 
-// Command is exec.CommandContext, except that the command runs in its own
-// process group (on Unix) and, when ctx is done, the whole group is stopped:
-// SIGTERM first, then SIGKILL after Grace. exec.CommandContext stops only the
-// command itself, so the compilers SCons started would go on writing into
-// the source tree.
+// Command is exec.CommandContext, except that when ctx is done, every
+// process the command started is stopped with it. exec.CommandContext stops
+// only the command itself, so the compilers SCons started would go on
+// writing into the source tree.
 //
-// The group does not see the terminal's Ctrl-C, so the caller's ctx must be
-// cancelled on SIGINT (signal.NotifyContext) for Ctrl-C to stop it.
+// On Unix, the command runs in its own process group, and the whole group
+// gets SIGTERM, then SIGKILL after Grace. The group does not see the
+// terminal's Ctrl-C, so the caller's ctx must be cancelled on SIGINT
+// (signal.NotifyContext) for Ctrl-C to stop it.
+//
+// On Windows, the command's process tree is force-stopped with taskkill /T.
 func Command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
 	setGroup(cmd)

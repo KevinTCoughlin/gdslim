@@ -129,7 +129,8 @@ Builds may run at once, so:
 - Each entry has a manifest: its key and the template's size and SHA-256. An
   entry whose manifest or template doesn't match is rebuilt, never used.
 - Stopping a build (its timeout, Ctrl-C) stops SCons and every compiler it
-  started: they run in a process group of their own, which gdslim stops.
+  started: they run in a process group of their own, which gdslim stops. On
+  Windows, gdslim stops SCons's process tree with `taskkill /T /F`.
 
 ## serve: the hosted interface
 
