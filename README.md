@@ -219,8 +219,18 @@ and then warns, and stops taking local folders. Archives are size-limited
 (`-max-upload`, `-max-extract`, `-max-files`) and refused if an entry leaves
 the archive's folder or is a link; downloads come only from the exports,
 screenshots, logs and reports, served sandboxed; and a POST from another
-origin is refused. Per-job sandboxes without network, which a server open to
-others needs, are not built yet (see [the design](docs/design.md#running-untrusted-projects)).
+origin is refused.
+
+On Linux with bubblewrap (`bwrap`), each stage of a job runs in a sandbox of
+its own (`-sandbox auto`, the default): no network but its own loopback, its
+own `/tmp` and an empty home folder, the editor, Chrome and the caches
+read-only, and only the job's output folder writable. Templates the cache
+lacks are built outside the job's sandbox, from the build profile the job
+wrote once it is checked, so a job never writes to the cache. Each stage
+runs under `-job-memory`, `-job-cpus` and `-job-tasks` (a systemd scope), and
+`-job-disk` caps the job's folder; a job stopped at a limit fails and says
+which. Without bwrap, or on macOS and Windows, jobs run unsandboxed and the
+server warns. See [the design](docs/design.md#the-job-sandbox-linux).
 
 ## Planned
 
