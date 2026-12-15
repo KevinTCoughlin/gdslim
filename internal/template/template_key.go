@@ -102,10 +102,12 @@ func EffectiveProfile(profile []byte, p Preset) ([]byte, error) {
 
 // Key is what a compiled template depends on.
 type Key struct {
-	Godot      string   `json:"godot"`
-	Emscripten string   `json:"emscripten"`
-	Profile    string   `json:"profile_sha256"`
-	Flags      []string `json:"flags"`
+	Godot      string `json:"godot"`
+	Emscripten string `json:"emscripten"`
+	// Profile is the SHA-256 of the effective build profile; empty for the
+	// baseline, built with no profile at all.
+	Profile string   `json:"profile_sha256,omitempty"`
+	Flags   []string `json:"flags"`
 	// Inputs are the rest: the source tree's local changes and custom.py,
 	// and the environment SCons and the compiler read (Toolchain.Inputs).
 	Inputs map[string]string `json:"inputs,omitempty"`
@@ -114,13 +116,21 @@ type Key struct {
 // NewKey returns the key for a template built by Godot version godot and
 // Emscripten version emscripten from the effective profile, with the given
 // SCons arguments (without the profile's path and -j, which don't change
-// the result).
+// the result). A nil profile is the baseline's: no profile, so every class
+// and module the flags allow is built in.
 func NewKey(godot, emscripten string, profile []byte, flags []string) Key {
-	sum := sha256.Sum256(profile)
 	f := slices.Clone(flags)
 	slices.Sort(f)
-	return Key{Godot: godot, Emscripten: emscripten, Profile: hex.EncodeToString(sum[:]), Flags: f}
+	k := Key{Godot: godot, Emscripten: emscripten, Flags: f}
+	if profile != nil {
+		sum := sha256.Sum256(profile)
+		k.Profile = hex.EncodeToString(sum[:])
+	}
+	return k
 }
+
+// Baseline reports whether the key is a baseline's, built with no profile.
+func (k Key) Baseline() bool { return k.Profile == "" }
 
 // Hash is the key's cache entry name: the SHA-256 of its JSON encoding
 // (which sorts the inputs by name).
@@ -136,9 +146,14 @@ func Flags(p Preset) []string {
 	return append(slices.Clone(baseArgs), p.Flags...)
 }
 
-// SConsArgs returns the full SCons command line arguments.
+// SConsArgs returns the full SCons command line arguments. An empty
+// profilePath, for the baseline, passes no build profile.
 func SConsArgs(flags []string, profilePath string, jobs int) []string {
-	return append(slices.Clone(flags), "build_profile="+profilePath, "-j"+strconv.Itoa(jobs))
+	args := slices.Clone(flags)
+	if profilePath != "" {
+		args = append(args, "build_profile="+profilePath)
+	}
+	return append(args, "-j"+strconv.Itoa(jobs))
 }
 
 var versionField = regexp.MustCompile(`(?m)^(major|minor|patch|status)\s*=\s*("?)([A-Za-z0-9_.]+)"?\s*$`)

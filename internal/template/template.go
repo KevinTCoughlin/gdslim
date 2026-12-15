@@ -143,6 +143,23 @@ func Build(ctx context.Context, t Toolchain, cacheDir string, profile []byte, p 
 	if err != nil {
 		return Result{}, err
 	}
+	return build(ctx, t, cacheDir, effective, Flags(p))
+}
+
+// BuildBaseline returns the baseline for a preset: the Web release template
+// built from the same source tree, with the same Emscripten and the same
+// SCons flags as the preset's templates, but with no build profile, so
+// every class and module is in, as in the official template. Comparing a
+// preset's template with it isolates what the profile changes from what
+// the toolchain and flags change. It is cached as Build's templates are,
+// under a key of its own (Key.Baseline), shared by every project.
+func BuildBaseline(ctx context.Context, t Toolchain, cacheDir string, p Preset) (Result, error) {
+	return build(ctx, t, cacheDir, nil, Flags(p))
+}
+
+// build builds or takes from the cache the template for an effective
+// profile (nil for the baseline) and SCons flags.
+func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, flags []string) (Result, error) {
 	godot, emscripten, err := t.Versions(ctx)
 	if err != nil {
 		return Result{}, err
@@ -151,7 +168,6 @@ func Build(ctx context.Context, t Toolchain, cacheDir string, profile []byte, p 
 	if err != nil {
 		return Result{}, err
 	}
-	flags := Flags(p)
 	key := NewKey(godot, emscripten, effective, flags)
 	key.Inputs = inputs
 	hash := key.Hash()
@@ -191,12 +207,14 @@ func Build(ctx context.Context, t Toolchain, cacheDir string, profile []byte, p 
 		return Result{}, err
 	}
 	defer func() { _ = os.RemoveAll(work) }() // nothing left once installed
-	profilePath, err := filepath.Abs(filepath.Join(work, "profile.gdbuild"))
-	if err != nil {
-		return Result{}, err
-	}
-	if err := os.WriteFile(profilePath, effective, 0o644); err != nil {
-		return Result{}, err
+	var profilePath string
+	if effective != nil {
+		if profilePath, err = filepath.Abs(filepath.Join(work, "profile.gdbuild")); err != nil {
+			return Result{}, err
+		}
+		if err := os.WriteFile(profilePath, effective, 0o644); err != nil {
+			return Result{}, err
+		}
 	}
 	// Never copy a template, or link one from files, left over from an
 	// earlier build. Objects SCons keeps: it rebuilds those whose inputs

@@ -27,11 +27,14 @@ failed job can resume.
 
 1. **Analyze**: scan the project, generate a build profile (`.gdbuild`), run
    the project checks, compute the tips.
-2. **Build**: compile the export template, or take it from the cache.
+2. **Build**: compile the export template, or take it from the cache, and a
+   baseline: the same source tree, Emscripten and flags, no profile.
 3. **Export**: run the Godot editor headless with that template, the project's
-   own Web export preset and an export filter (the same one Analyze left out).
-4. **Verify**: load the official and slim exports in a headless browser, play
-   the same script against both, and compare screenshots.
+   own Web export preset and an export filter (the same one Analyze left out);
+   also with the baseline and the official template, without the filter.
+4. **Verify**: load the slim export and the baseline's (or the official one)
+   in a headless browser, play the same script against both, and compare
+   screenshots.
 5. **Report**: JSON for machines, HTML for people.
 
 ### Analyze
@@ -77,11 +80,31 @@ worth 0.22 MB.
 ### Presets
 
 - **Safe**: changes nothing a player can see. Verified pixel-identical with
-  the official build on a fixed seed.
+  the baseline build (see below) on a fixed seed.
 - **Smallest**: also takes changes a player could see, such as the simpler
   text server (no kerning or shaping), and lists each one in the report.
 
 A preset whose verification fails is refused, not shipped.
+
+### Baseline
+
+The official template is built by Godot's release scripts with their own
+Emscripten and flags; gdslim's presets build with full link-time
+optimization and `optimize=size_extra`. Compared with
+the official build alone, a size or a pixel difference could come from
+either the profile or the toolchain. So `build` also builds a baseline: the
+same source tree, Emscripten and SCons flags as the slim template, with no
+build profile, so every class and module is in. It depends on the toolchain
+alone, so one cache entry serves every project and both presets.
+
+- **Size**: the baseline export has the official export's files, so
+  official − baseline is the toolchain and flags, and baseline − slim is the
+  profile (the engine files) plus `-exclude` (the `.pck`). `build.json`'s
+  `sizes` gives the three parts, which add up to what slim saves.
+- **Verify** compares slim with the baseline by default: the same compiler
+  and flags, so a difference is the profile's. `-against official` compares
+  with the official build, what users ship today, so a difference the
+  toolchain makes counts too.
 
 ### Template cache
 
