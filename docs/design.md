@@ -262,6 +262,70 @@ takes one.
 page shows them. The memory, CPU and task limits need a systemd user
 manager with those controllers delegated (Linux): elsewhere, or without one,
 they are not enforced, the server says so, and naming them is an error.
+Without them, one job can take all of the machine's memory (each sandbox's
+tmpfs is RAM too), CPUs and processes. That is the owner's call on
+loopback, where the server still starts with a note. Beyond loopback, it
+refuses to listen unless `-unsafe-no-limits` is named, and then warns
+loudly. `job.json`'s `limits_enforced` is true only when every controller is
+there.
+
+#### Requests and volume
+
+The checks above bound what one job can do. These bound what clients can
+make the server do before a job runs, and how many jobs they can make:
+
+- **Host header (DNS rebinding).** A page whose name is rebound to the
+  server's address is, to the browser, the same origin as the server, so
+  the same-origin check alone lets its POSTs through. The server therefore
+  answers only the Host headers it expects, with 421 for any other:
+  - on loopback, `localhost`, `127.0.0.1` and `[::1]` at its port;
+  - beyond loopback, the names given with `-host` (a name without a port
+    matches at any port), plus IP literals of the address the connection
+    arrived on (for `0.0.0.0`, any of the machine's addresses), and
+    `localhost` on a loopback connection. A rebound name is never an IP
+    literal, so with no `-host` only IP literals are answered. The startup
+    log prints the effective list.
+- **Slow clients.**
+  - Headers must arrive within 10 s, any other request within a minute,
+    and an idle kept-alive connection closes after 2 minutes.
+  - Responses get a minute each. The event stream and downloads get it
+    again for every write (`http.ResponseController`) and clear the read
+    deadline, so they last as long as the job or the file needs. A client
+    that stops reading is cut off when a write stalls for a minute.
+  - An upload is paced instead of timed. After 30 s it must have arrived
+    at `-upload-min-rate` (32 KiB/s) on average. The read deadline is moved
+    before each read to when the next byte is due, so a client that stops
+    sending is cut off then. It must also end within `-upload-timeout`
+    (30 min). A body that falls behind gets 408 and the connection closes.
+- **Concurrent uploads.** At most `-max-uploads` (4) submissions are taken
+  at once, from the upload's first byte to the job being queued
+  (extraction included). Another gets 503 before its body is read.
+- **Queue.** At most `-max-queued` (50) jobs wait. Another submission gets
+  503, before its upload is read, saying the queue is full. Jobs queued
+  before a restart are queued again whatever their number.
+- **Template builds.** Every new build profile costs a template build
+  outside the job's sandbox and its limits: about 5 GB of memory at the
+  link, and many minutes of every CPU. Beyond loopback, at most
+  `-template-builds` (4) distinct templates are built for jobs in any hour.
+  A template built within the hour, such as one whose build failed, can be
+  built again without counting twice. A job past the cap fails before
+  anything is built, saying when the oldest build stops counting.
+  `-template-builds 0` builds none, so jobs need templates the cache
+  already has. On loopback there's no cap unless the flag is named.
+  Without a sandbox the job's own build makes what it needs, and the cap
+  has no say; there, the job's code already runs as the server's user.
+- **Archive directories.** `archive/zip` parses the whole central directory
+  before `-max-files` is checked. That takes memory in proportion to the
+  archive, bounded by `-max-upload`: about 2× for an ordinary archive, and
+  at most about 4× for a crafted one whose directory holds only minimal
+  records (measured with Go 1.27: 1 M records of 47 bytes held 186 MB).
+  Peak memory from extraction is therefore about 4 × `-max-upload` ×
+  `-max-uploads`, 8 GiB at the defaults in the worst case. Lower
+  `-max-upload` on a small machine.
+
+Retention and deletion of finished jobs are not built yet. Neither is a
+hard bound on `out/` (the disk watch samples every 2 s) or a narrower mount
+than a tool's whole install prefix. Each needs a decision first.
 
 #### Templates the cache lacks
 

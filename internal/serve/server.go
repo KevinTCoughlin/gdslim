@@ -3,6 +3,7 @@ package serve
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -44,14 +45,28 @@ type Server struct {
 	// uploading one. Only for a server that listens on loopback: anyone
 	// who can reach the server could otherwise build any project on it.
 	AllowPaths bool
-	// Hosts, if not empty, are the only Host headers served: the
-	// loopback names, so a web page whose name was rebound to 127.0.0.1
-	// (DNS rebinding) can't reach the server as its own origin.
+	// Hosts, if not empty or if HostIPs, are the only Host headers
+	// served, so a web page whose name was rebound to the server's
+	// address (DNS rebinding) can't reach it as its own origin. On
+	// loopback: the loopback names at the server's port. A name without
+	// a port matches at any port. AllowHosts sets them.
 	Hosts []string
+	// HostIPs also serves a Host header that is an IP literal of the
+	// address the request's connection arrived on, at any port: a server
+	// beyond loopback, reached by its address. A rebound name is never
+	// an IP literal.
+	HostIPs bool
+	// Timeouts bound slow clients; see HTTPServer.
+	Timeouts Timeouts
+	// MaxUploads is how many submissions the server takes at once, from
+	// the first byte of the upload to the job being queued; another gets
+	// 503. 0: DefaultMaxUploads.
+	MaxUploads int
 	// Log gets one line per refused request; nil: the log package's.
 	Log *log.Logger
 
-	pages *template.Template
+	pages   *template.Template
+	uploads chan struct{}
 }
 
 // maxField is the most bytes of a form field other than the archive.
@@ -81,6 +96,9 @@ func (s *Server) Handler() http.Handler {
 		},
 		"percent": func(f float64) string { return strconv.FormatFloat(100*f, 'f', 3, 64) + " %" },
 	}).ParseFS(web, "web/*.html"))
+	if s.uploads == nil {
+		s.uploads = make(chan struct{}, cmp.Or(s.MaxUploads, DefaultMaxUploads))
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /static/{name}", s.static)
@@ -110,7 +128,7 @@ func (s *Server) logf(format string, a ...any) {
 
 func (s *Server) checkHost(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if len(s.Hosts) > 0 && !slices.Contains(s.Hosts, strings.ToLower(r.Host)) {
+		if (len(s.Hosts) > 0 || s.HostIPs) && !s.hostAllowed(r) {
 			s.logf("refused Host %q", r.Host)
 			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
 			return
@@ -182,7 +200,22 @@ type badRequest struct{ msg string }
 func (b badRequest) Error() string { return b.msg }
 
 func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
+	// Refused before the upload is read: a full queue, or as many uploads
+	// as the server takes at once.
+	if n, full := s.M.queueFull(); full {
+		s.unavailable(w, r, time.Minute, queueFullMessage(n))
+		return
+	}
+	release, ok := s.takeUpload()
+	if !ok {
+		s.unavailable(w, r, 10*time.Second, fmt.Sprintf("the server is already taking %d uploads, its limit (-max-uploads): try again shortly", cap(s.uploads)))
+		return
+	}
+	defer release()
+	body := s.paced(w, r.Body)
+	r.Body = body
 	sub, err := s.parseSubmission(w, r)
+	body.done(err == nil)
 	if sub.upload != "" {
 		defer func() { _ = os.Remove(sub.upload) }()
 	}
@@ -231,6 +264,8 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		return os.WriteFile(filepath.Join(dir, scenarioFile), []byte(sub.spec.Scenario), 0o644)
 	}
 	j, err = s.M.Create(j, prepare)
+	// Extracting may have taken a while: the response gets its own time.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.timeouts().Write))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -257,6 +292,11 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var bad badRequest
 	var tooBig *http.MaxBytesError
 	switch {
+	case errors.Is(err, ErrQueueFull):
+		w.Header().Set("Retry-After", "60")
+		status = http.StatusServiceUnavailable
+	case errors.Is(err, errSlowUpload):
+		status = http.StatusRequestTimeout
 	case errors.As(err, &tooBig):
 		status = http.StatusRequestEntityTooLarge
 		err = fmt.Errorf("the upload is larger than the %s allowed", MB(s.MaxUpload))
@@ -503,7 +543,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rc := http.NewResponseController(w)
+	// A stream: each event gets the write timeout afresh, and a client
+	// that stops reading is cut off once a write stalls that long.
+	w, rc := s.streaming(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -655,6 +697,7 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	w, _ = s.streaming(w)
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'")
@@ -699,6 +742,7 @@ func (s *Server) slimZip(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	w, _ = s.streaming(w)
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", safeName(j.Name)+"-slim.zip"))
 	w.Header().Set("X-Content-Type-Options", "nosniff")

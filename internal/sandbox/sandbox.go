@@ -91,6 +91,10 @@ type Runner struct {
 	SystemdRun string
 	// Systemctl is the systemctl program, to read how a scope ended.
 	Systemctl string
+	// Missing are the cgroup controllers a scope's limits need that the
+	// user's systemd manager lacks: memory, cpu or pids. Their limits are
+	// set but not enforced.
+	Missing []string
 }
 
 // Isolated reports whether commands run in a bwrap sandbox.
@@ -98,6 +102,22 @@ func (r Runner) Isolated() bool { return r.Bwrap != "" }
 
 // Limited reports whether commands run under a systemd scope's limits.
 func (r Runner) Limited() bool { return r.SystemdRun != "" }
+
+// Enforced reports whether those limits hold: commands run in a scope, and
+// the user's manager has every controller they need.
+func (r Runner) Enforced() bool { return r.Limited() && len(r.Missing) == 0 }
+
+// Unenforced says why the memory, CPU and task limits don't hold, or ""
+// if they do.
+func (r Runner) Unenforced() string {
+	switch {
+	case !r.Limited():
+		return "there is no systemd user manager to start a scope"
+	case len(r.Missing) > 0:
+		return "the user's systemd manager has no " + strings.Join(r.Missing, ", ") + " controller"
+	}
+	return ""
+}
 
 // Mode is the sandbox commands run in: "bwrap" or "none".
 func (r Runner) Mode() string {
