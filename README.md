@@ -148,13 +148,21 @@ smallest 2 %. Against the baseline, built by the same compiler with the
 same flags, a difference can only come from the profile; against the
 official build, what the toolchain changes counts too.
 
+Then it times the first frame of the official and slim exports, and the
+baseline when it compares against it, on
+a throttled connection (default 10 Mbit/s, 40 ms latency, `-mbps 0` to
+skip), every file served with brotli as a CDN would, and reports the
+medians of three loads and the slim build's difference from each. These
+loads run without verify's clock, timed in real time, and never refuse a
+preset. Results for the whole benchmark set are in
+[benchmarks/](benchmarks/README.md#gdslim-safe-and-smallest).
+
 ## Planned
 
 - Project checks and **tips** in `gdslim analyze`: which of your nodes keep a
   whole engine feature in the build, and what removing them would save. For
   magic-square: one `OptionButton` keeps the advanced GUI classes; replacing it
   would save 0.22 MB more.
-- Time to first frame on a throttled connection in `gdslim verify`.
 - `gdslim serve`: the same engine behind a web interface and a job queue.
 - Targets after Web: Android, desktop, retro handhelds.
 

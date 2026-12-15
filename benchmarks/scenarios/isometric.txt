@@ -1,0 +1,22 @@
+# isometric at 960x640: the goblin idles among the candles, walks right
+# until the inner wall in front of it hides its legs (depth sorting), then
+# down-left in front of a pillar, and up until it slides against the back
+# wall's collision polygon. The candles' CPU particles, the lights and the
+# goblin's walk animations follow the game's own clock (60 frames a
+# second), so two loads draw the same frames: no seed is needed.
+wait 1000
+screenshot idle
+press ArrowRight
+wait 700
+release ArrowRight
+screenshot right
+press ArrowDown
+press ArrowLeft
+wait 900
+release ArrowLeft
+release ArrowDown
+screenshot down-left
+press ArrowUp
+wait 1200
+release ArrowUp
+screenshot up
