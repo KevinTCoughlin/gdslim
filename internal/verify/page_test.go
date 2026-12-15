@@ -28,8 +28,8 @@ type fakePage struct {
 	sound string
 	// exception makes every evaluate throw.
 	exception string
-	// stuck makes advance never answer.
-	stuck bool
+	// stuck makes advance never answer; stuckReady, readyCheck.
+	stuck, stuckReady bool
 }
 
 var advanceCall = regexp.MustCompile(`^window\.__gdslim\.advance\((\d+), (\d+)\)$`)
@@ -61,6 +61,12 @@ func (f *fakePage) send(ctx context.Context, method string, params, result any) 
 		switch {
 		case expr == readyCheck:
 			f.calls = append(f.calls, "ready?")
+			if f.stuckReady {
+				f.mu.Unlock()
+				<-ctx.Done()
+				f.mu.Lock()
+				return ctx.Err()
+			}
 			v := f.ready[0]
 			if len(f.ready) > 1 {
 				f.ready = f.ready[1:]
@@ -211,5 +217,20 @@ func TestWaitReady(t *testing.T) {
 				t.Errorf("waitReady = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestWaitReadyStuck: a page stuck in a loop before its first frame never
+// answers; that fails the build after the timeout, rather than waiting for
+// the whole run's context.
+func TestWaitReadyStuck(t *testing.T) {
+	defer func(g time.Duration) { answerGrace = g }(answerGrace)
+	answerGrace = 10 * time.Millisecond
+	p := page{s: &fakePage{stuckReady: true}, timeout: time.Second}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	got := p.waitReady(ctx, 50*time.Millisecond)
+	if want := "the page did not answer for 60ms before its first frame"; !strings.Contains(got, want) || ctx.Err() != nil {
+		t.Errorf("waitReady = %q (ctx %v), want %q", got, ctx.Err(), want)
 	}
 }

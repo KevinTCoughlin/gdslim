@@ -290,8 +290,13 @@ setTimeout(() => { document.getElementById('status').remove(); requestAnimationF
 document.addEventListener('keydown', (e) => { if (e.key === 'x') blue = true; });
 document.addEventListener('mousedown', (e) => { if (e.clientX > 100) console.error('ERROR: clicked'); });
 console.error('WARNING: 2D MSAA is not yet supported for GLES3.');`
-		if kind == "broken" {
+		switch kind {
+		case "broken":
 			script = `const n = document.getElementById('status-notice'); n.style.display = 'block'; n.innerText = 'WebGL not available';`
+		case "hangs":
+			// Stuck in a loop before its first frame, as a game stuck in
+			// its main scene's _ready would be.
+			script = `setTimeout(() => { for (;;) {} }, 200);`
 		}
 		html := `<!DOCTYPE html><html><body style="margin:0;background:` + color + `">` +
 			`<div id="clock" style="width:50px;height:50px"></div>` +
@@ -351,5 +356,17 @@ console.error('WARNING: 2D MSAA is not yet supported for GLES3.');`
 	r, err = Verify(ctx, o, page("red", ""), page("red", "stops"), out, s, template.Presets["safe"], 0)
 	if err != nil || r.Verdict.Accepted || !strings.Contains(r.Slim.Failure, "scenario line 1 (wait): the game ran 1 of 6 frames and stopped asking for more") {
 		t.Errorf("page that stops drawing: %+v, %v", r, err)
+	}
+
+	// A slim build stuck before its first frame is refused once -timeout
+	// passes, not blamed on gdslim when the whole run's time is up.
+	defer func(g time.Duration) { answerGrace = g }(answerGrace)
+	answerGrace = time.Second
+	hung := o
+	hung.Timeout = 3 * time.Second
+	start := time.Now()
+	r, err = Verify(ctx, hung, page("red", ""), page("red", "hangs"), out, s, template.Presets["safe"], 0)
+	if err != nil || r.Verdict.Accepted || !strings.Contains(r.Slim.Failure, "did not answer") || time.Since(start) > time.Minute {
+		t.Errorf("page stuck before its first frame: %+v, %v after %s", r, err, time.Since(start))
 	}
 }
