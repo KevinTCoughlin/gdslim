@@ -23,6 +23,12 @@ var Grace = 10 * time.Second
 // terminal's Ctrl-C, so the caller's ctx must be cancelled on SIGINT
 // (signal.NotifyContext) for Ctrl-C to stop it.
 //
+// On Unix, the command also runs under a guard, which stops it and every
+// process it started if this process dies first, even by SIGKILL; on
+// Linux, it also stops what the command leaves running when it exits. The
+// guard is this program, started again: a program that uses Command runs
+// as a guard, before main, when given the guard's arguments.
+//
 // On Windows, the command's process tree is force-stopped with taskkill /T.
 func Command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)

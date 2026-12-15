@@ -22,10 +22,15 @@ type Owner struct {
 var errNoProcess = errors.New("no such process")
 
 // Self returns this process's Owner.
-func Self() Owner {
-	o := Owner{PID: os.Getpid()}
+func Self() Owner { return OwnerOf(os.Getpid()) }
+
+// OwnerOf returns the Owner of the process pid on this host, such as a
+// command this process started. Its Start is empty if the system can't
+// say when the process started.
+func OwnerOf(pid int) Owner {
+	o := Owner{PID: pid}
 	o.Host, _ = os.Hostname()
-	o.Start, _ = startTime(o.PID)
+	o.Start, _ = startTime(pid)
 	return o
 }
 

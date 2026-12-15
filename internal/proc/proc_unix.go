@@ -25,4 +25,5 @@ func setGroup(cmd *exec.Cmd) {
 	// If the leader ignores SIGTERM, Wait kills it after Grace; the timer
 	// above kills the rest of its group.
 	cmd.WaitDelay = Grace
+	guard(cmd)
 }

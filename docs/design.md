@@ -135,6 +135,21 @@ Builds may run at once, so:
 - Stopping a build (its timeout, Ctrl-C) stops SCons and every compiler it
   started: they run in a process group of their own, which gdslim stops. On
   Windows, gdslim stops SCons's process tree with `taskkill /T /F`.
+- A build killed outright (SIGKILL, the OOM killer) can't stop anything, and
+  its lock on the tree goes with it. On Unix, SCons runs under a guard: gdslim
+  started again as SCons's parent, holding a pipe that only the build's
+  process can write to. The pipe closes when the build dies, however it dies,
+  and the guard stops SCons and all it started. On Linux the guard is a child
+  subreaper, so every process SCons started, even one that left its process
+  group, is handed to it as its parent exits, and it kills them until none
+  is left. It also kills what SCons leaves running when it exits, so the lock
+  is held until nothing SCons started runs. On other Unix, the guard kills
+  the process group.
+- In every system, the tree records the SCons a build runs there
+  (`bin/.gdslim.scons.json`: its pid and start time, and the build's). The
+  next build in the tree waits while that process runs, says so, and refuses
+  at its timeout. On Windows, where nothing stops SCons when a build is
+  killed, this is what keeps the next build off a tree SCons still writes to.
 
 ## serve: the hosted interface
 
