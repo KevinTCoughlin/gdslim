@@ -154,7 +154,7 @@ func TestEditor(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "wrote no index.html") {
 		t.Errorf("broken export: %v", err)
 	}
-	if _, err := (Editor{Path: "gdslim-no-such-godot"}).Version(ctx); err == nil || !strings.Contains(err.Error(), "-godot") {
+	if _, err := (Editor{Path: "gdslim-no-such-godot"}).Version(ctx); err == nil || !strings.Contains(err.Error(), "-editor") {
 		t.Errorf("missing editor: %v", err)
 	}
 }
