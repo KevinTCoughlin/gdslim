@@ -232,6 +232,15 @@ func downloadable(rel string) bool {
 // MB formats bytes as megabytes.
 func MB(n int64) string { return fmt.Sprintf("%.2f MB", float64(n)/1e6) }
 
+// Bytes formats a file's size: kB below a megabyte, so small files don't
+// read 0.00 MB.
+func Bytes(n int64) string {
+	if n < 1e6 {
+		return fmt.Sprintf("%.1f kB", float64(n)/1e3)
+	}
+	return MB(n)
+}
+
 // Seconds formats milliseconds as seconds.
 func Seconds(ms int64) string { return fmt.Sprintf("%.2f s", float64(ms)/1000) }
 

@@ -132,7 +132,7 @@ func TestSubmitUploadAndResults(t *testing.T) {
 		"accepted", "9.39 s", "3.75 s sooner", // verdict, first frame
 		"/jobs/" + id + "/files/verify/slim-start.png",
 		"/jobs/" + id + "/slim.zip",
-		"/jobs/" + id + "/files/slim/index.wasm",
+		"/jobs/" + id + "/files/slim/index.wasm", "14.45 MB", "5.4 kB", // the file table
 		"Analyzing ", // the log
 	} {
 		if !strings.Contains(page, want) {

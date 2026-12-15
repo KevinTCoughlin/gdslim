@@ -61,7 +61,7 @@ const maxField = 64 << 10
 // a cross-site form or fetch is refused by its Origin and Sec-Fetch-Site).
 func (s *Server) Handler() http.Handler {
 	s.pages = template.Must(template.New("").Funcs(template.FuncMap{
-		"mb": MB, "seconds": Seconds, "delta": Delta,
+		"mb": MB, "bytes": Bytes, "seconds": Seconds, "delta": Delta,
 		"when": func(t time.Time) string {
 			if t.IsZero() {
 				return ""

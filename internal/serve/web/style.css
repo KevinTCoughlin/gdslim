@@ -34,3 +34,4 @@ dl.meta dt { color: var(--muted); }
 dl.meta dd { margin: 0; }
 pre.log { background: color-mix(in srgb, var(--fg) 6%, transparent); padding: .75rem; border-radius: 6px; overflow-x: auto; font-size: 13px; max-height: none; white-space: pre-wrap; }
 ol.stages li.stopped { color: var(--bad); border-color: var(--bad); }
+table.sizes td.name { text-align: left; }

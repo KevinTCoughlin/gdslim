@@ -85,7 +85,7 @@ template {{if .Template.Cached}}from the cache{{else}}built{{end}}.</p>
 <table class="sizes">
 <thead><tr><th>File</th><th>Raw</th><th>Brotli</th></tr></thead>
 <tbody>
-{{range .Results.Build.Slim.Sizes.Files}}<tr><td><a href="/jobs/{{$j.ID}}/files/slim/{{.Name}}">{{.Name}}</a></td><td>{{mb .Raw}}</td><td>{{if .Brotli}}{{mb .Brotli}}{{else}}–{{end}}</td></tr>
+{{range .Results.Build.Slim.Sizes.Files}}<tr><td class="name"><a href="/jobs/{{$j.ID}}/files/slim/{{.Name}}">{{.Name}}</a></td><td>{{bytes .Raw}}</td><td>{{if .Brotli}}{{bytes .Brotli}}{{else}}–{{end}}</td></tr>
 {{end}}</tbody>
 </table>
 <p>Reports: <a href="/jobs/{{$j.ID}}/files/build.json">build.json</a>{{if .Results.Verify}} · <a href="/jobs/{{$j.ID}}/files/verify.json">verify.json</a>{{end}} · <a href="/jobs/{{$j.ID}}/files/analyze.json">analyze.json</a> · <a href="/jobs/{{$j.ID}}/files/gdslim.gdbuild">gdslim.gdbuild</a> · <a href="/jobs/{{$j.ID}}/files/logs/scons.log">scons.log</a> · <a href="/jobs/{{$j.ID}}/files/logs/godot.log">godot.log</a></p>
