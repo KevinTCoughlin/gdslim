@@ -1,0 +1,44 @@
+{{template "head" "Jobs"}}
+<h1>Slim a Godot project</h1>
+<form method="post" action="/jobs" enctype="multipart/form-data" class="submit">
+  <fieldset>
+    <legend>Project</legend>
+    <label>Zip archive of the project (at most {{.MaxUpload}})
+      <input type="file" name="project" accept=".zip,application/zip"></label>
+    {{if .AllowPaths}}<label>or its folder on this machine
+      <input type="text" name="path" placeholder="/home/me/games/my-game" spellcheck="false"></label>{{end}}
+  </fieldset>
+  <fieldset>
+    <legend>Build</legend>
+    <label>Preset
+      <select name="preset">{{range .Presets}}<option{{if eq . "safe"}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label>Exclude (the export filter's syntax)
+      <input type="text" name="exclude" placeholder="tests/*, addons/gut/*" spellcheck="false"></label>
+    <label>Godot version, for a project saved by an older one
+      <input type="text" name="godot" placeholder="4.8" size="6" spellcheck="false"></label>
+  </fieldset>
+  <fieldset>
+    <legend>Verify</legend>
+    <label>Scenario (empty: one screenshot after 1.5 s)
+      <textarea name="scenario" rows="5" spellcheck="false" placeholder="wait 800&#10;click 420 174&#10;screenshot after-click"></textarea></label>
+  </fieldset>
+  <button type="submit">Analyze, build and verify</button>
+</form>
+
+<h2>Jobs</h2>
+{{if .Jobs}}
+<table class="jobs">
+<thead><tr><th>Project</th><th>Preset</th><th>State</th><th>Verdict</th><th>Submitted</th><th>Took</th></tr></thead>
+<tbody>
+{{range .Jobs}}<tr>
+  <td><a href="/jobs/{{.ID}}">{{.Name}}</a></td>
+  <td>{{.Spec.Preset}}</td>
+  <td><span class="state {{.State}}">{{.State}}</span>{{if eq .State "running"}} · {{.Stage}}{{end}}</td>
+  <td>{{if .Verdict}}<span class="verdict {{.Verdict}}">{{.Verdict}}</span>{{end}}</td>
+  <td>{{when .Created}}</td>
+  <td>{{took .}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>No jobs yet.</p>{{end}}
+{{template "foot"}}

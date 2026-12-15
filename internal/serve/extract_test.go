@@ -1,0 +1,265 @@
+package serve
+
+import (
+	"archive/zip"
+	"bytes"
+	"compress/flate"
+	"errors"
+	"hash/crc32"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// entry is one zip entry to write: a file, a folder (name ending in "/")
+// or, with link set, a symbolic link.
+type entry struct {
+	name, body string
+	link       bool
+}
+
+func makeZip(t testing.TB, entries ...entry) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, e := range entries {
+		h := &zip.FileHeader{Name: e.name, Method: zip.Deflate}
+		if e.link {
+			h.SetMode(fs.ModeSymlink | 0o777)
+		}
+		w, err := zw.CreateHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(e.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func extractBytes(t testing.TB, data []byte, dst string, l Limits) error {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return extractZip(zr, dst, l)
+}
+
+var testLimits = Limits{Files: 20, Bytes: 1 << 16, File: 1 << 15}
+
+func TestExtractZip(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "out")
+	data := makeZip(t,
+		entry{name: "game/"},
+		entry{name: "game/project.godot", body: "config_version=5\n"},
+		entry{name: `game\scenes\main.tscn`, body: "[gd_scene]\n"},
+		entry{name: "game/./icon.svg", body: "<svg/>"},
+	)
+	if err := extractBytes(t, data, dst, testLimits); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"game/project.godot": "config_version=5\n", "game/scenes/main.tscn": "[gd_scene]\n", "game/icon.svg": "<svg/>",
+	} {
+		got, err := os.ReadFile(filepath.Join(dst, filepath.FromSlash(name)))
+		if err != nil || string(got) != want {
+			t.Errorf("%s: %q, %v; want %q", name, got, err, want)
+		}
+	}
+	root, err := projectRoot(dst)
+	if err != nil || root != filepath.Join(dst, "game") {
+		t.Errorf("projectRoot = %q, %v; want the game folder", root, err)
+	}
+}
+
+func TestExtractZipRefuses(t *testing.T) {
+	big := strings.Repeat("x", int(testLimits.File)+1)
+	many := make([]entry, testLimits.Files+1)
+	for i := range many {
+		many[i] = entry{name: strings.Repeat("a", i+1)}
+	}
+	half := strings.Repeat("y", int(testLimits.File)-1)
+	tests := []struct {
+		name    string
+		entries []entry
+	}{
+		{"parent", []entry{{name: "../evil", body: "x"}}},
+		{"parent inside", []entry{{name: "a/../../evil", body: "x"}}},
+		{"parent backslash", []entry{{name: `..\evil`, body: "x"}}},
+		{"absolute", []entry{{name: "/etc/evil", body: "x"}}},
+		{"absolute backslash", []entry{{name: `\evil`, body: "x"}}},
+		{"empty name", []entry{{name: "", body: "x"}}},
+		{"nul", []entry{{name: "a\x00b", body: "x"}}},
+		{"symlink", []entry{{name: "link", body: "/etc/passwd", link: true}}},
+		{"symlink then through it", []entry{{name: "link", body: "..", link: true}, {name: "link/evil", body: "x"}}},
+		{"duplicate", []entry{{name: "a", body: "1"}, {name: "a", body: "2"}}},
+		{"duplicate case", []entry{{name: "A", body: "1"}, {name: "a", body: "2"}}},
+		{"duplicate cleaned", []entry{{name: "a", body: "1"}, {name: "x/../a", body: "2"}}},
+		{"file too big", []entry{{name: "big", body: big}}},
+		{"all too big", []entry{{name: "a", body: half}, {name: "b", body: half}, {name: "c", body: half}}},
+		{"too many", many},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := t.TempDir()
+			dst := filepath.Join(parent, "out")
+			err := extractBytes(t, makeZip(t, tc.entries...), dst, testLimits)
+			if !errors.Is(err, errUnsafe) {
+				t.Fatalf("err = %v, want the archive refused", err)
+			}
+			// Refused before writing anything, and nothing outside dst.
+			names, _ := os.ReadDir(parent)
+			if len(names) != 0 {
+				t.Errorf("wrote %v", names)
+			}
+		})
+	}
+}
+
+// A zip bomb: an entry that declares a few bytes and inflates to many.
+func TestExtractZipLyingSize(t *testing.T) {
+	body := bytes.Repeat([]byte{0}, 1<<20)
+	var deflated bytes.Buffer
+	fw, _ := flate.NewWriter(&deflated, flate.BestCompression)
+	_, _ = fw.Write(body)
+	_ = fw.Close()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.CreateRaw(&zip.FileHeader{
+		Name: "bomb", Method: zip.Deflate, CRC32: crc32.ChecksumIEEE(body),
+		CompressedSize64: uint64(deflated.Len()), UncompressedSize64: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write(deflated.Bytes())
+	_ = zw.Close()
+	dst := filepath.Join(t.TempDir(), "out")
+	if err := extractBytes(t, buf.Bytes(), dst, testLimits); !errors.Is(err, errUnsafe) {
+		t.Fatalf("err = %v, want the archive refused", err)
+	}
+	if fi, err := os.Stat(filepath.Join(dst, "bomb")); err == nil && fi.Size() > testLimits.File+1 {
+		t.Errorf("wrote %d bytes, past the limit", fi.Size())
+	}
+}
+
+// A link already in the destination doesn't let an entry out of it.
+func TestExtractZipExistingLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need privileges on Windows")
+	}
+	parent := t.TempDir()
+	outside := filepath.Join(parent, "outside")
+	dst := filepath.Join(parent, "out")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dst, "link")); err != nil {
+		t.Fatal(err)
+	}
+	err := extractBytes(t, makeZip(t, entry{name: "link/evil", body: "x"}), dst, testLimits)
+	if err == nil {
+		t.Fatal("extracted through a link to outside")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "evil")); err == nil {
+		t.Error("wrote outside the destination")
+	}
+}
+
+func TestProjectRoot(t *testing.T) {
+	write := func(dir string, files ...string) {
+		for _, f := range files {
+			p := filepath.Join(dir, filepath.FromSlash(f))
+			_ = os.MkdirAll(filepath.Dir(p), 0o755)
+			if err := os.WriteFile(p, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	tests := []struct {
+		files []string
+		want  string // "" for refused
+	}{
+		{[]string{"project.godot", "a/b"}, "."},
+		{[]string{"g/project.godot", "__MACOSX/g/._project.godot"}, "g"},
+		{[]string{"g/project.godot", "h/project.godot"}, ""},
+		{[]string{"g/h/project.godot"}, ""},
+		{[]string{"readme"}, ""},
+	}
+	for _, tc := range tests {
+		dir := t.TempDir()
+		write(dir, tc.files...)
+		got, err := projectRoot(dir)
+		switch {
+		case tc.want == "" && err == nil:
+			t.Errorf("%v: found %s, want refused", tc.files, got)
+		case tc.want != "" && (err != nil || got != filepath.Join(dir, tc.want)):
+			t.Errorf("%v: %q, %v; want %s", tc.files, got, err, tc.want)
+		}
+	}
+}
+
+func FuzzExtractZip(f *testing.F) {
+	f.Add(makeZip(f, entry{name: "g/project.godot", body: "x"}, entry{name: "g/a/b.gd", body: "extends Node"}))
+	f.Add(makeZip(f, entry{name: "../evil", body: "x"}))
+	f.Add(makeZip(f, entry{name: "link", body: "..", link: true}, entry{name: "link/x", body: "x"}))
+	f.Add(makeZip(f, entry{name: `a\..\..\b`, body: "x"}, entry{name: "a/"}))
+	f.Add(makeZip(f, entry{name: "a", body: "x"}, entry{name: "a/b", body: "y"}))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			return
+		}
+		parent := t.TempDir()
+		dst := filepath.Join(parent, "out")
+		l := Limits{Files: 64, Bytes: 1 << 16, File: 1 << 14}
+		err = extractZip(zr, dst, l)
+		// Whatever the archive, nothing but dst in parent, no links in dst,
+		// and no more bytes than the limit.
+		names, _ := os.ReadDir(parent)
+		if len(names) > 1 || (len(names) == 1 && names[0].Name() != "out") {
+			t.Fatalf("wrote outside the destination: %v", names)
+		}
+		var total int64
+		_ = filepath.WalkDir(dst, func(p string, d fs.DirEntry, werr error) error {
+			if werr != nil {
+				return nil
+			}
+			if d.Type()&fs.ModeSymlink != 0 {
+				t.Fatalf("%s: a symbolic link", p)
+			}
+			if d.Type().IsRegular() {
+				fi, _ := d.Info()
+				total += fi.Size()
+			}
+			return nil
+		})
+		// The last file may hold one byte past its limit before it is
+		// refused.
+		if total > l.Bytes+1 {
+			t.Fatalf("extracted %d bytes, past the %d limit", total, l.Bytes)
+		}
+		if err == nil {
+			for _, zf := range zr.File {
+				name, nerr := entryName(zf.Name)
+				if nerr != nil {
+					t.Fatalf("accepted %q: %v", zf.Name, nerr)
+				}
+				if _, serr := os.Lstat(filepath.Join(dst, filepath.FromSlash(name))); serr != nil {
+					t.Fatalf("accepted, but %q is missing: %v", zf.Name, serr)
+				}
+			}
+		}
+	})
+}

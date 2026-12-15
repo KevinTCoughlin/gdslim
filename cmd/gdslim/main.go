@@ -19,6 +19,7 @@ Commands:
   analyze   write a build profile for a Godot project (gdslim analyze -h)
   build     build a slim Web export and the official one (gdslim build -h)
   verify    play both exports and refuse a preset that fails (gdslim verify -h)
+  serve     run build and verify as jobs behind a web interface (gdslim serve -h)
   version   print the gdslim version
   help      show this help
 
@@ -43,6 +44,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runBuild(args[1:], stdout, stderr)
 	case "verify":
 		return runVerify(args[1:], stdout, stderr)
+	case "serve":
+		return runServe(args[1:], stdout, stderr)
 	case "version":
 		_, _ = fmt.Fprintf(stdout, "gdslim %s\n", version)
 		return 0

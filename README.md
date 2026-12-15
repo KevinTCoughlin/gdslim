@@ -141,6 +141,9 @@ no-threads ones (`web_nothreads_release.zip`). `-debug` exports all three
 with debug templates (`target=template_debug`, `web_debug.zip` or
 `web_nothreads_debug.zip`). Each variant, and each variant's baseline, is a
 cache entry of its own, and `build.json`'s `variant` says which was built.
+The official template is the one installed for the editor's version;
+`-official-template` names the file, or a folder of Godot's export
+templates to take the variant's from.
 A preset with GDExtension support is refused: it needs a dynamically linked
 (dlink) template, and an extension can call any engine class, which
 analyzing the project can't see.
@@ -184,13 +187,49 @@ loads run without verify's clock, timed in real time, and never refuse a
 preset. Results for the whole benchmark set are in
 [benchmarks/](benchmarks/README.md#gdslim-safe-and-smallest).
 
+### Serve
+
+```sh
+./gdslim serve -editor path/to/godot -godot-src path/to/godot-src -emsdk path/to/emsdk
+```
+
+`gdslim serve` runs `gdslim build` and `gdslim verify` as jobs behind a web
+page, at <http://localhost:8370/> by default. Upload the project as a zip
+archive (or, since the server listens on loopback, name its folder), pick
+the preset, the `-exclude` filter and a scenario, and follow the log and the
+stage as the job runs. The results page shows `build.json`'s sizes
+(official, baseline and slim, and what the saving comes from), verify's
+verdict with its screenshots and first-frame times, and the slim export to
+download, whole as a zip or file by file. A job is the same `gdslim build`
+and `gdslim verify` the CLI runs, with the toolchain flags `serve` was given
+(`-editor`, `-godot-src`, `-emsdk`, `-scons`, `-cache`, `-chrome`, ...), so
+a result can be reproduced locally.
+
+Jobs run one at a time (`-workers` for more: a template link takes up to
+about 5 GB of memory). They are kept in `-data` (`~/.cache/gdslim/serve`)
+and survive a restart; a job that was running when the server stopped is
+marked interrupted. Cancel stops the job and every process it started.
+`GET /api/jobs` and `/api/jobs/<id>` return the jobs as JSON, and a `POST
+/jobs` that accepts `application/json` answers with the new job's id.
+
+Opening a project in the Godot editor runs its `@tool` scripts and plugins,
+so `serve` runs the code of every project it is given, and it has no
+accounts. It listens on 127.0.0.1 unless `-listen` names another address,
+and then warns, and stops taking local folders. Archives are size-limited
+(`-max-upload`, `-max-extract`, `-max-files`) and refused if an entry leaves
+the archive's folder or is a link; downloads come only from the exports,
+screenshots, logs and reports, served sandboxed; and a POST from another
+origin is refused. Per-job sandboxes without network, which a server open to
+others needs, are not built yet (see [the design](docs/design.md#running-untrusted-projects)).
+
 ## Planned
 
 - Project checks and **tips** in `gdslim analyze`: which of your nodes keep a
   whole engine feature in the build, and what removing them would save. For
   magic-square: one `OptionButton` keeps the advanced GUI classes; replacing it
   would save 0.22 MB more.
-- `gdslim serve`: the same engine behind a web interface and a job queue.
+- `gdslim serve`: a sandbox per job, retention, webhooks and resuming a job
+  from its last finished stage.
 - Targets after Web: Android, desktop, retro handhelds.
 
 ## License

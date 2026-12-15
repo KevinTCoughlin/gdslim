@@ -155,8 +155,15 @@ Builds may run at once, so:
 ## serve: the hosted interface
 
 MVP: `gdslim serve` is one process with an HTTP API, a web interface, a job
-queue in SQLite and a worker pool, deployable as one container. Progress
-streams to the browser as server-sent events.
+queue and a worker pool, deployable as one container. Progress streams to
+the browser as server-sent events. The queue keeps each job as a JSON file in
+a folder of its own, next to its project and results: one process needs no
+database, and the standard library needs no C compiler. SQLite or D1 comes
+with more than one process.
+
+Each job runs `gdslim build` and `gdslim verify` as the CLI does, as child
+processes, so cancelling a job (or the server dying) stops their process
+trees the way Ctrl-C stops the CLI's.
 
 Later, if load needs it: the API and web interface on Cloudflare Workers, jobs
 in D1, files in R2, the queue in Cloudflare Queues, and build workers that pull

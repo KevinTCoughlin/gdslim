@@ -1,0 +1,100 @@
+{{template "head" .Job.Name}}
+{{$j := .Job}}
+<h1>{{$j.Name}} <small>{{$j.Spec.Preset}}</small></h1>
+<section class="status" id="status" data-job="{{$j.ID}}" data-stage="{{$j.Stage}}" data-live="{{if $j.State.Finished}}false{{else}}true{{end}}">
+  <p>
+    <span class="state {{$j.State}}" id="state">{{$j.State}}</span>
+    <span class="verdict {{$j.Verdict}}" id="verdict">{{$j.Verdict}}</span>
+    {{if $j.Error}}<span class="error">{{$j.Error}}</span>{{end}}
+  </p>
+  <ol class="stages" id="stages">
+    {{range .Stages}}<li data-stage="{{.}}">{{.}}</li>{{end}}
+  </ol>
+  <dl class="meta">
+    <dt>Source</dt><dd>{{if $j.Path}}{{$j.Path}}{{else}}upload{{end}}</dd>
+    {{if $j.Spec.Exclude}}<dt>Exclude</dt><dd><code>{{$j.Spec.Exclude}}</code></dd>{{end}}
+    {{if $j.Spec.Godot}}<dt>Godot</dt><dd>{{$j.Spec.Godot}}</dd>{{end}}
+    <dt>Submitted</dt><dd>{{when $j.Created}}</dd>
+    {{if not $j.Started.IsZero}}<dt>Took</dt><dd>{{took $j}}</dd>{{end}}
+  </dl>
+  {{if not $j.State.Finished}}
+  <form method="post" action="/jobs/{{$j.ID}}/cancel"><button type="submit" class="cancel">Cancel</button></form>
+  {{end}}
+</section>
+
+{{with .ResultsErr}}<p class="error">{{.}}</p>{{end}}
+{{with .Results.Build}}{{$r := $.Results}}
+<section>
+<h2>Size</h2>
+<p>Godot {{.Godot}}, {{if .Variant.Threads}}threads{{else}}no threads{{end}}, {{if .Variant.Debug}}debug{{else}}release{{end}};
+export preset {{if .ExportPreset.Stock}}gdslim's stock one{{else}}“{{.ExportPreset.Name}}”{{end}};
+template {{if .Template.Cached}}from the cache{{else}}built{{end}}.</p>
+<table class="sizes">
+<thead><tr><th>Export</th><th>Raw</th><th>Gzip</th><th>Brotli</th><th>vs official ({{$r.Compressed}})</th><th></th></tr></thead>
+<tbody>
+{{range $r.SizeRows}}<tr><th>{{.Name}}</th><td>{{mb .Size.Raw}}</td><td>{{mb .Size.Gzip}}</td><td>{{if .Size.Brotli}}{{mb .Size.Brotli}}{{else}}–{{end}}</td><td>{{.Change}}</td><td class="note">{{.Note}}</td></tr>
+{{end}}</tbody>
+</table>
+<h3>Where the saving comes from</h3>
+<table class="sizes">
+<thead><tr><th>Part</th><th>Raw</th><th>Gzip</th><th>Brotli</th><th>Share ({{$r.Compressed}})</th></tr></thead>
+<tbody>
+{{range $r.Parts}}<tr><th>{{.Name}}</th><td>{{mb .Size.Raw}}</td><td>{{mb .Size.Gzip}}</td><td>{{if .Size.Brotli}}{{mb .Size.Brotli}}{{else}}–{{end}}</td><td>{{.Share}}</td></tr>
+{{end}}</tbody>
+</table>
+</section>
+{{end}}
+
+{{with .Results.Verify}}{{$r := $.Results}}
+<section>
+<h2>Verify <span class="verdict {{if .Verdict.Accepted}}accepted{{else}}refused{{end}}">{{if .Verdict.Accepted}}accepted{{else}}refused{{end}}</span></h2>
+<p>The {{.Preset}} preset against the {{.Against}} build.</p>
+{{with .Verdict.Reasons}}<ul class="reasons">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{with .Verdict.Visible}}<p>Visible changes:</p><ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{if .Shots}}
+<table class="shots">
+<thead><tr><th>Screenshot</th><th>{{.Against}}</th><th>slim</th><th>diff</th><th>Differing pixels</th></tr></thead>
+<tbody>
+{{range .Shots}}<tr>
+  <th>{{.Name}}</th>
+  <td>{{with $r.Link .Official}}<a href="{{.}}"><img src="{{.}}" alt="" loading="lazy"></a>{{end}}</td>
+  <td>{{with $r.Link .Slim}}<a href="{{.}}"><img src="{{.}}" alt="" loading="lazy"></a>{{end}}</td>
+  <td>{{with $r.Link .Diff}}<a href="{{.}}"><img src="{{.}}" alt="" loading="lazy"></a>{{else}}none{{end}}</td>
+  <td>{{.Differing}} of {{.Pixels}} ({{percent .Fraction}}){{if .Unstable}}, {{.Unstable}} unstable{{end}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}
+<h3>First frame</h3>
+<p>Served locally, unthrottled: {{.Against}} {{seconds .Official.ReadyMs}}, slim {{seconds .Slim.ReadyMs}}.</p>
+{{with .FirstFrame}}
+<table class="sizes">
+<thead><tr><th>Build</th><th>Median at {{.Mbps}} Mbit/s, {{.LatencyMs}} ms ({{.Encoding}}, {{.Loads}} loads)</th><th>Transferred</th><th>Slim vs it</th></tr></thead>
+<tbody>
+{{$ff := .}}{{range .Builds}}<tr><th>{{.Name}}</th><td>{{if .Failure}}no first frame: {{.Failure}}{{else}}{{seconds .ReadyMs}}{{end}}</td><td>{{mb .TransferredBytes}}</td><td>{{with index $ff.SlimDeltaMs .Name}}{{delta .}}{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+{{end}}
+</section>
+{{end}}
+
+{{if .SlimFiles}}
+<section>
+<h2>Download</h2>
+<p><a class="button" href="/jobs/{{$j.ID}}/slim.zip">The slim export (zip)</a></p>
+<table class="sizes">
+<thead><tr><th>File</th><th>Raw</th><th>Brotli</th></tr></thead>
+<tbody>
+{{range .Results.Build.Slim.Sizes.Files}}<tr><td class="name"><a href="/jobs/{{$j.ID}}/files/slim/{{.Name}}">{{.Name}}</a></td><td>{{bytes .Raw}}</td><td>{{if .Brotli}}{{bytes .Brotli}}{{else}}–{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+<p>Reports: <a href="/jobs/{{$j.ID}}/files/build.json">build.json</a>{{if .Results.Verify}} · <a href="/jobs/{{$j.ID}}/files/verify.json">verify.json</a>{{end}} · <a href="/jobs/{{$j.ID}}/files/analyze.json">analyze.json</a> · <a href="/jobs/{{$j.ID}}/files/gdslim.gdbuild">gdslim.gdbuild</a> · <a href="/jobs/{{$j.ID}}/files/logs/scons.log">scons.log</a> · <a href="/jobs/{{$j.ID}}/files/logs/godot.log">godot.log</a></p>
+</section>
+{{end}}
+
+<section>
+<h2>Log</h2>
+<pre class="log" id="log">{{.Log}}</pre>
+</section>
+<script src="/static/job.js"></script>
+{{template "foot"}}
