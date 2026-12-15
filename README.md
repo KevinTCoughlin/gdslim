@@ -238,13 +238,14 @@ limits refuse new work with a 503 that says why:
 - `-max-uploads` (4) uploads at once;
 - `-max-queued` (50) jobs waiting in the queue.
 
-Reading an archive's directory takes up to about 4 times the archive's size
-in memory (about 2 times for an ordinary one), so `-max-upload` times
-`-max-uploads` bounds that memory. Beyond loopback, `-template-builds` (4)
-caps the new templates built for jobs each hour, since each new build
-profile costs a template build of about 5 GB and many minutes outside the
-job's sandbox. A job past the cap fails and says when to retry. On loopback
-there's no cap unless the flag is named.
+An archive's directory is counted before it is read, and refused past
+`-max-files` entries or 1 KiB of directory for each, so reading it takes at
+most about 2.2 KB of memory per entry `-max-files` allows (about 225 MB at
+the default), whatever `-max-upload` is, for each of `-max-uploads`. Beyond
+loopback, `-template-builds` (4) caps the new templates built for jobs each
+hour, since each new build profile costs a template build of about 5 GB and
+many minutes outside the job's sandbox. A job past the cap fails and says
+when to retry. On loopback there's no cap unless the flag is named.
 
 On Linux with bubblewrap (`bwrap`), each stage of a job runs in a sandbox of
 its own (`-sandbox auto`, the default): no network but its own loopback, its
