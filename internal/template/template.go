@@ -2,15 +2,22 @@ package template
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
+
+	"github.com/kevintcoughlin/gdslim/internal/proc"
 )
 
 // Toolchain is what compiles a template: a Godot source tree, Emscripten
@@ -25,18 +32,36 @@ type Toolchain struct {
 	SCons string
 	// Jobs is how many compiles run at once (default: one per CPU).
 	Jobs int
+	// Env is the environment the tools run with (default: this process's).
+	// The variables that change the build are part of the cache key.
+	Env []string
 	// Log receives the output of the tools.
 	Log io.Writer
+	// Progress receives what a person waiting should know, such as that the
+	// source tree is busy with another build. Nil discards it.
+	Progress io.Writer
 }
 
-// command returns a command run in Emscripten's environment.
-func (t Toolchain) command(ctx context.Context, name string, args ...string) *exec.Cmd {
-	if t.Emsdk == "" {
-		return exec.CommandContext(ctx, name, args...)
+func (t Toolchain) progress() io.Writer {
+	if t.Progress == nil {
+		return io.Discard
 	}
-	// emsdk_env.sh only exists for sh-like shells, as in build_template.sh.
-	script := `source "$0/emsdk_env.sh" >/dev/null 2>&1 && exec "$@"`
-	return exec.CommandContext(ctx, "bash", append([]string{"-c", script, t.Emsdk, name}, args...)...)
+	return t.Progress
+}
+
+// command returns a command run in Emscripten's environment. When ctx is
+// done, it and every process it started are stopped.
+func (t Toolchain) command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	var cmd *exec.Cmd
+	if t.Emsdk == "" {
+		cmd = proc.Command(ctx, name, args...)
+	} else {
+		// emsdk_env.sh only exists for sh-like shells, as in build_template.sh.
+		script := `source "$0/emsdk_env.sh" >/dev/null 2>&1 && exec "$@"`
+		cmd = proc.Command(ctx, "bash", append([]string{"-c", script, t.Emsdk, name}, args...)...)
+	}
+	cmd.Env = t.environ()
+	return cmd
 }
 
 func (t Toolchain) scons() string {
@@ -82,13 +107,37 @@ type Result struct {
 	Key      Key     `json:"key"`
 	Hash     string  `json:"hash"`
 	Template string  `json:"template"`
+	SHA256   string  `json:"template_sha256"`
 	Cached   bool    `json:"cached"`
 	Seconds  float64 `json:"build_seconds"`
+}
+
+// ManifestName is the file in each cache entry that says what the entry
+// was built from and what it holds.
+const ManifestName = "manifest.json"
+
+// Manifest is a cache entry's manifest. An entry whose manifest is missing,
+// is for another key, or doesn't match the template's size and hash is
+// rebuilt, never used.
+type Manifest struct {
+	Key          Key     `json:"key"`
+	Hash         string  `json:"hash"`
+	Template     string  `json:"template"`
+	SHA256       string  `json:"template_sha256"`
+	Size         int64   `json:"template_size"`
+	BuildSeconds float64 `json:"build_seconds"`
+	Built        string  `json:"built"`
 }
 
 // Build returns the Web release template for a build profile and preset,
 // from cacheDir/templates/<hash> if a previous call built it, or compiled
 // with the toolchain and stored there.
+//
+// Builds may run at once. Builds in the same source tree take turns, since
+// SCons writes its objects and output into the tree; a build that has to
+// wait says so on t.Progress, and gives up when ctx is done. Each build
+// compiles into a folder of its own and moves it into the cache only once
+// it is complete, so the cache only ever holds whole entries.
 func Build(ctx context.Context, t Toolchain, cacheDir string, profile []byte, p Preset) (Result, error) {
 	effective, err := EffectiveProfile(profile, p)
 	if err != nil {
@@ -98,35 +147,62 @@ func Build(ctx context.Context, t Toolchain, cacheDir string, profile []byte, p 
 	if err != nil {
 		return Result{}, err
 	}
+	inputs, err := t.Inputs(ctx)
+	if err != nil {
+		return Result{}, err
+	}
 	flags := Flags(p)
 	key := NewKey(godot, emscripten, effective, flags)
+	key.Inputs = inputs
 	hash := key.Hash()
-	dir := filepath.Join(cacheDir, "templates", hash)
+	templates := filepath.Join(cacheDir, "templates")
+	dir := filepath.Join(templates, hash)
 	r := Result{Key: key, Hash: hash, Template: filepath.Join(dir, TemplateName)}
-	if _, err := os.Stat(r.Template); err == nil {
-		r.Cached = true
+	cached := func() (Result, bool) {
+		m, err := ReadEntry(dir, key)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				_, _ = fmt.Fprintf(t.progress(), "Template: rebuilding the cache entry %s: %v\n", dir, err)
+			}
+			return r, false
+		}
+		r.SHA256, r.Cached = m.SHA256, true
+		return r, true
+	}
+	if r, ok := cached(); ok {
 		return r, nil
 	}
 
-	// Build into a fresh folder and move it into place only once complete,
-	// so an interrupted build never leaves a template in the cache.
-	partial := dir + ".partial"
-	if err := os.RemoveAll(partial); err != nil {
+	unlock, err := lockTree(ctx, t.GodotSrc, t.progress(), "building template "+hash)
+	if err != nil {
 		return Result{}, err
 	}
-	if err := os.MkdirAll(partial, 0o755); err != nil {
+	defer unlock()
+	// Another build may have stored it while this one waited.
+	if r, ok := cached(); ok {
+		return r, nil
+	}
+
+	if err := os.MkdirAll(templates, 0o755); err != nil {
 		return Result{}, err
 	}
-	profilePath, err := filepath.Abs(filepath.Join(partial, "profile.gdbuild"))
+	work, err := os.MkdirTemp(templates, hash+".tmp-")
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() { _ = os.RemoveAll(work) }() // nothing left once installed
+	profilePath, err := filepath.Abs(filepath.Join(work, "profile.gdbuild"))
 	if err != nil {
 		return Result{}, err
 	}
 	if err := os.WriteFile(profilePath, effective, 0o644); err != nil {
 		return Result{}, err
 	}
-	// Never copy a template left over from an earlier build.
+	// Never copy a template, or link one from files, left over from an
+	// earlier build. Objects SCons keeps: it rebuilds those whose inputs
+	// changed, the generated headers that the profile sets included.
 	built := filepath.Join(t.GodotSrc, filepath.FromSlash(TemplateFile))
-	if err := os.Remove(built); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := removeOutputs(built); err != nil {
 		return Result{}, err
 	}
 	jobs := t.Jobs
@@ -138,26 +214,138 @@ func Build(ctx context.Context, t Toolchain, cacheDir string, profile []byte, p 
 	cmd.Stdout, cmd.Stderr = t.Log, t.Log
 	start := time.Now()
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return Result{}, fmt.Errorf("scons stopped in %s, with every compiler it started: %w", t.GodotSrc, context.Cause(ctx))
+		}
 		return Result{}, fmt.Errorf("scons failed in %s: %w", t.GodotSrc, err)
 	}
 	r.Seconds = time.Since(start).Seconds()
-	if err := copyFile(built, filepath.Join(partial, TemplateName)); err != nil {
+	sum, size, err := copyHashed(built, filepath.Join(work, TemplateName))
+	if err != nil {
 		return Result{}, fmt.Errorf("scons succeeded but wrote no template: %w", err)
 	}
-	meta, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
+	r.SHA256 = sum
+	m := Manifest{Key: key, Hash: hash, Template: TemplateName, SHA256: sum, Size: size,
+		BuildSeconds: r.Seconds, Built: time.Now().UTC().Format(time.RFC3339)}
+	if err := writeManifest(work, m); err != nil {
 		return Result{}, err
 	}
-	if err := os.WriteFile(filepath.Join(partial, "key.json"), append(meta, '\n'), 0o644); err != nil {
+	if err := install(work, dir, key); err != nil {
 		return Result{}, err
 	}
-	if err := os.RemoveAll(dir); err != nil {
-		return Result{}, err
-	}
-	if err := os.Rename(partial, dir); err != nil {
+	// Another tree's build may have stored the same key first: use what
+	// the cache holds.
+	if m, err := ReadEntry(dir, key); err == nil {
+		r.SHA256 = m.SHA256
+	} else {
 		return Result{}, err
 	}
 	return r, nil
+}
+
+// ReadEntry reads the cache entry dir for key and checks it: its manifest
+// must be for key, and its template must have the size and SHA-256 the
+// manifest records. The error wraps fs.ErrNotExist if there is no entry.
+func ReadEntry(dir string, key Key) (Manifest, error) {
+	if _, err := os.Stat(dir); err != nil {
+		return Manifest{}, err
+	}
+	var m Manifest
+	data, err := os.ReadFile(filepath.Join(dir, ManifestName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return Manifest{}, errors.New("it has no manifest, so may be partial")
+	}
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return Manifest{}, fmt.Errorf("its manifest is unreadable: %w", err)
+	}
+	if m.Hash != key.Hash() || m.Key.Hash() != key.Hash() {
+		return Manifest{}, errors.New("its manifest is for another key")
+	}
+	if m.Template != TemplateName {
+		return Manifest{}, fmt.Errorf("its manifest names the template %q", m.Template)
+	}
+	sum, size, err := hashFile(filepath.Join(dir, TemplateName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return Manifest{}, errors.New("it has no template")
+	}
+	if err != nil {
+		return Manifest{}, err
+	}
+	if sum != m.SHA256 || size != m.Size {
+		return Manifest{}, fmt.Errorf("its template has SHA-256 %s and %d bytes, but the manifest says %s and %d bytes", sum, size, m.SHA256, m.Size)
+	}
+	return m, nil
+}
+
+func writeManifest(dir string, m Manifest) error {
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, ManifestName), append(data, '\n'), 0o644)
+}
+
+// install moves the complete entry work to dir. If dir already holds a
+// good entry for key, built meanwhile from another source tree, that one
+// stays; one that is not good is replaced.
+func install(work, dir string, key Key) error {
+	err := os.Rename(work, dir)
+	if err == nil {
+		return nil
+	}
+	if _, statErr := os.Stat(dir); statErr != nil {
+		return err
+	}
+	if _, err := ReadEntry(dir, key); err == nil {
+		return nil
+	}
+	// os.Rename refuses to replace a folder, even an empty one.
+	stale := dir + ".stale-" + rand.Text()
+	if err := os.Rename(dir, stale); err != nil {
+		return fmt.Errorf("replacing the unusable cache entry: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(stale) }()
+	return os.Rename(work, dir)
+}
+
+// removeOutputs removes the template SCons writes and the files it is
+// zipped from (the .wasm, .js and others beside it).
+func removeOutputs(built string) error {
+	matches, err := filepath.Glob(strings.TrimSuffix(built, ".zip") + ".*")
+	if err != nil {
+		return err
+	}
+	for _, f := range matches {
+		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyHashed copies src to dst and returns its SHA-256 and size.
+func copyHashed(src, dst string) (string, int64, error) {
+	if err := copyFile(src, dst); err != nil {
+		return "", 0, err
+	}
+	return hashFile(dst)
+}
+
+func hashFile(path string) (string, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
 func copyFile(src, dst string) error {

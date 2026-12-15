@@ -93,7 +93,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&tc.SCons, "scons", envOr("SCONS", "scons"), "the scons command (env SCONS)")
 	flags.IntVar(&tc.Jobs, "j", 0, "compile jobs at once (default: one per CPU)")
 	cache := flags.String("cache", envOr("GDSLIM_CACHE", defaultCache()), "where templates are kept (env GDSLIM_CACHE)")
-	timeout := flags.Duration("timeout", time.Hour, "the longest the whole build may take")
+	timeout := flags.Duration("timeout", time.Hour, "the longest the whole build may take, waiting for\nanother build in the same source tree included")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -112,6 +112,9 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
+	ctx, stop := interruptible(ctx)
+	defer stop()
+	tc.Progress = stderr
 	b := builder{tc: tc, godot: *godot, cache: *cache, official: *official, stderr: stderr}
 	report, err := b.run(ctx, flags.Arg(0), *profile, preset, *exclude, *out)
 	if err != nil {

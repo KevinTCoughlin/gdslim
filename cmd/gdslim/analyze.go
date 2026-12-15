@@ -188,6 +188,8 @@ func neverImported(dir string) bool {
 func importCopy(dir, work, editorPath, version string, stderr io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
+	ctx, stop := interruptible(ctx)
+	defer stop()
 	log, err := os.Create(filepath.Join(work, "godot.log"))
 	if err != nil {
 		return err

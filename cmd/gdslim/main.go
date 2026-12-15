@@ -2,9 +2,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 )
 
 // version is set at release time with -ldflags "-X main.version=...".
@@ -47,4 +50,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "gdslim: unknown command %q\n\n%s", args[0], usage)
 		return 2
 	}
+}
+
+// interruptible returns a context cancelled on Ctrl-C or SIGTERM. The tools
+// gdslim runs are in process groups of their own, which the terminal's
+// Ctrl-C doesn't reach: cancelling the context is what stops them, and
+// every process they started.
+func interruptible(ctx context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 }

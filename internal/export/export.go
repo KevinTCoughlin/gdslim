@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/kevintcoughlin/gdslim/internal/proc"
 )
 
 // Preset is a Web export preset, as the spike's export_presets.web.cfg
@@ -170,14 +172,14 @@ type Editor struct {
 }
 
 func (e Editor) run(ctx context.Context, args ...string) error {
-	cmd := exec.CommandContext(ctx, e.Path, append([]string{"--headless"}, args...)...)
+	cmd := proc.Command(ctx, e.Path, append([]string{"--headless"}, args...)...)
 	cmd.Stdout, cmd.Stderr = e.Log, e.Log
 	return cmd.Run()
 }
 
 // Version returns the editor's --version output.
 func (e Editor) Version(ctx context.Context) (string, error) {
-	out, err := exec.CommandContext(ctx, e.Path, "--headless", "--version").Output()
+	out, err := proc.Command(ctx, e.Path, "--headless", "--version").Output()
 	if err != nil {
 		return "", fmt.Errorf("cannot run the Godot editor %s (%v): pass -godot or set GODOT", e.Path, err)
 	}

@@ -84,11 +84,28 @@ A preset whose verification fails is refused, not shipped.
 
 ### Template cache
 
-A compiled template depends only on the Godot version, the Emscripten version,
-the build profile and the build flags. The hash of those four is its cache
-key. Similar games produce similar profiles, so most hosted jobs should skip
-compiling. The cache holds engine binaries built from Godot's own source,
-never project files.
+A compiled template depends on the Godot source (its version, and the
+commit and local changes of a git checkout), the Emscripten version, the
+build profile, the build flags, the source tree's `custom.py`, and the
+environment SCons and the compiler read (`SCONSFLAGS` and the option files
+and module folders it names, `BUILD_NAME`, `GODOT_VERSION_STATUS`, `EM_*`,
+`EMCC_*`, the C include paths). The hash of those is its cache key. Similar
+games produce similar profiles, so most hosted jobs should skip compiling.
+The cache holds engine binaries built from Godot's own source, never project
+files.
+
+Builds may run at once, so:
+
+- SCons writes objects, generated headers and the template into the source
+  tree, so a build holds a lock on the tree (`.gdslim.lock`) for as long as
+  SCons runs there. A second build in that tree waits, says so, and gives up
+  at its timeout. Builds in different trees run in parallel.
+- A build compiles into a folder of its own and renames it into the cache
+  only once it is complete.
+- Each entry has a manifest: its key and the template's size and SHA-256. An
+  entry whose manifest or template doesn't match is rebuilt, never used.
+- Stopping a build (its timeout, Ctrl-C) stops SCons and every compiler it
+  started: they run in a process group of their own, which gdslim stops.
 
 ## serve: the hosted interface
 

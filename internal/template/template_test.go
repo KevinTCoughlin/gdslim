@@ -4,14 +4,23 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/kevintcoughlin/gdslim/internal/analyze"
+	"github.com/kevintcoughlin/gdslim/internal/proc"
 )
 
 const profile = `{
@@ -150,9 +159,24 @@ func TestEditorMatches(t *testing.T) {
 	}
 }
 
+// fakeScons records its arguments in $FAKE_LOG and writes a template.
+const fakeScons = `#!/bin/sh
+[ "$1" = --version ] && exit 0
+echo "$@" >>"$FAKE_LOG"
+mkdir -p bin && echo template >` + TemplateFile + `
+`
+
 // fakeToolchain is a Godot source tree and an emsdk whose emcc and scons are
-// shell scripts: scons records its arguments and writes a template.
+// shell scripts: scons records its arguments in the returned file and
+// writes a template.
 func fakeToolchain(t *testing.T) (Toolchain, string) {
+	t.Helper()
+	return fakeToolchainWith(t, fakeScons)
+}
+
+// fakeToolchainWith is fakeToolchain with the given scons script. The
+// script finds the log in $FAKE_LOG and a scratch folder in $FAKE_DIR.
+func fakeToolchainWith(t *testing.T, scons string) (Toolchain, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake tools are shell scripts")
@@ -166,7 +190,7 @@ func fakeToolchain(t *testing.T) (Toolchain, string) {
 		filepath.Join(src, "version.py"):       "major = 4\nminor = 8\npatch = 0\nstatus = \"stable\"\n",
 		filepath.Join(emsdk, "emsdk_env.sh"):   "export PATH=\"" + bin + ":$PATH\"\n",
 		filepath.Join(bin, "emcc"):             "#!/bin/sh\necho 'emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.12 (abc)'\n",
-		filepath.Join(bin, "fake-scons"):       "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho \"$@\" >>" + args + "\nmkdir -p bin && echo template >" + TemplateFile + "\n",
+		filepath.Join(bin, "fake-scons"):       scons,
 		filepath.Join(root, "profile.gdbuild"): profile,
 	}
 	for name, text := range files {
@@ -177,7 +201,21 @@ func fakeToolchain(t *testing.T) (Toolchain, string) {
 			t.Fatal(err)
 		}
 	}
-	return Toolchain{GodotSrc: src, Emsdk: emsdk, SCons: "fake-scons", Jobs: 3, Log: &bytes.Buffer{}}, args
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + root, "FAKE_LOG=" + args, "FAKE_DIR=" + root}
+	return Toolchain{GodotSrc: src, Emsdk: emsdk, SCons: "fake-scons", Jobs: 3, Env: env, Log: &bytes.Buffer{}}, args
+}
+
+// sconsRuns returns how many times the fake scons built.
+func sconsRuns(t *testing.T, args string) int {
+	t.Helper()
+	logged, err := os.ReadFile(args)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(logged), "\n")
 }
 
 func TestTemplateBuildsOnceThenCaches(t *testing.T) {
@@ -189,34 +227,382 @@ func TestTemplateBuildsOnceThenCaches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, tc.Log)
 	}
-	if r.Cached || r.Key.Godot != "4.8.stable" || r.Key.Emscripten != "6.0.12" {
+	if r.Cached || r.Key.Godot != "4.8.stable" || r.Key.Emscripten != "6.0.12" || len(r.SHA256) != 64 {
 		t.Errorf("first build = %+v", r)
 	}
 	if data, err := os.ReadFile(r.Template); err != nil || string(data) != "template\n" {
 		t.Errorf("template = %q, %v", data, err)
 	}
-	if _, err := os.Stat(filepath.Join(cache, "templates", r.Hash, "key.json")); err != nil {
-		t.Error(err)
+	m, err := ReadEntry(filepath.Join(cache, "templates", r.Hash), r.Key)
+	if err != nil || m.SHA256 != r.SHA256 || m.Size != int64(len("template\n")) {
+		t.Errorf("manifest = %+v, %v", m, err)
 	}
 	logged, _ := os.ReadFile(args)
-	profilePath := filepath.Join(cache, "templates", r.Hash+".partial", "profile.gdbuild")
-	if want := "platform=web target=template_release threads=no production=yes lto=full optimize=size_extra build_profile=" +
-		profilePath + " -j3\n"; string(logged) != want {
+	want := regexp.MustCompile("^platform=web target=template_release threads=no production=yes lto=full optimize=size_extra build_profile=" +
+		regexp.QuoteMeta(filepath.Join(cache, "templates", r.Hash)) + `\.tmp-\d+/profile\.gdbuild -j3\n$`)
+	if !want.Match(logged) {
 		t.Errorf("scons ran with\n%s\nwant\n%s", logged, want)
+	}
+	// Only the entry is left: no work folders.
+	if entries, _ := os.ReadDir(filepath.Join(cache, "templates")); len(entries) != 1 {
+		t.Errorf("cache holds %d entries", len(entries))
 	}
 
 	again, err := Build(ctx, tc, cache, []byte(profile), Presets["safe"])
-	if err != nil || !again.Cached || again.Template != r.Template {
+	if err != nil || !again.Cached || again.Template != r.Template || again.SHA256 != r.SHA256 {
 		t.Errorf("second call = %+v, %v", again, err)
 	}
-	if logged, _ := os.ReadFile(args); strings.Count(string(logged), "\n") != 1 {
-		t.Errorf("scons ran again: %s", logged)
+	if n := sconsRuns(t, args); n != 1 {
+		t.Errorf("scons ran %d times", n)
 	}
 
 	// Another preset is another template.
 	small, err := Build(ctx, tc, cache, []byte(profile), Presets["smallest"])
 	if err != nil || small.Cached || small.Hash == r.Hash {
 		t.Errorf("smallest = %+v, %v", small, err)
+	}
+}
+
+// exclusiveScons fails if another scons is running in the same tree, then
+// sleeps so builds overlap if nothing stops them, and writes the profile it
+// was given as the template, as a real build's output depends on it.
+const exclusiveScons = `#!/bin/sh
+[ "$1" = --version ] && exit 0
+mkdir running || { echo overlap >>"$FAKE_DIR/overlaps"; exit 3; }
+echo "$@" >>"$FAKE_LOG"
+for a; do case "$a" in build_profile=*) p=${a#build_profile=} ;; esac; done
+sleep 0.3
+mkdir -p bin && cat "$p" >` + TemplateFile + `
+rmdir running
+`
+
+// buildAll runs Build for each preset at once, each with its own log.
+func buildAll(t *testing.T, tcs []Toolchain, cache string, presets []Preset) ([]Result, []error) {
+	t.Helper()
+	results := make([]Result, len(presets))
+	errs := make([]error, len(presets))
+	var wg sync.WaitGroup
+	for i, p := range presets {
+		tc := tcs[i%len(tcs)]
+		tc.Log, tc.Progress = &bytes.Buffer{}, &bytes.Buffer{}
+		wg.Go(func() { results[i], errs[i] = Build(context.Background(), tc, cache, []byte(profile), p) })
+	}
+	wg.Wait()
+	return results, errs
+}
+
+func TestConcurrentBuildsOfOneKeyBuildOnce(t *testing.T) {
+	tc, args := fakeToolchainWith(t, exclusiveScons)
+	cache := t.TempDir()
+	safe := Presets["safe"]
+	results, errs := buildAll(t, []Toolchain{tc}, cache, []Preset{safe, safe, safe, safe})
+	built := 0
+	for i, r := range results {
+		if errs[i] != nil {
+			t.Fatalf("build %d: %v", i, errs[i])
+		}
+		if !r.Cached {
+			built++
+		}
+		if r.SHA256 != results[0].SHA256 || r.Template != results[0].Template {
+			t.Errorf("build %d = %+v, build 0 = %+v", i, r, results[0])
+		}
+	}
+	if n := sconsRuns(t, args); n != 1 || built != 1 {
+		t.Errorf("scons ran %d times, %d results built", n, built)
+	}
+	if _, err := ReadEntry(filepath.Dir(results[0].Template), results[0].Key); err != nil {
+		t.Error(err)
+	}
+	noOverlaps(t, tc)
+}
+
+func TestConcurrentBuildsOfOtherKeysTakeTurns(t *testing.T) {
+	tc, args := fakeToolchainWith(t, exclusiveScons)
+	cache := t.TempDir()
+	results, errs := buildAll(t, []Toolchain{tc}, cache, []Preset{Presets["safe"], Presets["smallest"]})
+	for i, r := range results {
+		if errs[i] != nil {
+			t.Fatalf("build %d: %v", i, errs[i])
+		}
+		// Each cached template is the one built from its own profile.
+		want, err := EffectiveProfile([]byte(profile), []Preset{Presets["safe"], Presets["smallest"]}[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(r.Template); !bytes.Equal(got, want) {
+			t.Errorf("build %d cached the template of another profile:\n%s\nwant\n%s", i, got, want)
+		}
+	}
+	if results[0].SHA256 == results[1].SHA256 {
+		t.Error("both presets have the same template")
+	}
+	if n := sconsRuns(t, args); n != 2 {
+		t.Errorf("scons ran %d times", n)
+	}
+	noOverlaps(t, tc)
+}
+
+func TestConcurrentBuildsInTwoTreesShareOneEntry(t *testing.T) {
+	a, _ := fakeToolchainWith(t, exclusiveScons)
+	b, _ := fakeToolchainWith(t, exclusiveScons)
+	cache := t.TempDir()
+	safe := Presets["safe"]
+	results, errs := buildAll(t, []Toolchain{a, b}, cache, []Preset{safe, safe})
+	for i := range results {
+		if errs[i] != nil {
+			t.Fatalf("build %d: %v", i, errs[i])
+		}
+	}
+	if results[0].Hash != results[1].Hash {
+		t.Fatalf("two clean trees at one version have other keys: %v, %v", results[0].Key, results[1].Key)
+	}
+	m, err := ReadEntry(filepath.Dir(results[0].Template), results[0].Key)
+	if err != nil || results[0].SHA256 != m.SHA256 || results[1].SHA256 != m.SHA256 {
+		t.Errorf("results %s, %s; entry %+v, %v", results[0].SHA256, results[1].SHA256, m, err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(cache, "templates")); len(entries) != 1 {
+		t.Errorf("cache holds %d entries", len(entries))
+	}
+}
+
+func noOverlaps(t *testing.T, tc Toolchain) {
+	t.Helper()
+	if data, err := os.ReadFile(filepath.Join(filepath.Dir(tc.GodotSrc), "overlaps")); err == nil {
+		t.Errorf("scons ran twice at once in one tree: %s", data)
+	}
+}
+
+func TestWaitingForTheTreeHonoursTheTimeout(t *testing.T) {
+	tc, args := fakeToolchain(t)
+	progress := &bytes.Buffer{}
+	tc.Progress = progress
+	unlock, err := lockTree(context.Background(), tc.GodotSrc, io.Discard, "a test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_, err = Build(ctx, tc, t.TempDir(), []byte(profile), Presets["safe"])
+	if err == nil || !strings.Contains(err.Error(), "gave up waiting for another build") || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v", err)
+	}
+	if want := fmt.Sprintf("waiting for another build in %s to finish (pid %d since ", tc.GodotSrc, os.Getpid()); !strings.Contains(progress.String(), want) ||
+		!strings.Contains(progress.String(), "a test)") {
+		t.Errorf("progress = %q, want it to contain %q", progress, want)
+	}
+	if n := sconsRuns(t, args); n != 0 {
+		t.Errorf("scons ran %d times while the tree was locked", n)
+	}
+
+	// Once the tree is free, a waiting build goes ahead.
+	time.AfterFunc(300*time.Millisecond, unlock)
+	if _, err := Build(context.Background(), tc, t.TempDir(), []byte(profile), Presets["safe"]); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(progress.String(), "is free") {
+		t.Errorf("progress = %q", progress)
+	}
+}
+
+func TestStoppedBuildStopsItsCompilers(t *testing.T) {
+	old := proc.Grace
+	proc.Grace = 200 * time.Millisecond
+	t.Cleanup(func() { proc.Grace = old })
+	// scons starts a "compiler" that would write into the tree after the
+	// build is stopped, then waits.
+	tc, _ := fakeToolchainWith(t, `#!/bin/sh
+[ "$1" = --version ] && exit 0
+(sleep 1; echo late >late.o) &
+touch started
+wait
+`)
+	cache := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	_, err := Build(ctx, tc, cache, []byte(profile), Presets["safe"])
+	if err == nil || !strings.Contains(err.Error(), "every compiler it started") || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tc.GodotSrc, "started")); err != nil {
+		t.Fatal("scons never started")
+	}
+	time.Sleep(1200 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(tc.GodotSrc, "late.o")); err == nil {
+		t.Error("a compiler outlived the stopped build and wrote into the source tree")
+	}
+	// Nothing was cached, no work folder is left, and the tree is free.
+	if entries, _ := os.ReadDir(filepath.Join(cache, "templates")); len(entries) != 0 {
+		t.Errorf("cache holds %d entries after a stopped build", len(entries))
+	}
+	tc.SCons = filepath.Join(tc.Emsdk, "bin", "good-scons")
+	if err := os.WriteFile(tc.SCons, []byte(fakeScons), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Build(context.Background(), tc, cache, []byte(profile), Presets["safe"]); err != nil {
+		t.Errorf("build after the stopped one: %v", err)
+	}
+}
+
+func TestUnusableEntryIsRebuilt(t *testing.T) {
+	tests := map[string]func(t *testing.T, dir string){
+		"no manifest": func(t *testing.T, dir string) { must(t, os.Remove(filepath.Join(dir, ManifestName))) },
+		"garbled manifest": func(t *testing.T, dir string) {
+			must(t, os.WriteFile(filepath.Join(dir, ManifestName), []byte("{\"key\":"), 0o644))
+		},
+		"manifest for another key": func(t *testing.T, dir string) {
+			editManifest(t, dir, func(m *Manifest) { m.Key.Flags = append(m.Key.Flags, "lto=none") })
+		},
+		"wrong hash in the manifest": func(t *testing.T, dir string) {
+			editManifest(t, dir, func(m *Manifest) { m.SHA256 = strings.Repeat("0", 64) })
+		},
+		"truncated template": func(t *testing.T, dir string) { must(t, os.Truncate(filepath.Join(dir, TemplateName), 3)) },
+		"no template":        func(t *testing.T, dir string) { must(t, os.Remove(filepath.Join(dir, TemplateName))) },
+		"changed template": func(t *testing.T, dir string) {
+			must(t, os.WriteFile(filepath.Join(dir, TemplateName), []byte("tampered\n"), 0o644))
+		},
+	}
+	for name, spoil := range tests {
+		t.Run(name, func(t *testing.T) {
+			tc, args := fakeToolchain(t)
+			progress := &bytes.Buffer{}
+			tc.Progress = progress
+			cache := t.TempDir()
+			first, err := Build(context.Background(), tc, cache, []byte(profile), Presets["safe"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			spoil(t, filepath.Dir(first.Template))
+			if _, err := ReadEntry(filepath.Dir(first.Template), first.Key); err == nil {
+				t.Fatal("ReadEntry accepts the spoilt entry")
+			}
+			again, err := Build(context.Background(), tc, cache, []byte(profile), Presets["safe"])
+			if err != nil || again.Cached || again.SHA256 != first.SHA256 {
+				t.Errorf("after spoiling: %+v, %v", again, err)
+			}
+			if n := sconsRuns(t, args); n != 2 {
+				t.Errorf("scons ran %d times", n)
+			}
+			if !strings.Contains(progress.String(), "rebuilding the cache entry") {
+				t.Errorf("progress = %q", progress)
+			}
+			if _, err := ReadEntry(filepath.Dir(again.Template), again.Key); err != nil {
+				t.Errorf("rebuilt entry: %v", err)
+			}
+			if entries, _ := os.ReadDir(filepath.Join(cache, "templates")); len(entries) != 1 {
+				t.Errorf("cache holds %d entries", len(entries))
+			}
+		})
+	}
+}
+
+func editManifest(t *testing.T, dir string, edit func(*Manifest)) {
+	t.Helper()
+	path := filepath.Join(dir, ManifestName)
+	data, err := os.ReadFile(path)
+	must(t, err)
+	var m Manifest
+	must(t, json.Unmarshal(data, &m))
+	edit(&m)
+	must(t, writeManifest(dir, m))
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKeyCoversTheEnvironmentAndTree(t *testing.T) {
+	base, _ := fakeToolchain(t)
+	ctx := context.Background()
+	hash := func(tc Toolchain) string {
+		t.Helper()
+		in, err := tc.Inputs(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := NewKey("4.8.stable", "6.0.12", []byte(profile), Flags(Presets["safe"]))
+		k.Inputs = in
+		return k.Hash()
+	}
+	withEnv := func(kv ...string) Toolchain {
+		tc := base
+		tc.Env = append(slices.Clone(base.Env), kv...)
+		return tc
+	}
+	want := hash(base)
+	if got := hash(withEnv("UNRELATED=1", "TERM=xterm")); got != want {
+		t.Error("an unrelated variable changes the key")
+	}
+	for _, kv := range []string{"SCONSFLAGS=lto=thin", "EMCC_CFLAGS=-O0", "EM_LLVM_ROOT=/opt/llvm", "BUILD_NAME=mine",
+		"GODOT_VERSION_STATUS=rc1", "CPATH=/usr/include"} {
+		if hash(withEnv(kv)) == want {
+			t.Errorf("%s keeps the key", kv)
+		}
+	}
+
+	// custom.py, and the option file and module folders SCONSFLAGS names.
+	custom := filepath.Join(base.GodotSrc, "custom.py")
+	must(t, os.WriteFile(custom, []byte("lto = \"thin\"\n"), 0o644))
+	withCustom := hash(base)
+	if withCustom == want {
+		t.Error("custom.py keeps the key")
+	}
+	must(t, os.WriteFile(custom, []byte("lto = \"none\"\n"), 0o644))
+	if hash(base) == withCustom {
+		t.Error("editing custom.py keeps the key")
+	}
+	must(t, os.Remove(custom))
+
+	opts := filepath.Join(t.TempDir(), "opts")
+	must(t, os.WriteFile(opts+".py", []byte("optimize = \"speed\"\n"), 0o644))
+	modules := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(modules, "SCsub"), []byte("a"), 0o644))
+	named := withEnv("SCONSFLAGS=profile=" + opts + " custom_modules=" + modules)
+	before := hash(named)
+	must(t, os.WriteFile(opts+".py", []byte("optimize = \"size\"\n"), 0o644))
+	afterProfile := hash(named)
+	must(t, os.WriteFile(filepath.Join(modules, "SCsub"), []byte("b"), 0o644))
+	if afterProfile == before || hash(named) == afterProfile {
+		t.Error("editing the profile or a custom module that SCONSFLAGS names keeps the key")
+	}
+
+	// A git checkout: its commit and local changes, but not gdslim's lock.
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	gitIn := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", base.GodotSrc, "-c", "user.name=t", "-c", "user.email=t@t",
+			"-c", "commit.gpgsign=false"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	must(t, os.WriteFile(filepath.Join(base.GodotSrc, ".gitignore"), []byte("bin/\n/custom.py\n"), 0o644))
+	gitIn("init", "-q")
+	gitIn("add", ".")
+	gitIn("commit", "-q", "-m", "4.8")
+	clean := hash(base)
+	if clean == want {
+		t.Error("the commit is not in the key")
+	}
+	unlock, err := lockTree(ctx, base.GodotSrc, io.Discard, "a test")
+	must(t, err)
+	must(t, os.MkdirAll(filepath.Join(base.GodotSrc, "bin"), 0o755))
+	must(t, os.WriteFile(filepath.Join(base.GodotSrc, "bin", "old.zip"), []byte("x"), 0o644))
+	if hash(base) != clean {
+		t.Error("the lock or ignored build output changes the key")
+	}
+	unlock()
+	must(t, os.WriteFile(filepath.Join(base.GodotSrc, "version.py"), []byte("major = 4\nminor = 8\npatch = 0\nstatus = \"stable\"\n# patched\n"), 0o644))
+	patched := hash(base)
+	must(t, os.WriteFile(filepath.Join(base.GodotSrc, "new.cpp"), []byte("int x;"), 0o644))
+	added := hash(base)
+	if patched == clean || added == patched {
+		t.Error("a local patch or a new source file keeps the key")
 	}
 }
 
