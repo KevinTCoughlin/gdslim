@@ -1,0 +1,69 @@
+# screen-space-shaders at 960x640: pick effects from the Effect menu (an
+# OptionButton's PopupMenu, driven with the arrow keys and Enter) and a
+# picture from the Picture menu, so the blur, whirl, mirage and old-film
+# shaders each draw over a photo. Mirage and old film move with TIME, the
+# game's own clock (60 frames a second), so every load draws the same frame.
+# A menu opens with no item focused: the n-th ArrowDown focuses item n.
+wait 500
+screenshot burano
+# Effect menu: 1 Disabled, 2 Vignette, 3 Blur, 4 Pixelize, 5 Whirl, 6 Sepia,
+# 7 Negative, 8 Contrasted, 9 Normalized, 10 BCS, 11 Mirage, 12 OldFilm.
+click 247 22
+wait 200
+screenshot effect-menu
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key Enter
+wait 300
+screenshot blur
+click 247 22
+wait 200
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key Enter
+wait 300
+screenshot whirl
+click 247 22
+wait 200
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key Enter
+wait 500
+screenshot mirage
+click 247 22
+wait 200
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key Enter
+# Picture menu: 1 Burano, 2 Roby, 3 Mountains, 4 Forest.
+click 95 22
+wait 200
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key Enter
+wait 500
+screenshot old-film-mountains
