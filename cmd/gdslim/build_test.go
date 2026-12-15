@@ -48,7 +48,7 @@ esac
 		}
 	}
 	return []string{
-		"-godot", filepath.Join(root, "godot"), "-godot-src", filepath.Join(root, "godot-src"),
+		"-editor", filepath.Join(root, "godot"), "-godot-src", filepath.Join(root, "godot-src"),
 		"-emsdk", filepath.Join(root, "emsdk"), "-scons", "scons",
 		"-official-template", filepath.Join(root, "official.zip"), "-cache", filepath.Join(root, "cache"),
 	}
@@ -393,5 +393,83 @@ func TestBuildRefusesThreads(t *testing.T) {
 		if code := run(append(append([]string{"build"}, fakeTools(t, "4.8.stable.official")...), "-export-preset", "none", "-o", out, dir), &bytes.Buffer{}, &stderr); code != 0 {
 			t.Errorf("%s with -export-preset none: %s", option, stderr.String())
 		}
+	}
+}
+
+// TestBuildGodotOverride builds a project whose project.godot names an
+// older Godot than the editor's: refused with a message that suggests
+// -godot, then built with -godot, without a separate analyze, as
+// gdslim analyze -godot would have analyzed it.
+func TestBuildGodotOverride(t *testing.T) {
+	files := maps.Clone(smallProject)
+	files["project.godot"] = strings.Replace(files["project.godot"], `"4.8"`, `"4.7"`, 1)
+	dir := writeProject(t, files)
+	tools := fakeTools(t, "4.8.stable.official.6b1d9928d")
+
+	out := filepath.Join(t.TempDir(), "web")
+	var stdout, stderr bytes.Buffer
+	if code := run(append(append([]string{"build"}, tools...), "-o", out, dir), &stdout, &stderr); code != 1 ||
+		!strings.Contains(stderr.String(), "project.godot names Godot 4.7: pass -godot 4.8 to build it as a 4.8 project") {
+		t.Fatalf("without -godot: exit %d: %s", code, stderr.String())
+	}
+
+	profile := filepath.Join(t.TempDir(), "p.gdbuild")
+	if code := run([]string{"analyze", "-godot", "4.8", "-exclude", "tests/*", "-o", profile, dir}, &bytes.Buffer{}, &bytes.Buffer{}); code != 0 {
+		t.Fatal("analyze failed")
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run(append(append([]string{"build"}, tools...), "-godot", "4.8", "-exclude", "tests/*", "-o", out, dir), &stdout, &stderr); code != 0 {
+		t.Fatalf("with -godot: exit %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "project.godot names Godot 4.7; building it as a Godot 4.8 project (-godot)") {
+		t.Errorf("stderr: %s", stderr.String())
+	}
+	var r buildReport
+	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.ProjectGodot != "4.7" || r.GodotOverride != "4.8" || r.Analysis == "" {
+		t.Errorf("report = %+v", r)
+	}
+	saved, err := os.ReadFile(filepath.Join(out, buildFile))
+	if err != nil || !strings.Contains(string(saved), `"project_godot": "4.7"`) || !strings.Contains(string(saved), `"godot_override": "4.8"`) {
+		t.Errorf("build.json (%v):\n%s", err, saved)
+	}
+	var a report
+	data, _ := os.ReadFile(r.Analysis)
+	if err := json.Unmarshal(data, &a); err != nil || a.GodotVersion != "4.8" {
+		t.Errorf("analysis %v: %s", err, data)
+	}
+	want, _ := os.ReadFile(profile)
+	if got, err := os.ReadFile(r.Profile); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("build's profile differs from analyze -godot 4.8's:\n%s\nwant\n%s", got, want)
+	}
+
+	// -godot must match the editor, as the project's version must.
+	files["project.godot"] = "config_version=5\n"
+	noVersion := writeProject(t, files)
+	tests := []struct {
+		name string
+		args []string
+		code int
+		want string
+	}{
+		{"no version, no -godot", append(append([]string{"build"}, tools...), "-o", out, noVersion), 1, "config/features in project.godot; pass -godot"},
+		{"no version, -godot", append(append([]string{"build"}, tools...), "-godot", "4.8", "-o", out, noVersion), 0, "names no Godot version; building it as a Godot 4.8"},
+		{"no data", append(append([]string{"build"}, tools...), "-godot", "3.6", dir), 2, "-godot 3.6: no data for Godot 3.6 (have 4.8)"},
+		{"an editor and -editor", append(append([]string{"build"}, tools...), "-godot", tools[1], dir), 2, "-godot takes the Godot version, such as 4.8; the editor is -editor"},
+		// -godot named the editor before: taken as one, with a note.
+		{"an editor", append(append([]string{"build"}, tools[2:]...), "-godot", tools[1], "-profile", profile, "-o", out, dir), 0, "pass the editor with -editor (taking " + tools[1] + " as the editor)"},
+		{"analyze, an editor", []string{"analyze", "-godot", "godot", dir}, 2, "pass the editor with -editor"},
+		{"other editor", append(append([]string{"build"}, fakeTools(t, "4.7.2.stable.fedora")...), "-godot", "4.8", "-profile", profile, "-o", out, dir), 1, "use the same version for both"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			if code := run(tt.args, &bytes.Buffer{}, &stderr); code != tt.code || !strings.Contains(stderr.String(), tt.want) {
+				t.Errorf("exit %d, want %d; stderr %q, want %q", code, tt.code, stderr.String(), tt.want)
+			}
+		})
 	}
 }

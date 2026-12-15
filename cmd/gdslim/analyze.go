@@ -10,12 +10,14 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/kevintcoughlin/gdslim/internal/analyze"
 	"github.com/kevintcoughlin/gdslim/internal/export"
+	"github.com/kevintcoughlin/gdslim/internal/godotdata"
 	"github.com/kevintcoughlin/gdslim/internal/template"
 )
 
@@ -47,6 +49,42 @@ left out of the scan too.
 
 Flags:
 `
+
+// godotVersionUsage is -godot's usage, the same in analyze and build.
+const godotVersionUsage = "the Godot version to analyze the project as, such as 4.8, when project.godot\n" +
+	"names another or none (default: from project.godot)"
+
+// versionLike matches a Godot version as -godot takes it, such as 4.8.
+var versionLike = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+
+// checkGodotFlag checks -godot: empty, or a Godot version gdslim has data
+// for. gdslim build's -godot named the editor before it took the version,
+// so a value that is no version says where the editor goes now.
+func checkGodotFlag(v string) error {
+	if v == "" || slices.Contains(godotdata.Versions(), v) {
+		return nil
+	}
+	if !versionLike.MatchString(v) {
+		return fmt.Errorf("-godot %q: -godot takes the Godot version, such as 4.8; pass the editor with -editor", v)
+	}
+	return fmt.Errorf("-godot %s: no data for Godot %s (have %s)", v, v, strings.Join(godotdata.Versions(), ", "))
+}
+
+// suggestGodotFlag suggests -godot for a project made with another Godot
+// version than the editor's, editorVersion (such as 4.8.stable), when
+// gdslim has data for the editor's version: the editor upgrades the
+// project when it imports the copy. It returns "" or a clause ending ", or ".
+func suggestGodotFlag(editorVersion string) string {
+	fields := strings.SplitN(editorVersion, ".", 3)
+	if len(fields) < 2 {
+		return ""
+	}
+	v := fields[0] + "." + fields[1]
+	if !slices.Contains(godotdata.Versions(), v) {
+		return ""
+	}
+	return fmt.Sprintf("pass -godot %s to build it as a %s project (the editor upgrades it when it imports the copy), or ", v, v)
+}
 
 // repeated collects a flag given more than once.
 type repeated []string
@@ -106,7 +144,7 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 	var excludes repeated
 	flags.Var(&excludes, "exclude", excludeUsage)
 	presetName := flags.String("export-preset", "", exportPresetUsage)
-	version := flags.String("godot", "", "the Godot version, such as 4.8 (default: from project.godot)")
+	version := flags.String("godot", "", godotVersionUsage)
 	out := flags.String("o", "gdslim.gdbuild", "where to write the build profile")
 	editor := flags.String("editor", os.Getenv("GODOT"), "the Godot editor, at the project's version, to import a never-imported project with, on a copy (env GODOT)")
 	if err := flags.Parse(args); err != nil {
@@ -119,6 +157,10 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 	extra, err := analyze.ParseExcludes(excludes...)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim analyze: -exclude: %v\n", err)
+		return 2
+	}
+	if err := checkGodotFlag(*version); err != nil {
+		_, _ = fmt.Fprintf(stderr, "gdslim analyze: %v\n", err)
 		return 2
 	}
 	if err := analyzeProject(flags.Arg(0), *version, *editor, *presetName, extra, *out, stdout, stderr); err != nil {

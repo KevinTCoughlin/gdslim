@@ -40,6 +40,12 @@ sizes attribute the official-to-baseline part to the toolchain and flags,
 and the baseline-to-slim part to the profile (engine files) and to -exclude
 (the .pck).
 
+The editor (-editor) and the source tree must be at the project's Godot
+version, from config/features in project.godot. -godot overrides it, as in
+gdslim analyze: a project saved by Godot 4.7 builds with a 4.8 editor and
+-godot 4.8 (the editor upgrades the copy when it imports it); build.json
+records both versions.
+
 Both exports use the project's own Web export preset (its HTML shell, head
 include, canvas resize policy, PWA, VRAM compression and exclude filter),
 with encryption off; without one, gdslim's stock preset. A preset with
@@ -63,7 +69,13 @@ type buildReport struct {
 	Preset     string `json:"preset"`
 	Godot      string `json:"godot"`
 	Emscripten string `json:"emscripten"`
-	Profile    string `json:"profile"`
+	// ProjectGodot is the Godot version project.godot names in
+	// config/features; empty if it names none.
+	ProjectGodot string `json:"project_godot,omitempty"`
+	// GodotOverride is -godot: the Godot version the project was analyzed
+	// as, and the editor checked against, instead of ProjectGodot.
+	GodotOverride string `json:"godot_override,omitempty"`
+	Profile       string `json:"profile"`
 	// Analysis is the analyze report, when build analyzed the project
 	// itself (no -profile).
 	Analysis string `json:"analysis,omitempty"`
@@ -139,7 +151,8 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	flags.Var(&excludes, "exclude", excludeUsage+";\nthe slim export and the analysis leave them out, the official export doesn't")
 	exportPreset := flags.String("export-preset", "", exportPresetUsage)
 	out := flags.String("o", "gdslim-web", "the output folder")
-	godot := flags.String("godot", envOr("GODOT", "godot"), "the Godot editor (env GODOT)")
+	version := flags.String("godot", "", godotVersionUsage)
+	godot := flags.String("editor", envOr("GODOT", "godot"), "the Godot editor (env GODOT)")
 	official := flags.String("official-template", "", "the official web_nothreads_release.zip\n(default: the one installed for the editor's version)")
 	tc := template.Toolchain{}
 	flags.StringVar(&tc.GodotSrc, "godot-src", os.Getenv("GODOT_SRC"), "the Godot source tree at the editor's version (env GODOT_SRC)")
@@ -169,13 +182,29 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "gdslim build: -exclude: %v\n", err)
 		return 2
 	}
+	if *version != "" && !versionLike.MatchString(*version) {
+		// -godot named the editor before it took the version, as -editor
+		// does now: scripts that pass it so still work, for now.
+		editorSet := false
+		flags.Visit(func(f *flag.Flag) { editorSet = editorSet || f.Name == "editor" })
+		if editorSet {
+			_, _ = fmt.Fprintf(stderr, "gdslim build: -godot %q: -godot takes the Godot version, such as 4.8; the editor is -editor\n", *version)
+			return 2
+		}
+		_, _ = fmt.Fprintf(stderr, "Note: -godot takes the Godot version now, such as 4.8; pass the editor with -editor (taking %s as the editor)\n", *version)
+		*godot, *version = *version, ""
+	}
+	if err := checkGodotFlag(*version); err != nil {
+		_, _ = fmt.Fprintf(stderr, "gdslim build: %v\n", err)
+		return 2
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	ctx, stop := interruptible(ctx)
 	defer stop()
 	tc.Progress = stderr
 	b := builder{tc: tc, godot: *godot, cache: *cache, official: *official, stderr: stderr}
-	report, err := b.run(ctx, flags.Arg(0), *profile, *exportPreset, preset, extra, *out)
+	report, err := b.run(ctx, flags.Arg(0), *version, *profile, *exportPreset, preset, extra, *out)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim build: %v\n", err)
 		return 1
@@ -197,7 +226,7 @@ type builder struct {
 	stderr   io.Writer
 }
 
-func (b builder) run(ctx context.Context, project, profilePath, presetName string, preset template.Preset, extra analyze.Excludes, out string) (buildReport, error) {
+func (b builder) run(ctx context.Context, project, override, profilePath, presetName string, preset template.Preset, extra analyze.Excludes, out string) (buildReport, error) {
 	projectGodot, err := os.ReadFile(filepath.Join(project, "project.godot"))
 	if err != nil {
 		return buildReport{}, fmt.Errorf("%s: no project.godot, so not a Godot project", project)
@@ -216,16 +245,27 @@ func (b builder) run(ctx context.Context, project, profilePath, presetName strin
 	}
 	excluded := exportExcludes(webPreset, extra)
 	var profile []byte
-	var version string
 	if profilePath != "" {
 		if profile, err = os.ReadFile(profilePath); err != nil {
 			return buildReport{}, fmt.Errorf("%v: pass the profile gdslim analyze wrote, or leave out -profile to analyze the project", err)
 		}
-	} else {
-		var ok bool
-		if version, ok = analyze.ProjectVersion(projectGodot); !ok {
-			return buildReport{}, errors.New("cannot read the Godot version from config/features in project.godot: run gdslim analyze -godot <version> and pass its profile with -profile")
+	}
+	// The version the project is analyzed as and the editor is checked
+	// against: -godot, else project.godot's. With -profile and no -godot,
+	// the profile already says what to build, so neither is needed.
+	projectVersion, _ := analyze.ProjectVersion(projectGodot)
+	version := override
+	if version == "" && profilePath == "" {
+		if version = projectVersion; version == "" {
+			return buildReport{}, errors.New("cannot read the Godot version from config/features in project.godot; pass -godot")
 		}
+	}
+	if override != "" && override != projectVersion {
+		names := "names no Godot version"
+		if projectVersion != "" {
+			names = "names Godot " + projectVersion
+		}
+		_, _ = fmt.Fprintf(b.stderr, "Note: project.godot %s; building it as a Godot %s project (-godot)\n", names, override)
 	}
 	if out, err = filepath.Abs(out); err != nil {
 		return buildReport{}, err
@@ -262,8 +302,12 @@ func (b builder) run(ctx context.Context, project, profilePath, presetName strin
 			b.godot, strings.TrimSpace(editorVersion), b.tc.GodotSrc, godotVersion)
 	}
 	if version != "" && !template.EditorMatches(editorVersion, version) {
-		return buildReport{}, fmt.Errorf("the editor %s is %s, but the project is for Godot %s: use a %s editor and source tree",
-			b.godot, strings.TrimSpace(editorVersion), version, version)
+		if override != "" {
+			return buildReport{}, fmt.Errorf("the editor %s is %s, but -godot is %s: pass the editor's version, or a %s editor and source tree",
+				b.godot, strings.TrimSpace(editorVersion), override, override)
+		}
+		return buildReport{}, fmt.Errorf("the editor %s is %s, but project.godot names Godot %s: %suse a %s editor and source tree",
+			b.godot, strings.TrimSpace(editorVersion), version, suggestGodotFlag(godotVersion), version)
 	}
 	official := b.official
 	if official == "" {
@@ -293,7 +337,7 @@ func (b builder) run(ctx context.Context, project, profilePath, presetName strin
 	}
 	report := buildReport{
 		Platform: "web", Preset: preset.Name, Godot: godotVersion, Emscripten: emscripten,
-		Profile: profilePath, ExcludeFilter: excluded.Filter(),
+		Profile: profilePath, ProjectGodot: projectVersion, GodotOverride: override, ExcludeFilter: excluded.Filter(),
 		ExportPreset: presetReport{
 			Name: webPreset.Name, Stock: webPreset.Stock(), ExcludeFilter: webPreset.Setting("exclude_filter"),
 			Options: maps.Clone(webPreset.Options), Notes: webPreset.Notes(),
