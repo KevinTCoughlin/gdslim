@@ -257,7 +257,7 @@ func DecodeFastLZ(dst, src []byte) (int, error) {
 			length += 3
 			if level == 2 && code == 255 && ofs == 31<<8 {
 				// A match from a 16-bit distance.
-				if ip+2 > len(src) {
+				if ip+2 >= len(src) {
 					return op, errShort
 				}
 				ofs = int(src[ip])<<8 | int(src[ip+1])
