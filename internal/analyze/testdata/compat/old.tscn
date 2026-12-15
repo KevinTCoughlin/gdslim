@@ -1,0 +1,22 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://spawn.gd" id="1"]
+
+[sub_resource type="OpenSimplexNoise" id="noise"]
+
+[sub_resource type="NoiseTexture" id="texture"]
+noise = SubResource("noise")
+
+[node name="Root" type="Spatial"]
+script = ExtResource("1")
+
+[node name="Camera" type="Camera" parent="."]
+
+[node name="Viewport" type="Viewport" parent="."]
+
+[node name="Light" type="Light2D" parent="Viewport"]
+
+[node name="Sprite" type="Sprite" parent="Viewport"]
+texture = SubResource("texture")
+
+[node name="Button" type="ToolButton" parent="Viewport"]

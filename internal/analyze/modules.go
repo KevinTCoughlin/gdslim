@@ -81,6 +81,8 @@ type ModuleFacts struct {
 	Words map[string]string
 	// Import is the first .import file that isn't a plain import, or "".
 	Import string
+	// Keep: modules the project's keep file lists, with where.
+	Keep map[string]string
 }
 
 // plainImporters are importers whose output holds no VRAM-compressed image.
@@ -231,7 +233,7 @@ type ModuleChoice struct {
 //
 //  1. a module in Leave is left to its build option, or to the platform, and
 //     so is one whose BuiltUnless option the profile sets (options);
-//  2. a module with Always set is kept;
+//  2. a module with Always set is kept, and so is one the keep file lists;
 //  3. otherwise a module is kept when a class it declares or one of its
 //     rule's classes is kept, or one of the rule's conditions holds;
 //  4. a module kept, or left alone, keeps the modules it requires and the
@@ -255,6 +257,8 @@ func DeriveModules(table map[string]Module, rules ModuleRules, options map[strin
 			choices[name] = ModuleChoice{Leave: true, Why: "not built with " + rule.BuiltUnless}
 		case rule.Always != "":
 			choices[name] = ModuleChoice{Keep: true, Why: rule.Always}
+		case facts.Keep[name] != "":
+			choices[name] = ModuleChoice{Keep: true, Why: facts.Keep[name]}
 		default:
 			why := rule.needs(table[name], kept, facts, project)
 			choices[name] = ModuleChoice{Keep: why != "", Why: why}

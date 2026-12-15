@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -30,9 +29,18 @@ JSON report on stdout.
 
 Some classes are only named in the files the editor writes when it imports
 the project. For a project that was never imported, such as a fresh clone,
-analyze imports a copy with the Godot editor first if -editor (or GODOT)
-names one; without one it says so. Compressed resources, such as imported
-3D scenes, are decompressed and read; one that cannot be read is an error.
+or one with files the editor would import again first (added, changed or
+missing their imported files since the last import, by the editor's own
+md5 checks), analyze imports a copy with the Godot editor first if -editor
+(or GODOT) names one. Without one it says so, and the report lists those
+files under not_imported. Compressed resources, such as imported 3D
+scenes, are decompressed and read; one that cannot be read is an error.
+
+Old class names Godot 4 still loads (Spatial, OpenSimplexNoise) keep the
+class they stand for. Classes the game makes from names it builds at run
+time, which no scan can see, go in a gdslim.keep file at the project root:
+one class name to a line, or "module <name>" for an engine module, with
+'#' comments.
 
 Flags:
 `
@@ -51,6 +59,10 @@ type analyzeReport struct {
 	DisabledClasses []string        `json:"disabled_classes"`
 	BuildOptions    map[string]bool `json:"build_options"`
 	Modules         modulesReport   `json:"modules"`
+	// NotImported are the files the editor would import before an export
+	// that were read without that import, so classes named only in what it
+	// writes may be missing from the profile.
+	NotImported []analyze.Unimported `json:"not_imported"`
 }
 
 // modulesReport says which engine modules the profile keeps, and why, and
@@ -117,24 +129,42 @@ func analyzeProject(dir, version, editor string, excluded []*regexp.Regexp, out 
 			return errors.New("cannot read the Godot version from config/features in project.godot; pass -godot")
 		}
 	}
-	if neverImported(dir) {
+	notImported, err := analyze.StaleImports(os.DirFS(dir), version, excluded)
+	if err != nil {
+		return err
+	}
+	if len(notImported) > 0 {
+		state := "was never imported"
+		if analyze.HasImports(os.DirFS(dir)) {
+			state = fmt.Sprintf("has %s the editor would import first (%s)", plural(len(notImported), "file"), describeUnimported(notImported))
+		}
 		if editor == "" {
-			_, _ = fmt.Fprintf(stderr, "Note: %s was never imported, so the files the editor writes on import (such as imported 3D scenes) are not read; pass -editor or set GODOT to import a copy first\n", dir)
+			_, _ = fmt.Fprintf(stderr, "Note: %s %s, so the files the editor writes on import (such as imported 3D scenes) are not read; pass -editor or set GODOT to import a copy first\n", dir, state)
 		} else {
 			work, err := os.MkdirTemp("", "gdslim-analyze-")
 			if err != nil {
 				return err
 			}
 			defer func() { _ = os.RemoveAll(work) }()
-			if err := importCopy(dir, work, editor, version, stderr); err != nil {
+			if err := importCopy(dir, work, editor, version, state, stderr); err != nil {
 				return err
 			}
 			dir = filepath.Join(work, "project")
+			if notImported, err = analyze.StaleImports(os.DirFS(dir), version, excluded); err != nil {
+				return err
+			}
+			if len(notImported) > 0 {
+				_, _ = fmt.Fprintf(stderr, "Note: after the import, %s still not imported (%s); classes named only in their imported files are not read\n",
+					plural(len(notImported), "file is"), describeUnimported(notImported))
+			}
 		}
 	}
 	result, err := analyze.Analyze(os.DirFS(dir), version, excluded)
 	if err != nil {
 		return err
+	}
+	if notImported == nil {
+		notImported = []analyze.Unimported{}
 	}
 	profile, err := analyze.NewBuildProfile(result.DisabledClasses, result.BuildOptions).Marshal()
 	if err != nil {
@@ -150,6 +180,7 @@ func analyzeProject(dir, version, editor string, excluded []*regexp.Regexp, out 
 		DisabledClasses: result.DisabledClasses,
 		BuildOptions:    result.BuildOptions,
 		Modules:         newModulesReport(result.Modules),
+		NotImported:     notImported,
 	}, "", "  ")
 	if err != nil {
 		return err
@@ -161,31 +192,33 @@ func analyzeProject(dir, version, editor string, excluded []*regexp.Regexp, out 
 	return nil
 }
 
-// neverImported reports whether a project has files to import but no
-// imported files: the editor has never opened it.
-func neverImported(dir string) bool {
-	if _, err := os.Stat(filepath.Join(dir, ".godot", "imported")); err == nil {
-		return false
+// plural counts n things: "1 file", "2 files"; "1 file is", "2 files are".
+func plural(n int, thing string) string {
+	if n == 1 {
+		return "1 " + thing
 	}
-	found := false
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil || found:
-			return filepath.SkipAll
-		case d.IsDir() && p != dir && strings.HasPrefix(d.Name(), "."):
-			return filepath.SkipDir
-		case !d.IsDir() && strings.HasSuffix(d.Name(), ".import"):
-			found = true
-			return filepath.SkipAll
-		}
-		return nil
-	})
-	return found
+	if noun, ok := strings.CutSuffix(thing, " is"); ok {
+		return fmt.Sprintf("%d %ss are", n, noun)
+	}
+	return fmt.Sprintf("%d %ss", n, thing)
+}
+
+// describeUnimported names the first few files and why each needs an import.
+func describeUnimported(files []analyze.Unimported) string {
+	var parts []string
+	for _, f := range files[:min(3, len(files))] {
+		parts = append(parts, f.Path+": "+f.Why)
+	}
+	if len(files) > 3 {
+		parts = append(parts, fmt.Sprintf("%d more", len(files)-3))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // importCopy copies the project to work/project and imports it with the
 // editor, which must be at the project's Godot version.
-func importCopy(dir, work, editorPath, version string, stderr io.Writer) error {
+// state says why, such as "was never imported".
+func importCopy(dir, work, editorPath, version, state string, stderr io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	log, err := os.Create(filepath.Join(work, "godot.log"))
@@ -196,8 +229,8 @@ func importCopy(dir, work, editorPath, version string, stderr io.Writer) error {
 	editor := export.Editor{Path: editorPath, Log: log}
 	editorVersion, err := editor.Version(ctx)
 	if err != nil {
-		return fmt.Errorf("cannot run the Godot editor %s to import the never-imported project: pass -editor with a Godot %s editor, or -editor \"\" to analyze the project as it is",
-			editorPath, version)
+		return fmt.Errorf("cannot run the Godot editor %s to import the project, which %s: pass -editor with a Godot %s editor, or -editor \"\" to analyze the project as it is",
+			editorPath, state, version)
 	}
 	if !template.EditorMatches(editorVersion, version) {
 		return fmt.Errorf("the editor %s is %s, but the project is for Godot %s: pass -editor with a %s editor", editorPath,
@@ -207,7 +240,7 @@ func importCopy(dir, work, editorPath, version string, stderr io.Writer) error {
 	if err := export.CopyProject(dir, project); err != nil {
 		return fmt.Errorf("copying the project: %w", err)
 	}
-	_, _ = fmt.Fprintf(stderr, "%s was never imported: importing a copy with %s...\n", dir, editorPath)
+	_, _ = fmt.Fprintf(stderr, "%s %s: importing a copy with %s...\n", dir, state, editorPath)
 	start := time.Now()
 	if err := editor.Import(ctx, project); err != nil {
 		return err

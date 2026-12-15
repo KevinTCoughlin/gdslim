@@ -119,6 +119,58 @@ func scriptIdentifiers(s string) []span {
 	return found
 }
 
+// quoted reports whether a name in a script is a whole string: "Name" or
+// 'Name', also as a StringName (&"Name").
+func quoted(text string, sp span) bool {
+	end := sp.at + len(sp.name)
+	if sp.at == 0 || end >= len(text) {
+		return false
+	}
+	q := text[sp.at-1]
+	return (q == '"' || q == '\'') && text[end] == q
+}
+
+// lines counts the lines of a text up to offsets asked in increasing order.
+type lines struct {
+	text       string
+	from, line int
+}
+
+func newLines(text string) *lines { return &lines{text: text, line: 1} }
+
+// of returns the line, from 1, of the character at offset i.
+func (l *lines) of(i int) int {
+	l.line += strings.Count(l.text[l.from:i], "\n")
+	l.from = i
+	return l.line
+}
+
+// builtinScript is the source of a script saved inside a scene or resource,
+// and the offset in the file each of its bytes comes from.
+type builtinScript struct {
+	source string
+	at     []int
+}
+
+// scriptSource starts a built-in script's source in a text scene or resource.
+var scriptSource = regexp.MustCompile(`(?m)^script/source\s*=\s*"`)
+
+// builtinScripts returns the built-in scripts of a text scene or resource:
+// each script/source property, unescaped. A string Godot couldn't read ends
+// the search.
+func builtinScripts(text string) []builtinScript {
+	var found []builtinScript
+	for _, loc := range scriptSource.FindAllStringIndex(text, -1) {
+		var at []int
+		source, _, ok := unquoteAt(text, loc[1]-1, &at)
+		if !ok {
+			break
+		}
+		found = append(found, builtinScript{source, at})
+	}
+	return found
+}
+
 // RSRCTokens returns the runs in a binary resource that could be class names.
 // It returns nil when data is not a binary resource.
 func RSRCTokens(data []byte) []string {
@@ -133,12 +185,21 @@ func RSRCTokens(data []byte) []string {
 	return names
 }
 
-// UsedClasses returns the classes a project names. isClass reports whether a
-// name is an engine class; it filters names found in scripts and binary
-// resources, which are mostly not classes. Declared types are kept as written.
+// Classes are the engine's class names, as the scan matches them.
+type Classes struct {
+	// Is reports whether a name is an engine class; it filters names found
+	// in scripts and binary resources, which are mostly not classes.
+	Is func(string) bool
+	// Compat maps the old names the runtime still resolves to their classes
+	// (ClassDB::add_compatibility_class): OpenSimplexNoise to FastNoiseLite.
+	Compat map[string]string
+}
+
+// UsedClasses returns the classes a project names. Declared types are kept as
+// written, and with the class an old name stands for (see ClassSources).
 // excluded holds the paths the export leaves out, from CompileExcludes.
-func UsedClasses(project fs.FS, isClass func(string) bool, excluded []*regexp.Regexp) (map[string]struct{}, error) {
-	sources, err := ClassSources(project, isClass, excluded)
+func UsedClasses(project fs.FS, classes Classes, excluded []*regexp.Regexp) (map[string]struct{}, error) {
+	sources, err := ClassSources(project, classes, excluded)
 	used := make(map[string]struct{}, len(sources))
 	for name := range sources {
 		used[name] = struct{}{}
@@ -173,24 +234,49 @@ func (s Source) rank(dataDir string) int {
 // It reads the files the editor would (see walkProject), and of the project
 // data folder (.godot) only the imported files of the sources it reads, as
 // their .import files name them. The rest of .godot is the editor's and the
-// export's caches, which also hold files the export leaves out.
-func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.Regexp) (map[string]Source, error) {
+// export's caches, which also hold files the export leaves out. Built-in
+// scripts (script/source in a text scene or resource) are read as scripts.
+//
+// An old class name (classes.Compat) also keeps the class it stands for
+// where the runtime would instantiate it: a declared type, a binary
+// resource, and in a script a string (ClassDB.instantiate("Spatial")).
+// GDScript doesn't resolve old names as identifiers, so a script's are
+// checked only when the name is no longer a class: Viewport and Light2D are
+// still (abstract) classes, so only "Viewport" in quotes stands for
+// SubViewport.
+func ClassSources(project fs.FS, classes Classes, excluded []*regexp.Regexp) (map[string]Source, error) {
 	dataDir := projectDataDir(project)
 	sources := map[string]Source{}
 	add1 := func(name string, at Source) {
-		if old, ok := sources[name]; !ok || at.rank(dataDir) < old.rank(dataDir) {
+		old, ok := sources[name]
+		if r, oldR := at.rank(dataDir), old.rank(dataDir); !ok || r < oldR || r == oldR && at.Path == old.Path && at.Line < old.Line {
 			sources[name] = at
 		}
 	}
-	add := func(p, text string, found []span, filter bool) {
-		line, from := 1, 0
+	// addNamed adds a name found where the runtime instantiates it, and the
+	// class it stands for if it is an old name.
+	addNamed := func(name string, at Source) {
+		add1(name, at)
+		if now, ok := classes.Compat[name]; ok {
+			add1(now, at)
+		}
+	}
+	// add adds the names found in text, a file's or a built-in script's;
+	// lineOf gives the line of the file each offset in text is on.
+	add := func(p, text string, found []span, script bool, lineOf func(int) int) {
 		for _, sp := range found {
-			if filter && !isClass(sp.name) {
-				continue
+			at := Source{p, lineOf(sp.at)}
+			switch {
+			case !script:
+				addNamed(sp.name, at)
+			case classes.Is(sp.name):
+				add1(sp.name, at)
+				if quoted(text, sp) {
+					addNamed(sp.name, at)
+				}
+			case classes.Compat[sp.name] != "":
+				addNamed(sp.name, at)
 			}
-			line += strings.Count(text[from:sp.at], "\n")
-			from = sp.at
-			add1(sp.name, Source{p, line})
 		}
 	}
 	// Binary resources, plain or compressed: imported files, and importer
@@ -201,8 +287,8 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 			return err
 		}
 		for _, name := range RSRCTokens(data) {
-			if isClass(name) {
-				add1(name, Source{Path: p})
+			if classes.Is(name) || classes.Compat[name] != "" {
+				addNamed(name, Source{Path: p})
 			}
 		}
 		return nil
@@ -218,10 +304,16 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 		}
 		// Each file's own resource type counts too, as in the editor.
 		switch suffix(p) {
-		case ".tscn":
-			add1("PackedScene", Source{Path: p})
+		case ".tscn", ".tres":
+			if suffix(p) == ".tscn" {
+				add1("PackedScene", Source{Path: p})
+			}
 			text := decodeLossy(data)
-			add(p, text, typeDeclarations(text), false)
+			add(p, text, typeDeclarations(text), false, newLines(text).of)
+			for _, b := range builtinScripts(text) {
+				lines := newLines(text)
+				add(p, b.source, scriptIdentifiers(b.source), true, func(i int) int { return lines.of(b.at[i]) })
+			}
 		case ".import":
 			values := ConfigValues(data)
 			for _, f := range importedFiles(values, dataDir) {
@@ -231,13 +323,13 @@ func ClassSources(project fs.FS, isClass func(string) bool, excluded []*regexp.R
 				add1(name, Source{Path: p})
 			}
 			fallthrough
-		case ".tres", ".godot":
+		case ".godot":
 			text := decodeLossy(data)
-			add(p, text, typeDeclarations(text), false)
+			add(p, text, typeDeclarations(text), false, newLines(text).of)
 		case ".gd":
 			add1("GDScript", Source{Path: p})
 			text := decodeLossy(data)
-			add(p, text, scriptIdentifiers(text), true)
+			add(p, text, scriptIdentifiers(text), true, newLines(text).of)
 		}
 		return nil
 	})
@@ -307,28 +399,10 @@ func importedFiles(values map[string]string, dataDir string) []string {
 		if name != "remap/path" && !strings.HasPrefix(name, "remap/path.") && name != "deps/dest_files" {
 			continue
 		}
-		for i := 0; i < len(value); {
-			switch value[i] {
-			case ';':
-				i = skipComment(value, i)
-				continue
-			case '"':
-				s, end, ok := unquote(value, i)
-				if !ok {
-					i = len(value)
-					continue
-				}
-				i = end
-				rest, ok := strings.CutPrefix(s, "res://")
-				if !ok {
-					continue
-				}
-				if p := path.Clean(rest); strings.HasPrefix(p, dataDir+"/imported/") && fs.ValidPath(p) {
-					found = append(found, p)
-				}
-				continue
+		for _, p := range resPaths(value) {
+			if strings.HasPrefix(p, dataDir+"/imported/") {
+				found = append(found, p)
 			}
-			i++
 		}
 	}
 	return found
