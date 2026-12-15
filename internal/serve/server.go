@@ -2,6 +2,7 @@ package serve
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -418,8 +419,7 @@ func (s *Server) job(w http.ResponseWriter, r *http.Request) {
 	p := jobPage{Job: j, Stages: Stages}
 	if j.State.Finished() {
 		// A live job's log comes over the event stream.
-		data, _ := os.ReadFile(filepath.Join(s.M.JobDir(j.ID), logFile))
-		p.Log = string(data)
+		p.Log = logTail(filepath.Join(s.M.JobDir(j.ID), logFile), maxPageLog)
 	}
 	var err error
 	if p.Results, err = readResults(j.ID, filepath.Join(s.M.JobDir(j.ID), outDir)); err != nil {
@@ -427,6 +427,32 @@ func (s *Server) job(w http.ResponseWriter, r *http.Request) {
 	}
 	p.SlimFiles = p.Results.Build != nil && len(p.Results.Build.Slim.Sizes.Files) > 0
 	s.render(w, http.StatusOK, "job.html", p)
+}
+
+// maxPageLog is the most of a log a job's page shows: its end.
+const maxPageLog = 1 << 20
+
+// logTail returns the log's last limit bytes at most, from the start of a
+// line, saying how much is left out.
+func logTail(logPath string, limit int64) string {
+	f, err := os.Open(logPath)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	skip := max(fi.Size()-limit, 0)
+	data, _ := io.ReadAll(io.NewSectionReader(f, skip, limit))
+	if skip == 0 {
+		return string(data)
+	}
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		data, skip = data[i+1:], skip+int64(i+1)
+	}
+	return fmt.Sprintf("[the log's first %s are left out]\n%s", Bytes(skip), data)
 }
 
 func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
@@ -520,47 +546,70 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 }
 
 // sendLog sends the log's whole lines from offset on (and the last partial
-// one too, if final) and returns the offset after them.
+// one too, if final) and returns the offset after them. It reads the log
+// maxLogRead bytes at a time, so a long log, or a line still being
+// written, is never in memory whole: a line longer than that is sent in
+// pieces of that size.
 func sendLog(w io.Writer, logPath string, offset int64, final bool) (int64, error) {
 	f, err := os.Open(logPath)
 	if err != nil {
 		return offset, nil // no log yet
 	}
 	defer func() { _ = f.Close() }()
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return offset, nil
-	}
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return offset, err
-	}
-	for len(data) > 0 {
-		i := strings.IndexByte(string(data), '\n')
-		if i < 0 && !final {
-			break
-		}
-		line := data
-		if i >= 0 {
-			line, data = data[:i], data[i+1:]
-			offset += int64(i + 1)
-		} else {
-			data = nil
-			offset += int64(len(line))
-		}
-		// A line's carriage returns redraw it in a terminal; here each
-		// piece is a line. Data lines can't hold either.
-		text := strings.ReplaceAll(string(line), "\r", "\n")
-		var b strings.Builder
-		b.WriteString("event: log\nid: " + strconv.FormatInt(offset, 10) + "\n")
-		for l := range strings.SplitSeq(text, "\n") {
-			b.WriteString("data: " + l + "\n")
-		}
-		b.WriteString("\n")
-		if _, err := io.WriteString(w, b.String()); err != nil {
+	buf := make([]byte, maxLogRead)
+	for {
+		n, err := f.ReadAt(buf, offset)
+		if err != nil && err != io.EOF {
 			return offset, err
 		}
+		// eof: what was read is all there is for now.
+		data, eof := buf[:n], n < len(buf)
+		if n == 0 {
+			return offset, nil
+		}
+		for len(data) > 0 {
+			i := bytes.IndexByte(data, '\n')
+			var line []byte
+			switch {
+			case i >= 0:
+				line, data = data[:i], data[i+1:]
+				offset += int64(i + 1)
+			case final && eof, len(data) == len(buf):
+				// The last line, or a piece of one that fills the buffer.
+				line, data = data, nil
+				offset += int64(len(line))
+			case eof:
+				return offset, nil // a partial line: the rest comes later
+			default:
+				data = nil // the line goes on past the buffer: read it again
+				continue
+			}
+			if err := writeLogEvent(w, line, offset); err != nil {
+				return offset, err
+			}
+		}
+		if eof {
+			return offset, nil
+		}
 	}
-	return offset, nil
+}
+
+// maxLogRead is the most of the log sendLog reads at once.
+const maxLogRead = 1 << 20
+
+// writeLogEvent sends one log line as a "log" event whose id is offset.
+func writeLogEvent(w io.Writer, line []byte, offset int64) error {
+	// A line's carriage returns redraw it in a terminal; here each
+	// piece is a line. Data lines can't hold either.
+	text := strings.ReplaceAll(string(line), "\r", "\n")
+	var b strings.Builder
+	b.WriteString("event: log\nid: " + strconv.FormatInt(offset, 10) + "\n")
+	for l := range strings.SplitSeq(text, "\n") {
+		b.WriteString("data: " + l + "\n")
+	}
+	b.WriteString("\n")
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 // file serves one file from a job's output folder: the exports, the
@@ -582,25 +631,27 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	}
 	// The root is the folder the file is in at the top (the export, the
 	// screenshots), so a link in it, such as slim/up -> .., can't reach a
-	// folder that is not served, such as the project copy.
-	base, name := filepath.Join(s.M.JobDir(j.ID), outDir), rel
-	if top, rest, ok := strings.Cut(rel, "/"); ok {
-		base, name = filepath.Join(base, top), rest
+	// folder that is not served, such as the project copy. That folder is
+	// opened through the output folder's root too: the job could have
+	// made it a link out of the output folder.
+	top, name, ok := strings.Cut(rel, "/")
+	if !ok {
+		top, name = ".", rel
 	}
-	root, err := os.OpenRoot(base)
+	root, err := openOutRoot(filepath.Join(s.M.JobDir(j.ID), outDir), top)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer func() { _ = root.Close() }()
-	f, err := root.Open(filepath.FromSlash(name))
+	f, err := openRegular(root, filepath.FromSlash(name))
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
+	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -627,7 +678,7 @@ func (s *Server) slimZip(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	root, err := os.OpenRoot(filepath.Join(s.M.JobDir(j.ID), outDir, "slim"))
+	root, err := openOutRoot(filepath.Join(s.M.JobDir(j.ID), outDir), "slim")
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -653,7 +704,7 @@ func (s *Server) slimZip(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	zw := zip.NewWriter(w)
 	for _, p := range files {
-		if err := addToZip(zw, fsys, p); err != nil {
+		if err := addToZip(zw, root, p); err != nil {
 			s.logf("%s: %v", r.URL.Path, err)
 			return
 		}
@@ -661,8 +712,8 @@ func (s *Server) slimZip(w http.ResponseWriter, r *http.Request) {
 	_ = zw.Close()
 }
 
-func addToZip(zw *zip.Writer, fsys fs.FS, p string) error {
-	f, err := fsys.Open(p)
+func addToZip(zw *zip.Writer, root *os.Root, p string) error {
+	f, err := openRegular(root, filepath.FromSlash(p))
 	if err != nil {
 		return err
 	}
@@ -682,6 +733,36 @@ func addToZip(zw *zip.Writer, fsys fs.FS, p string) error {
 	}
 	_, err = io.Copy(out, f)
 	return err
+}
+
+// openOutRoot opens the folder dir in a job's output folder out (or out
+// itself, for ".") as a root, through out's root: the job wrote out, and a
+// link there, the folder itself included, reaches nothing outside it.
+func openOutRoot(out, dir string) (*os.Root, error) {
+	root, err := os.OpenRoot(out)
+	if err != nil || dir == "." {
+		return root, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.OpenRoot(dir)
+}
+
+// openRegular opens the file name in root for reading, refusing anything
+// but a regular file. It never waits: a FIFO the job left there opens at
+// once, and is refused.
+func openRegular(root *os.Root, name string) (*os.File, error) {
+	f, err := root.OpenFile(name, os.O_RDONLY|openNonblock, 0)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil {
+		_ = f.Close()
+		return nil, err
+	} else if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s is not a file", name)
+	}
+	return f, nil
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)

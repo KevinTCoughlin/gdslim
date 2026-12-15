@@ -437,7 +437,10 @@ func TestDiskUsageCountsFilesAndBlocks(t *testing.T) {
 	if err := os.Symlink("/", filepath.Join(dir, "root")); err != nil {
 		t.Fatal(err)
 	}
-	got := diskUsage(dir)
+	got, err := diskUsage(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if min := int64(12*4096 + 1<<20 - 4096); got < min || got > 4<<20 {
 		t.Errorf("diskUsage = %d, want about %d", got, min)
 	}

@@ -14,7 +14,8 @@ import (
 
 // Limits bounds what an uploaded archive may hold once extracted.
 type Limits struct {
-	// Files is the most entries, folders included.
+	// Files is the most entries, folders included, whether the archive
+	// lists them or only names files in them.
 	Files int
 	// Bytes is the most bytes of all files together.
 	Bytes int64
@@ -62,6 +63,10 @@ func extractZip(zr *zip.Reader, dst string, l Limits) error {
 	}
 	var entries []zipEntry
 	seen := map[string]bool{}
+	// paths are the files and folders extracting makes: the entries, and
+	// the folders their names imply, which are made too. They count
+	// toward l.Files, or one entry named a/a/a/... would make thousands.
+	paths := map[string]bool{}
 	var declared uint64
 	for _, f := range zr.File {
 		name, err := entryName(f.Name)
@@ -70,6 +75,11 @@ func extractZip(zr *zip.Reader, dst string, l Limits) error {
 		}
 		if name == "." {
 			continue
+		}
+		for p := name; p != "." && !paths[p]; p = path.Dir(p) {
+			if paths[p] = true; len(paths) > l.Files {
+				return unsafeArchive("more than the %d entries allowed, counting the folders their names make", l.Files)
+			}
 		}
 		mode := f.Mode()
 		dir := mode.IsDir() || strings.HasSuffix(f.Name, "/")
@@ -156,6 +166,11 @@ func extractFile(root *os.Root, name string, f *zip.File, limit int64) (int64, e
 	return n, nil
 }
 
+// maxEntryName is the longest entry name taken: PATH_MAX on Linux, so no
+// project file has a longer one, and checking the folders a name makes
+// stays cheap.
+const maxEntryName = 4096
+
 // entryName returns an entry's path within the archive, slash-separated
 // and clean ("." for the root), or refuses a name that could leave it.
 func entryName(name string) (string, error) {
@@ -167,6 +182,9 @@ func entryName(name string) (string, error) {
 	n = path.Clean(n)
 	if n == "." {
 		return n, nil
+	}
+	if len(n) > maxEntryName {
+		return "", unsafeArchive("entry %.64q... has a name longer than %d bytes", n, maxEntryName)
 	}
 	// fs.ValidPath refuses ".." anywhere; IsLocal also refuses a Windows
 	// drive or reserved name, such as C: or NUL, on Windows.

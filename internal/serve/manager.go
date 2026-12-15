@@ -366,7 +366,11 @@ func (m *Manager) run(ctx context.Context, id string) {
 		stop := m.running[id]
 		m.mu.Unlock()
 		limit := m.Isolation.Disk
-		defer watchDisk(ctx, dir, limit, cmp.Or(m.DiskInterval, 2*time.Second), func(used int64) {
+		defer watchDisk(ctx, dir, limit, cmp.Or(m.DiskInterval, 2*time.Second), func(used int64, err error) {
+			if err != nil {
+				stop(fmt.Errorf("the job's folder can't be measured for its disk limit (-job-disk): %w", err))
+				return
+			}
 			stop(fmt.Errorf("the job's folder grew past its disk limit, %s (-job-disk): it held %s", sandbox.FormatBytes(limit), formatBytes(used)))
 		})()
 	}
@@ -416,8 +420,8 @@ func (n notifyWriter) Write(p []byte) (int, error) {
 
 // watchDisk measures the job's folder dir every interval until ctx is done
 // or the returned func is called, and calls over, once, if it holds more
-// than limit bytes.
-func watchDisk(ctx context.Context, dir string, limit int64, interval time.Duration, over func(used int64)) func() {
+// than limit bytes, or with the error if part of it can't be measured.
+func watchDisk(ctx context.Context, dir string, limit int64, interval time.Duration, over func(used int64, err error)) func() {
 	quit := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
@@ -432,8 +436,8 @@ func watchDisk(ctx context.Context, dir string, limit int64, interval time.Durat
 				return
 			case <-t.C:
 			}
-			if used := diskUsage(dir); used > limit {
-				over(used)
+			if used, err := diskUsage(dir); err != nil || used > limit {
+				over(used, err)
 				return
 			}
 		}
@@ -446,12 +450,18 @@ func watchDisk(ctx context.Context, dir string, limit int64, interval time.Durat
 
 // diskUsage returns what the folder dir takes on disk: each file's blocks,
 // and at least one block (4 KiB) for every file and folder, so a million
-// empty files count too. Links are not followed.
-func diskUsage(dir string) int64 {
+// empty files count too. Links are not followed. A folder it can't read,
+// such as one the job made unreadable or put below a path longer than the
+// system allows, could hide anything: that is an error. A file removed
+// while it looks is not.
+func diskUsage(dir string) (int64, error) {
 	var used int64
-	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
+		}
+		if err != nil {
+			return err
 		}
 		used += 4096
 		if fi, err := d.Info(); err == nil {
@@ -459,7 +469,7 @@ func diskUsage(dir string) int64 {
 		}
 		return nil
 	})
-	return used
+	return used, err
 }
 
 // formatBytes writes n bytes for a person: 1.5 GB.

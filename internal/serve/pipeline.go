@@ -235,18 +235,19 @@ func readRequest(out string) (gdtemplate.Request, error) {
 
 // readOut reads the file name in a job's output folder, which a sandbox
 // may have written: through an os.Root, so a link reaches nothing outside
-// the folder, and at most limit bytes.
+// the folder, only if it is a regular file (never waiting on a FIFO), and
+// at most limit bytes.
 func readOut(out, name string, limit int64) ([]byte, error) {
-	f, err := os.OpenInRoot(out, name)
+	root, err := os.OpenRoot(out)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := openRegular(root, name)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	if fi, err := f.Stat(); err != nil {
-		return nil, err
-	} else if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a file", name)
-	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err == nil && int64(len(data)) > limit {
 		err = fmt.Errorf("%s is larger than %d bytes", name, limit)
@@ -351,7 +352,22 @@ func (l *lastLine) Write(p []byte) (int, error) {
 		}
 		l.partial = l.partial[i+1:]
 	}
+	l.partial = clipLine(l.partial)
 	return l.w.Write(p)
+}
+
+// maxLine is the most of a line the log's watchers keep while it is
+// written: a stage writes what it likes, and a line with no end must not
+// grow the server's memory. What is past it is dropped.
+const maxLine = 64 << 10
+
+// clipLine returns the partial line b, cut to maxLine bytes in a buffer of
+// its own if it is longer.
+func clipLine(b []byte) []byte {
+	if len(b) <= maxLine {
+		return b
+	}
+	return append(make([]byte, 0, maxLine), b[:maxLine]...)
 }
 
 // stageWriter passes gdslim build's progress to w, and calls stage when
@@ -388,6 +404,7 @@ func (s *stageWriter) Write(p []byte) (int, error) {
 			s.stage(next)
 		}
 	}
+	s.partial = clipLine(s.partial)
 	s.mu.Unlock()
 	return s.w.Write(p)
 }

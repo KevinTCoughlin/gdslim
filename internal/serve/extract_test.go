@@ -263,3 +263,29 @@ func FuzzExtractZip(f *testing.F) {
 		}
 	})
 }
+
+// The folders an entry's name implies are created too: they count toward
+// the limit on entries, or one entry with a long name makes thousands.
+func TestExtractZipCountsImpliedFolders(t *testing.T) {
+	deep := strings.Repeat("d/", 500) + "f"
+	err := extractBytes(t, makeZip(t, entry{name: deep, body: "x"}), t.TempDir(), Limits{Files: 100, Bytes: 1 << 20, File: 1 << 20})
+	if err == nil || !strings.Contains(err.Error(), "entries") {
+		t.Errorf("an entry in 500 folders, with at most 100 entries: %v", err)
+	}
+	// A name longer than any path is refused at once.
+	long := strings.Repeat("d/", 2100) + "f"
+	if err := extractBytes(t, makeZip(t, entry{name: long, body: "x"}), t.TempDir(), DefaultLimits); err == nil || !strings.Contains(err.Error(), "longer than") {
+		t.Errorf("an entry named with %d bytes: %v", len(long), err)
+	}
+	// Folders shared by entries count once.
+	var es []entry
+	for i := range 50 {
+		es = append(es, entry{name: "a/b/c/" + strings.Repeat("x", i+1), body: "x"})
+	}
+	if err := extractBytes(t, makeZip(t, es...), t.TempDir(), Limits{Files: 53, Bytes: 1 << 20, File: 1 << 20}); err != nil {
+		t.Errorf("50 files in 3 folders, with at most 53 entries: %v", err)
+	}
+	if err := extractBytes(t, makeZip(t, es...), t.TempDir(), Limits{Files: 52, Bytes: 1 << 20, File: 1 << 20}); err == nil {
+		t.Error("50 files in 3 folders, with at most 52 entries: extracted")
+	}
+}
