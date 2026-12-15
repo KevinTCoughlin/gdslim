@@ -274,7 +274,7 @@ func loadOnce(ctx context.Context, o Options, files *encodedFiles, tmp string, n
 	if err != nil {
 		return 0, "", err
 	}
-	server := &http.Server{Handler: files, ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{Handler: o.serve(files), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = server.Serve(ln) }()
 	defer func() { _ = server.Close() }()
 

@@ -33,7 +33,36 @@ type Options struct {
 	Timeout time.Duration
 	// Log receives the browser's own output.
 	Log io.Writer
+	// CrossOriginIsolated serves every build with the headers that make
+	// its page cross-origin isolated (IsolationHeaders), which a threaded
+	// export needs for SharedArrayBuffer, and requires the page to be.
+	CrossOriginIsolated bool
 }
+
+// IsolationHeaders are the response headers that make a page cross-origin
+// isolated, as a threaded Godot Web export needs: COOP same-origin and COEP
+// require-corp.
+var IsolationHeaders = map[string]string{
+	"Cross-Origin-Opener-Policy":   "same-origin",
+	"Cross-Origin-Embedder-Policy": "require-corp",
+}
+
+// serve returns h, with IsolationHeaders added to every response if the
+// builds are to be cross-origin isolated.
+func (o Options) serve(h http.Handler) http.Handler {
+	if !o.CrossOriginIsolated {
+		return h
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for k, v := range IsolationHeaders {
+			w.Header().Set(k, v)
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// isolationCheck is whether the page is cross-origin isolated.
+const isolationCheck = `self.crossOriginIsolated === true`
 
 // FindChrome returns the first Chrome or Chromium found.
 func FindChrome() (string, error) {
@@ -84,10 +113,10 @@ func Play(ctx context.Context, o Options, dir, shots, label string, s Scenario) 
 		return run, err
 	}
 	files := http.FileServer(http.Dir(dir))
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := &http.Server{Handler: o.serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		files.ServeHTTP(w, r)
-	}), ReadHeaderTimeout: 10 * time.Second}
+	})), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = server.Serve(ln) }()
 	defer func() { _ = server.Close() }()
 
@@ -195,7 +224,30 @@ func Play(ctx context.Context, o Options, dir, shots, label string, s Scenario) 
 		run.Failure = "navigation failed: " + nav.ErrorText
 		return run, nil
 	}
-	if run.Failure = p.waitReady(ctx, o.Timeout); run.Failure != "" {
+	run.Failure = p.waitReady(ctx, o.Timeout)
+	if ctx.Err() != nil {
+		return run, ctx.Err()
+	}
+	// A threaded build cannot start without isolation: say so rather than
+	// only what Godot's page says. (A page that failed otherwise may not
+	// answer, so it is asked only when it matters.)
+	var isoErr error
+	if run.Failure == "" || o.CrossOriginIsolated {
+		isoCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		isoErr = p.evaluate(isoCtx, isolationCheck, &run.CrossOriginIsolated)
+		cancel()
+	}
+	if o.CrossOriginIsolated && !run.CrossOriginIsolated {
+		why := "the page is not cross-origin isolated (self.crossOriginIsolated is false), though it was served with COOP same-origin and COEP require-corp, so a threaded build cannot use SharedArrayBuffer"
+		if isoErr != nil {
+			why = "cannot tell whether the page is cross-origin isolated: " + isoErr.Error()
+		}
+		if run.Failure != "" {
+			why += "; " + run.Failure
+		}
+		run.Failure = why
+	}
+	if run.Failure != "" {
 		return run, ctx.Err()
 	}
 	run.ReadyMs = time.Since(start).Milliseconds()

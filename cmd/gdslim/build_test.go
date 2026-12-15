@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/kevintcoughlin/gdslim/internal/export"
+	"github.com/kevintcoughlin/gdslim/internal/template"
 )
 
 // fakeTools writes a Godot source tree, an emsdk whose emcc and scons are
@@ -28,12 +30,18 @@ func fakeTools(t *testing.T, editorVersion string) []string {
 		"godot-src/version.py": "major = 4\nminor = 8\npatch = 0\nstatus = \"stable\"\n",
 		"emsdk/emsdk_env.sh":   "export PATH=\"" + bin + ":$PATH\"\n",
 		"emsdk/bin/emcc":       "#!/bin/sh\necho 'emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.12 (abc)'\n",
-		"emsdk/bin/scons":      "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nmkdir -p bin && echo slim >bin/godot.web.template_release.wasm32.nothreads.zip\n",
-		"official.zip":         "official",
+		// SCons names its output after the variant it is asked for.
+		"emsdk/bin/scons": `#!/bin/sh
+[ "$1" = --version ] && exit 0
+t=template_release s=.nothreads
+for a; do case "$a" in target=*) t=${a#target=} ;; threads=yes) s= ;; esac; done
+mkdir -p bin && echo "slim $t$s" >bin/godot.web.$t.wasm32$s.zip
+`,
+		"official.zip": "official",
 		"godot": `#!/bin/sh
 case "$*" in
 *--version*) echo ` + editorVersion + ` ;;
-*--export-release*) for last; do :; done; d=$(dirname "$last")
+*--export-release*|*--export-debug*) for last; do :; done; d=$(dirname "$last")
 	for f in index.html index.wasm index.pck; do echo "$*" >"$d/$f"; done ;;
 esac
 `,
@@ -374,10 +382,17 @@ func TestBuildWithTheProjectsWebPreset(t *testing.T) {
 	}
 }
 
-func TestBuildRefusesThreads(t *testing.T) {
-	for option, want := range map[string]string{"variant/thread_support": "thread support", "variant/extensions_support": "GDExtension"} {
+func TestBuildRefusesExtensions(t *testing.T) {
+	for option, want := range map[string]string{
+		"variant/extensions_support": "dlink",
+		"variant/thread_support":     "cannot read", // set to an array below
+	} {
 		files := maps.Clone(smallProject)
-		files["export_presets.cfg"] = strings.Replace(webPresetCfg, "variant/thread_support=false", option+"=true", 1)
+		value := "true"
+		if option == "variant/thread_support" {
+			value = "[true]"
+		}
+		files["export_presets.cfg"] = strings.Replace(webPresetCfg, "variant/thread_support=false", option+"="+value, 1)
 		dir := writeProject(t, files)
 		out := filepath.Join(t.TempDir(), "web")
 		var stderr bytes.Buffer
@@ -394,6 +409,98 @@ func TestBuildRefusesThreads(t *testing.T) {
 			t.Errorf("%s with -export-preset none: %s", option, stderr.String())
 		}
 	}
+}
+
+// TestBuildVariants: the preset's thread support and -debug pick the
+// template variant of all three exports: the official template's name,
+// the SCons arguments, the preset's template option and the editor's
+// export mode, and build.json says which it was.
+func TestBuildVariants(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	installed := filepath.Join(data, "godot", "export_templates", "4.8.stable")
+	if err := os.MkdirAll(installed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"web_nothreads_release.zip", "web_release.zip", "web_nothreads_debug.zip", "web_debug.zip"} {
+		if err := os.WriteFile(filepath.Join(installed, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		threads, debug                       bool
+		official, scons, mode, option, other string
+	}{
+		{false, false, "web_nothreads_release.zip", "target=template_release threads=no", "--export-release", "custom_template/release", "custom_template/debug"},
+		{true, false, "web_release.zip", "target=template_release threads=yes", "--export-release", "custom_template/release", "custom_template/debug"},
+		{false, true, "web_nothreads_debug.zip", "target=template_debug threads=no", "--export-debug", "custom_template/debug", "custom_template/release"},
+		{true, true, "web_debug.zip", "target=template_debug threads=yes", "--export-debug", "custom_template/debug", "custom_template/release"},
+	} {
+		files := maps.Clone(smallProject)
+		files["export_presets.cfg"] = strings.Replace(webPresetCfg, "variant/thread_support=false", "variant/thread_support="+strconv.FormatBool(tt.threads), 1)
+		dir := writeProject(t, files)
+		out := filepath.Join(t.TempDir(), "web")
+		args := withoutOfficial(fakeTools(t, "4.8.stable.official"))
+		if tt.debug {
+			args = append(args, "-debug")
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run(append(append([]string{"build"}, args...), "-o", out, dir), &stdout, &stderr); code != 0 {
+			t.Fatalf("%s: exit %d: %s", tt.official, code, stderr.String())
+		}
+		var r buildReport
+		if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+			t.Fatal(err)
+		}
+		v := template.Variant{Threads: tt.threads, Debug: tt.debug}
+		if r.Variant != v || r.Official.Template != filepath.Join(installed, tt.official) ||
+			r.Template.Key.Variant != v || r.BaselineTemplate.Key.Variant != v ||
+			filepath.Base(r.Template.Template) != tt.official || filepath.Base(r.BaselineTemplate.Template) != tt.official {
+			t.Errorf("%s: report variant %+v, official %s, templates %s, %s", tt.official, r.Variant, r.Official.Template, r.Template.Template, r.BaselineTemplate.Template)
+		}
+		for _, k := range []template.Key{r.Template.Key, r.BaselineTemplate.Key} {
+			if !strings.Contains(strings.Join(k.Flags, " "), tt.scons) {
+				t.Errorf("%s: flags %v", tt.official, k.Flags)
+			}
+		}
+		cfg, _ := os.ReadFile(filepath.Join(out, "project", "export_presets.cfg"))
+		for _, e := range []exportReport{r.Official, r.Baseline, r.Slim} {
+			name := "gdslim " + filepath.Base(e.Dir)
+			p, ok, err := export.ProjectWebPreset(cfg, name)
+			if !ok || err != nil || p.Option(tt.option) != e.Template || p.Option(tt.other) != "" ||
+				p.Options["variant/thread_support"] != strconv.FormatBool(tt.threads) {
+				t.Errorf("%s: preset %q: %v %v %v", tt.official, name, ok, err, p.Options)
+			}
+			// The fake editor writes its arguments into what it exports.
+			if html, _ := os.ReadFile(filepath.Join(e.Dir, "index.html")); !strings.Contains(string(html), tt.mode+" "+name) {
+				t.Errorf("%s: %s exported with %s", tt.official, name, html)
+			}
+		}
+		// Another variant's official template is refused by name.
+		wrong := filepath.Join(installed, "web_nothreads_release.zip")
+		if tt.official == "web_nothreads_release.zip" {
+			wrong = filepath.Join(installed, "web_release.zip")
+		}
+		stderr.Reset()
+		if code := run(append(append([]string{"build"}, args...), "-official-template", wrong, "-o", out, dir), &bytes.Buffer{}, &stderr); code != 1 ||
+			!strings.Contains(stderr.String(), "pass "+tt.official) {
+			t.Errorf("%s with -official-template %s: exit %d: %s", tt.official, filepath.Base(wrong), code, stderr.String())
+		}
+	}
+}
+
+// withoutOfficial drops -official-template and its value from fakeTools'
+// flags, so build looks for the installed one.
+func withoutOfficial(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-official-template" {
+			i++
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
 }
 
 // TestBuildGodotOverride builds a project whose project.godot names an

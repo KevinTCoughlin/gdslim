@@ -48,9 +48,17 @@ records both versions.
 
 Both exports use the project's own Web export preset (its HTML shell, head
 include, canvas resize policy, PWA, VRAM compression and exclude filter),
-with encryption off; without one, gdslim's stock preset. A preset with
-thread or GDExtension support is refused: gdslim builds only the no-threads
-template so far.
+with encryption off; without one, gdslim's stock preset. The template
+variant follows the preset: with thread support on (variant/thread_support),
+all three templates are threaded (SCons threads=yes, the official
+web_release.zip), else not (threads=no, web_nothreads_release.zip). A
+threaded export needs a cross-origin isolated page, which gdslim verify
+serves it with. -debug exports all three with debug templates
+(target=template_debug, web_debug.zip or web_nothreads_debug.zip) and
+--export-debug. Each variant is its own cache entry; build.json's variant
+says which was built. A preset with GDExtension support is refused: it
+needs a dynamically linked (dlink) template, and analyzing the project
+cannot see which engine classes an extension calls.
 
 The template build needs a Godot source tree at the editor's version, SCons
 and Emscripten (the version Godot's CI uses, 6.0.12 for 4.8):
@@ -65,10 +73,13 @@ Flags:
 
 // buildReport is build.json.
 type buildReport struct {
-	Platform   string `json:"platform"`
-	Preset     string `json:"preset"`
-	Godot      string `json:"godot"`
-	Emscripten string `json:"emscripten"`
+	Platform string `json:"platform"`
+	Preset   string `json:"preset"`
+	// Variant is the template variant all three exports use: threads
+	// (from the preset's thread support) and debug (-debug).
+	Variant    template.Variant `json:"variant"`
+	Godot      string           `json:"godot"`
+	Emscripten string           `json:"emscripten"`
 	// ProjectGodot is the Godot version project.godot names in
 	// config/features; empty if it names none.
 	ProjectGodot string `json:"project_godot,omitempty"`
@@ -153,7 +164,8 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	out := flags.String("o", "gdslim-web", "the output folder")
 	version := flags.String("godot", "", godotVersionUsage)
 	godot := flags.String("editor", envOr("GODOT", "godot"), "the Godot editor (env GODOT)")
-	official := flags.String("official-template", "", "the official web_nothreads_release.zip\n(default: the one installed for the editor's version)")
+	debug := flags.Bool("debug", false, "export with debug templates (official, baseline and slim) and --export-debug")
+	official := flags.String("official-template", "", "the official template of the variant, such as web_nothreads_release.zip,\nor web_release.zip for a preset with thread support, or web_nothreads_debug.zip with -debug\n(default: the one installed for the editor's version)")
 	tc := template.Toolchain{}
 	flags.StringVar(&tc.GodotSrc, "godot-src", os.Getenv("GODOT_SRC"), "the Godot source tree at the editor's version (env GODOT_SRC)")
 	flags.StringVar(&tc.Emsdk, "emsdk", os.Getenv("EMSDK"), "the emsdk folder; empty if emcc is on PATH (env EMSDK)")
@@ -203,7 +215,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := interruptible(ctx)
 	defer stop()
 	tc.Progress = stderr
-	b := builder{tc: tc, godot: *godot, cache: *cache, official: *official, stderr: stderr}
+	b := builder{tc: tc, godot: *godot, cache: *cache, official: *official, debug: *debug, stderr: stderr}
 	report, err := b.run(ctx, flags.Arg(0), *version, *profile, *exportPreset, preset, extra, *out)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim build: %v\n", err)
@@ -223,7 +235,9 @@ type builder struct {
 	godot    string
 	cache    string
 	official string
-	stderr   io.Writer
+	// debug builds and exports the debug templates.
+	debug  bool
+	stderr io.Writer
 }
 
 func (b builder) run(ctx context.Context, project, override, profilePath, presetName string, preset template.Preset, extra analyze.Excludes, out string) (buildReport, error) {
@@ -238,6 +252,11 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	if err := webPreset.Check(); err != nil {
 		return buildReport{}, err
 	}
+	threads, err := webPreset.Threads()
+	if err != nil {
+		return buildReport{}, err
+	}
+	variant := template.Variant{Threads: threads, Debug: b.debug}
 	if webPreset.Stock() {
 		_, _ = fmt.Fprintln(b.stderr, "Export: the project has no Web export preset; exporting with gdslim's stock preset")
 	} else {
@@ -311,11 +330,13 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	}
 	official := b.official
 	if official == "" {
-		if official, err = export.OfficialTemplate(godotVersion, template.TemplateName); err != nil {
+		if official, err = export.OfficialTemplate(godotVersion, variant.TemplateName()); err != nil {
 			return buildReport{}, err
 		}
 	} else if _, err := os.Stat(official); err != nil {
 		return buildReport{}, fmt.Errorf("-official-template: %w", err)
+	} else if err := checkOfficialName(official, variant); err != nil {
+		return buildReport{}, err
 	}
 
 	// Export a copy, so the project's own presets and files stay untouched.
@@ -336,7 +357,7 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 		return buildReport{}, err
 	}
 	report := buildReport{
-		Platform: "web", Preset: preset.Name, Godot: godotVersion, Emscripten: emscripten,
+		Platform: "web", Preset: preset.Name, Variant: variant, Godot: godotVersion, Emscripten: emscripten,
 		Profile: profilePath, ProjectGodot: projectVersion, GodotOverride: override, ExcludeFilter: excluded.Filter(),
 		ExportPreset: presetReport{
 			Name: webPreset.Name, Stock: webPreset.Stock(), ExcludeFilter: webPreset.Setting("exclude_filter"),
@@ -359,15 +380,15 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	}
 	defer func() { _ = sconsLog.Close() }()
 	b.tc.Log = sconsLog
-	_, _ = fmt.Fprintf(b.stderr, "Template: Godot %s, Emscripten %s, preset %s...\n", godotVersion, emscripten, preset.Name)
-	tmpl, err := template.Build(ctx, b.tc, b.cache, profile, preset)
+	_, _ = fmt.Fprintf(b.stderr, "Template: Godot %s, Emscripten %s, preset %s, %s...\n", godotVersion, emscripten, preset.Name, variant)
+	tmpl, err := template.Build(ctx, b.tc, b.cache, profile, preset, variant)
 	if err != nil {
 		return buildReport{}, fmt.Errorf("%w (see %s)", err, sconsLog.Name())
 	}
 	b.templateDone("Template", tmpl)
 	report.Template = tmpl
 	_, _ = fmt.Fprintln(b.stderr, "Baseline: the same toolchain and flags, no profile...")
-	base, err := template.BuildBaseline(ctx, b.tc, b.cache, preset)
+	base, err := template.BuildBaseline(ctx, b.tc, b.cache, preset, variant)
 	if err != nil {
 		return buildReport{}, fmt.Errorf("baseline template: %w (see %s)", err, sconsLog.Name())
 	}
@@ -381,9 +402,9 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	}
 	const officialName, baselineName, slimName = "gdslim official", "gdslim baseline", "gdslim slim"
 	cfg = export.AddPresets(cfg,
-		export.Preset{Name: officialName, Base: webPreset, ExcludeFilter: report.ExportPreset.ExcludeFilter, Template: official},
-		export.Preset{Name: baselineName, Base: webPreset, ExcludeFilter: report.ExportPreset.ExcludeFilter, Template: base.Template},
-		export.Preset{Name: slimName, Base: webPreset, ExcludeFilter: report.ExcludeFilter, Template: tmpl.Template})
+		export.Preset{Name: officialName, Base: webPreset, ExcludeFilter: report.ExportPreset.ExcludeFilter, Template: official, Debug: variant.Debug},
+		export.Preset{Name: baselineName, Base: webPreset, ExcludeFilter: report.ExportPreset.ExcludeFilter, Template: base.Template, Debug: variant.Debug},
+		export.Preset{Name: slimName, Base: webPreset, ExcludeFilter: report.ExcludeFilter, Template: tmpl.Template, Debug: variant.Debug})
 	if err := os.WriteFile(presets, cfg, 0o644); err != nil {
 		return buildReport{}, err
 	}
@@ -395,7 +416,7 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	}{{officialName, official, &report.Official}, {baselineName, base.Template, &report.Baseline}, {slimName, tmpl.Template, &report.Slim}} {
 		dir := filepath.Join(out, strings.TrimPrefix(e.preset, "gdslim "))
 		_, _ = fmt.Fprintf(b.stderr, "Export: %s...\n", dir)
-		if err := editor.Export(ctx, work, e.preset, dir); err != nil {
+		if err := editor.Export(ctx, work, e.preset, dir, variant.Debug); err != nil {
 			return buildReport{}, fmt.Errorf("%w (see %s)", err, editorLog.Name())
 		}
 		sizes, err := export.Measure(ctx, dir, brotli, b.cache)
@@ -413,6 +434,26 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	}
 	_, _ = fmt.Fprintf(b.stderr, "Wrote %s\n", filepath.Join(out, buildFile))
 	return report, nil
+}
+
+// checkOfficialName refuses an -official-template named as one of Godot's
+// other Web templates, such as web_nothreads_release.zip for a threaded
+// build: its variant would not match the baseline's and the slim one's. A
+// file named otherwise is taken as given.
+func checkOfficialName(path string, v template.Variant) error {
+	name := filepath.Base(path)
+	if name == v.TemplateName() {
+		return nil
+	}
+	for _, other := range []template.Variant{{}, {Threads: true}, {Debug: true}, {Threads: true, Debug: true}} {
+		if name == other.TemplateName() {
+			return fmt.Errorf("-official-template %s is the %s template, but this build is %s: pass %s", path, other, v, v.TemplateName())
+		}
+	}
+	if strings.HasPrefix(name, "web_dlink_") {
+		return fmt.Errorf("-official-template %s is a GDExtension (dlink) template, which gdslim does not build: pass %s", path, v.TemplateName())
+	}
+	return nil
 }
 
 // templateDone says where a template came from.

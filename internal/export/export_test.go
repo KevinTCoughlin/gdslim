@@ -147,10 +147,10 @@ func TestEditor(t *testing.T) {
 		t.Error(err)
 	}
 	out := filepath.Join(t.TempDir(), "web")
-	if err := e.Export(ctx, t.TempDir(), "gdslim (slim)", out); err != nil {
+	if err := e.Export(ctx, t.TempDir(), "gdslim (slim)", out, false); err != nil {
 		t.Errorf("Export: %v", err)
 	}
-	err := e.Export(ctx, t.TempDir(), "broken", filepath.Join(t.TempDir(), "web"))
+	err := e.Export(ctx, t.TempDir(), "broken", filepath.Join(t.TempDir(), "web"), false)
 	if err == nil || !strings.Contains(err.Error(), "wrote no index.html") {
 		t.Errorf("broken export: %v", err)
 	}

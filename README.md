@@ -121,8 +121,18 @@ templates are the official and the slim one. With more than one Web preset,
 it takes the one the editor runs, or the first; `-export-preset <name>`
 picks another, and `-export-preset none` takes gdslim's stock preset (the
 editor's defaults, every file), as does a project without a Web preset.
-`build.json` says which. A preset with thread support or GDExtension
-support is refused for now: gdslim builds only the no-threads template.
+`build.json` says which.
+
+The template variant follows the preset too. With thread support on
+(`variant/thread_support`), all three templates are the threaded ones
+(SCons `threads=yes`, the official `web_release.zip`); otherwise the
+no-threads ones (`web_nothreads_release.zip`). `-debug` exports all three
+with debug templates (`target=template_debug`, `web_debug.zip` or
+`web_nothreads_debug.zip`). Each variant, and each variant's baseline, is a
+cache entry of its own, and `build.json`'s `variant` says which was built.
+A preset with GDExtension support is refused: it needs a dynamically linked
+(dlink) template, and an extension can call any engine class, which
+analyzing the project can't see.
 
 ### Excluding files
 
@@ -148,7 +158,11 @@ doesn't start, fails a step (such as playing no sound), logs an error the
 other one doesn't, or looks different: safe allows no differing pixel,
 smallest 2 %. Against the baseline, built by the same compiler with the
 same flags, a difference can only come from the profile; against the
-official build, what the toolchain changes counts too.
+official build, what the toolchain changes counts too. A threaded export
+is served with `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`, as it needs for
+`SharedArrayBuffer`, and a load whose page isn't cross-origin isolated
+fails.
 
 Then it times the first frame of the official and slim exports, and the
 baseline when it compares against it, on

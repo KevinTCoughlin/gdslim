@@ -66,16 +66,70 @@ func PresetNames() []string {
 	})
 }
 
-// baseArgs build a Web release template without threads, the variant the
-// official no-threads export uses.
-var baseArgs = []string{"platform=web", "target=template_release", "threads=no"}
+// Variant is which of Godot's Web templates is built: with thread support
+// or without, and debug or release. The zero value is the no-threads
+// release template, the one the official no-threads export uses. Builds
+// with GDExtension support (dlink) are not a variant gdslim builds.
+type Variant struct {
+	// Threads builds with thread support (SCons threads=yes), which needs
+	// a cross-origin isolated page; else threads=no.
+	Threads bool `json:"threads"`
+	// Debug builds the debug template (target=template_debug); else the
+	// release one.
+	Debug bool `json:"debug"`
+}
 
-// TemplateFile is the file SCons writes for baseArgs, relative to the
-// Godot source tree.
-const TemplateFile = "bin/godot.web.template_release.wasm32.nothreads.zip"
+// Target is the SCons target: template_debug or template_release.
+func (v Variant) Target() string {
+	if v.Debug {
+		return "template_debug"
+	}
+	return "template_release"
+}
 
-// TemplateName is the file name Godot's export templates use for it.
-const TemplateName = "web_nothreads_release.zip"
+// SConsArgs are the SCons arguments that pick the variant.
+func (v Variant) SConsArgs() []string {
+	threads := "threads=no"
+	if v.Threads {
+		threads = "threads=yes"
+	}
+	return []string{"platform=web", "target=" + v.Target(), threads}
+}
+
+// BuiltFile is the file SCons writes for the variant, relative to the
+// Godot source tree, such as bin/godot.web.template_release.wasm32.nothreads.zip.
+func (v Variant) BuiltFile() string {
+	f := "bin/godot.web." + v.Target() + ".wasm32"
+	if !v.Threads {
+		f += ".nothreads"
+	}
+	return f + ".zip"
+}
+
+// TemplateName is the file name Godot's export templates use for the
+// variant, such as web_nothreads_release.zip; the cache uses it too.
+func (v Variant) TemplateName() string {
+	name := "web"
+	if !v.Threads {
+		name += "_nothreads"
+	}
+	if v.Debug {
+		return name + "_debug.zip"
+	}
+	return name + "_release.zip"
+}
+
+// String says what the variant is, such as "threads, debug".
+func (v Variant) String() string {
+	s := "no threads"
+	if v.Threads {
+		s = "threads"
+	}
+	if v.Debug {
+		return s + ", debug"
+	}
+	return s + ", release"
+}
 
 // EffectiveProfile applies a preset's option overrides to a build profile
 // and returns the result, canonically encoded: the same profile always
@@ -111,6 +165,10 @@ type Key struct {
 	// Inputs are the rest: the source tree's local changes and custom.py,
 	// and the environment SCons and the compiler read (Toolchain.Inputs).
 	Inputs map[string]string `json:"inputs,omitempty"`
+	// Variant is the template variant, which Flags also select (target=,
+	// threads=). It is left out for the no-threads release template, so
+	// the keys of entries built before variants encode as they did.
+	Variant Variant `json:"variant,omitzero"`
 }
 
 // NewKey returns the key for a template built by Godot version godot and
@@ -141,9 +199,9 @@ func (k Key) Hash() string {
 }
 
 // Flags returns the SCons arguments, other than the profile and -j, that
-// build a preset's template.
-func Flags(p Preset) []string {
-	return append(slices.Clone(baseArgs), p.Flags...)
+// build a preset's template of the variant.
+func Flags(p Preset, v Variant) []string {
+	return append(v.SConsArgs(), p.Flags...)
 }
 
 // SConsArgs returns the full SCons command line arguments. An empty

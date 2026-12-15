@@ -165,18 +165,46 @@ func (p WebPreset) Option(key string) string {
 	return s
 }
 
-// Check says why gdslim cannot export with the preset: it asks for a
-// template variant gdslim does not build yet (threads, or GDExtension
-// support, which needs a dynamically linked template).
+// Threads reports whether the preset turns on thread support
+// (variant/thread_support), which picks the threads template variant. A
+// value gdslim cannot read (not a bool, number or string) is an error: the
+// template has to match what the editor reads.
+func (p WebPreset) Threads() (bool, error) {
+	text := p.Options["variant/thread_support"]
+	if !scalar(text) {
+		return false, fmt.Errorf("the project's Web export preset %q sets thread support (variant/thread_support) to %s, which gdslim cannot read: set it to true or false, or pass -export-preset none to export with gdslim's stock preset",
+			p.Name, text)
+	}
+	return truthy(text), nil
+}
+
+// scalar reports whether a config value is one truthy reads exactly: a
+// bool, null, a number or a string, or absent.
+func scalar(text string) bool {
+	switch text {
+	case "", "true", "false", "null", "nil":
+		return true
+	}
+	if _, ok := analyze.ConfigString(text); ok {
+		return true
+	}
+	_, err := strconv.ParseFloat(text, 64)
+	return err == nil
+}
+
+// Check says why gdslim cannot export with the preset: it asks for
+// GDExtension support, which needs a dynamically linked (dlink) template,
+// or its thread support cannot be read. Thread support itself is a template
+// variant gdslim builds (Threads).
 func (p WebPreset) Check() error {
-	what := fmt.Sprintf("the project's Web export preset %q", p.Name)
-	if truthy(p.Options["variant/thread_support"]) {
-		return fmt.Errorf("%s turns on thread support (variant/thread_support), but gdslim builds only the no-threads template so far: "+
-			"turn thread support off in the preset, or pass -export-preset none to export with gdslim's stock preset", what)
+	if _, err := p.Threads(); err != nil {
+		return err
 	}
 	if truthy(p.Options["variant/extensions_support"]) {
-		return fmt.Errorf("%s turns on GDExtension support (variant/extensions_support), which needs a dynamically linked template that gdslim does not build yet: "+
-			"turn it off in the preset, or pass -export-preset none to export with gdslim's stock preset", what)
+		return fmt.Errorf("the project's Web export preset %q turns on GDExtension support (variant/extensions_support), which gdslim does not build: "+
+			"it needs a dynamically linked (dlink) template, and an extension can call any engine class, which analyzing the project cannot see, "+
+			"so no profile is safe for it. Turn it off in the preset if the project loads no GDExtension on the Web, "+
+			"or pass -export-preset none to export with gdslim's stock preset", p.Name)
 	}
 	return nil
 }
@@ -195,10 +223,11 @@ func (p WebPreset) Notes() []string {
 
 // presetConfig returns the [preset.i] and [preset.i.options] sections that
 // export with base's settings and options, under another name, with the
-// given template and exclude filter, encryption off and no debug template.
+// given template and exclude filter, and encryption off. The template is
+// the debug one if debug is set, else the release one; the other is empty.
 // The keys of stray, options already at that index, that base doesn't set
 // are erased.
-func presetConfig(i int, base WebPreset, name, template, exclude string, stray map[string]string) string {
+func presetConfig(i int, base WebPreset, name, template string, debug bool, exclude string, stray map[string]string) string {
 	if base.Settings == nil && base.Options == nil {
 		base = StockWebPreset()
 	}
@@ -226,8 +255,10 @@ func presetConfig(i int, base WebPreset, name, template, exclude string, stray m
 			options[k] = "null"
 		}
 	}
-	options["custom_template/debug"] = `""`
-	options["custom_template/release"] = quote(template)
+	options["custom_template/debug"], options["custom_template/release"] = `""`, quote(template)
+	if debug {
+		options["custom_template/debug"], options["custom_template/release"] = quote(template), `""`
+	}
 
 	n := strconv.Itoa(i)
 	var b strings.Builder

@@ -39,6 +39,13 @@ the verdict's reasons, "official" is the build compared with; verify.json's
 Exit status: 0 accepted, 3 refused, 1 when verification itself failed
 (including when the official build fails the scenario), 2 for bad usage.
 
+A threaded export (build.json's variant, from the Web preset's thread
+support) is served with COOP same-origin and COEP require-corp, in the
+scenario and the first-frame loads alike, and a load whose page is not
+cross-origin isolated (self.crossOriginIsolated) fails. A debug export
+(gdslim build -debug) is verified as a release one is: every export in the
+folder is debug.
+
 The game runs on gdslim's clock: it starts paused after its first frame
 and runs only the frames a step lets it, each 1/60 s of game time however
 long it takes, so a loaded machine plays the same game. A step fails if
@@ -159,6 +166,12 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "gdslim verify: preset %q: want one of %s\n", *presetName, strings.Join(template.PresetNames(), ", "))
 		return 2
 	}
+	// A threaded export needs a cross-origin isolated page: every build
+	// of it is served so, and must be.
+	o.CrossOriginIsolated = b.Variant.Threads
+	if o.CrossOriginIsolated {
+		_, _ = fmt.Fprintln(stderr, "Threaded export: serving every build with COOP same-origin and COEP require-corp, and checking the page is cross-origin isolated")
+	}
 	if o.Chrome == "" {
 		if o.Chrome, err = verify.FindChrome(); err != nil {
 			_, _ = fmt.Fprintf(stderr, "gdslim verify: %v\n", err)
@@ -180,7 +193,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	var report verifyReport
-	report.Against, report.AgainstDir = *against, reference
+	report.Against, report.AgainstDir, report.Variant = *against, reference, b.Variant
 	_, _ = fmt.Fprintf(stderr, "Comparing the slim build with the %s build, %s\n", *against, reference)
 	report.Report, err = verify.Verify(ctx, o, reference, b.Slim.Dir, out, scenario, preset, uint8(*tolerance))
 	if err == nil && *mbps > 0 {
@@ -241,6 +254,8 @@ type verifyReport struct {
 	// Against is baseline or official.
 	Against    string `json:"against"`
 	AgainstDir string `json:"against_dir"`
+	// Variant is build.json's: the template variant of every export.
+	Variant template.Variant `json:"variant"`
 	verify.Report
 }
 

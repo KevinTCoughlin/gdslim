@@ -116,7 +116,7 @@ func TestBuildRemovesLeftovers(t *testing.T) {
 
 	var progress bytes.Buffer
 	tc.Progress = &progress
-	if _, err := Build(context.Background(), tc, cache, []byte(profile), Presets["safe"]); err != nil {
+	if _, err := Build(context.Background(), tc, cache, []byte(profile), Presets["safe"], Variant{}); err != nil {
 		t.Fatalf("%v\n%s", err, tc.Log)
 	}
 	for dir, keep := range map[string]bool{
@@ -160,9 +160,9 @@ func TestWorkFolderRecordsItsOwner(t *testing.T) {
 [ "$1" = --version ] && exit 0
 for a; do case "$a" in build_profile=*) p="${a#build_profile=}" ;; esac; done
 cat "$(dirname "$p")/`+OwnerName+`" >"$FAKE_DIR/owner"
-mkdir -p bin && echo template >`+TemplateFile+`
+mkdir -p bin && echo template >`+Variant{}.BuiltFile()+`
 `)
-	if _, err := Build(context.Background(), tc, t.TempDir(), []byte(profile), Presets["safe"]); err != nil {
+	if _, err := Build(context.Background(), tc, t.TempDir(), []byte(profile), Presets["safe"], Variant{}); err != nil {
 		t.Fatalf("%v\n%s", err, tc.Log)
 	}
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(tc.GodotSrc), "owner"))

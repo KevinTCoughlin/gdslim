@@ -339,6 +339,17 @@ console.error('WARNING: 2D MSAA is not yet supported for GLES3.');`
 		t.Errorf("console: errors %q, warnings %q", r.Official.Errors, r.Official.Warnings)
 	}
 
+	if r.Official.CrossOriginIsolated || r.Slim.CrossOriginIsolated {
+		t.Error("a page served without COOP and COEP is cross-origin isolated")
+	}
+	// A threaded export's builds are served cross-origin isolated.
+	isolated := o
+	isolated.CrossOriginIsolated = true
+	r, err = Verify(ctx, isolated, page("red", ""), page("red", ""), out, s, template.Presets["safe"], 0)
+	if err != nil || !r.Verdict.Accepted || !r.Official.CrossOriginIsolated || !r.OfficialAgain.CrossOriginIsolated || !r.Slim.CrossOriginIsolated {
+		t.Errorf("isolated: %+v, %v", r, err)
+	}
+
 	r, err = Verify(ctx, o, page("red", ""), page("green", ""), out, s, template.Presets["safe"], 0)
 	// All but the clock square, which follows the same clock in both.
 	if err != nil || r.Verdict.Accepted || r.Shots[0].Differing != 320*200-50*50 || r.Shots[0].DiffPNG == "" {
