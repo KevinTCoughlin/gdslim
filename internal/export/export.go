@@ -14,20 +14,25 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 
+	"github.com/kevintcoughlin/gdslim/internal/analyze"
 	"github.com/kevintcoughlin/gdslim/internal/proc"
 )
 
-// Preset is a Web export preset, as the spike's export_presets.web.cfg
-// writes them: every resource, no threads, no extensions.
+// Preset is a Web export preset gdslim adds to the project's copy: the
+// project's own Web preset (Base), or the stock one, under another name,
+// with another template and exclude filter.
 type Preset struct {
 	Name string
+	// Base is the preset whose settings and options it exports with; the
+	// zero value means StockWebPreset.
+	Base WebPreset
 	// ExcludeFilter is the editor's comma-separated list of path globs to
-	// leave out of the pack, such as "tests/*, addons/gut/*".
+	// leave out of the pack, such as "tests/*, addons/gut/*". It replaces
+	// Base's.
 	ExcludeFilter string
 	// Template is the release template's path; empty means the official
 	// template installed for the editor's version.
@@ -39,41 +44,24 @@ func quote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
-// Config returns the preset's export_presets.cfg sections at index i.
-func (p Preset) Config(i int) string {
-	n := strconv.Itoa(i)
-	return "\n[preset." + n + "]\n\n" +
-		"name=" + quote(p.Name) + "\n" +
-		"platform=\"Web\"\nrunnable=false\nexport_filter=\"all_resources\"\ninclude_filter=\"\"\n" +
-		"exclude_filter=" + quote(p.ExcludeFilter) + "\n" +
-		"export_path=\"\"\n\n" +
-		"[preset." + n + ".options]\n\n" +
-		"custom_template/debug=\"\"\n" +
-		"custom_template/release=" + quote(p.Template) + "\n" +
-		"variant/extensions_support=false\nvariant/thread_support=false\n" +
-		"vram_texture_compression/for_desktop=true\nvram_texture_compression/for_mobile=false\n"
-}
-
-var presetSection = regexp.MustCompile(`(?m)^\[preset\.(\d+)\]`)
-
 // AddPresets appends presets to an export_presets.cfg. The editor reads
-// preset.0, preset.1, ... and stops at the first missing index, so each new
-// preset takes the first free one.
+// preset.0, preset.1, ... and stops at the first one missing, so each new
+// preset takes the first index with no [preset.N] settings. An orphaned
+// [preset.N.options] left at that index would merge into the new preset's
+// options, so its keys are erased (key=null).
 func AddPresets(cfg []byte, presets ...Preset) []byte {
-	used := map[int]bool{}
-	for _, m := range presetSection.FindAllSubmatch(cfg, -1) {
-		if n, err := strconv.Atoi(string(m[1])); err == nil {
-			used[n] = true
-		}
-	}
+	values := analyze.ConfigValues(cfg)
 	out := bytes.Clone(cfg)
 	next := 0
 	for _, p := range presets {
-		for used[next] {
+		for sectionValues(values, "preset."+strconv.Itoa(next)) != nil {
 			next++
 		}
-		used[next] = true
-		out = append(out, p.Config(next)...)
+		stray := sectionValues(values, "preset."+strconv.Itoa(next)+".options")
+		out = append(out, presetConfig(next, p.Base, p.Name, p.Template, p.ExcludeFilter, stray)...)
+		// Taken: the next preset goes after it.
+		values["preset."+strconv.Itoa(next)+"/name"] = quote(p.Name)
+		next++
 	}
 	return out
 }

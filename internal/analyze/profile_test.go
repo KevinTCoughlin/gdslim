@@ -69,7 +69,7 @@ func TestDisabledClassesSurvivesAParentLoop(t *testing.T) {
 }
 
 // The profile for magic-square, from the 32 classes the scan finds there with
-// -exclude 'tests/.*' -exclude 'addons/gut/.*' (the same with or without an
+// -exclude 'tests/*, addons/gut/*' (the same with or without an
 // earlier export's caches in .godot), and Godot 4.8's embedded class tree and
 // dependency table. It is the spike's measured profile with two corrections.
 //

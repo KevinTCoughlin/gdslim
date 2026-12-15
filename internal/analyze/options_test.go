@@ -93,10 +93,10 @@ func TestBuildDependencies(t *testing.T) {
 			map[string]bool{"module_msdfgen_enabled": true}},
 		{"MSDF setting under another importer", fstest.MapFS{"a.png.import": {Data: []byte(
 			"[remap]\nimporter=\"texture\"\n[params]\nmultichannel_signed_distance_field=true\n")}}, nil, map[string]bool{}},
-		{"excluded font", fstest.MapFS{"tests/font.ttf.import": {Data: []byte(msdf)}}, []string{"tests/.*"}, map[string]bool{}},
+		{"excluded font", fstest.MapFS{"tests/font.ttf.import": {Data: []byte(msdf)}}, []string{"tests/*"}, map[string]bool{}},
 		{"hidden folder", fstest.MapFS{".godot/font.ttf.import": {Data: []byte(msdf)}}, nil, map[string]bool{}},
 	} {
-		excluded, err := CompileExcludes(tc.exclude)
+		excluded, err := ParseExcludes(tc.exclude...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +111,7 @@ func FuzzBuildDependencies(f *testing.F) {
 	f.Add([]byte("[remap]\nimporter=\"font_data_dynamic\"\n[params]\nmultichannel_signed_distance_field=true\n"), []byte("[remap]\nimporter=\"texture\"\n"))
 	f.Add([]byte("[remap]\nimporter=&\"font_data_dynamic\" ; x\n[params]\n# note\nmultichannel_signed_distance_field=true\n"), []byte("[params\n"))
 	f.Add([]byte("[remap]\nimporter=\"font_data_dynamic\"\n[params]\nmultichannel_signed_distance_field=\"true\"\n"), []byte{})
-	excluded, err := CompileExcludes([]string{"tests/.*"})
+	excluded, err := ParseExcludes("tests/*")
 	if err != nil {
 		f.Fatal(err)
 	}

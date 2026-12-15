@@ -28,7 +28,8 @@ failed job can resume.
 1. **Analyze**: scan the project, generate a build profile (`.gdbuild`), run
    the project checks, compute the tips.
 2. **Build**: compile the export template, or take it from the cache.
-3. **Export**: run the Godot editor headless with that template and an export filter.
+3. **Export**: run the Godot editor headless with that template, the project's
+   own Web export preset and an export filter (the same one Analyze left out).
 4. **Verify**: load the official and slim exports in a headless browser, play
    the same script against both, and compare screenshots.
 5. **Report**: JSON for machines, HTML for people.

@@ -7,24 +7,34 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/kevintcoughlin/gdslim/internal/analyze"
 	"github.com/kevintcoughlin/gdslim/internal/export"
 	"github.com/kevintcoughlin/gdslim/internal/template"
 )
 
 const buildUsage = `usage: gdslim build [flags] <project>
 
-Builds a custom Web export template from the project's build profile (see
-gdslim analyze), or takes it from the cache, then exports the project twice
-with the headless editor: with the official template and every file
-(official/), and with the custom template and the export filter (slim/).
-Writes build.json in the output folder and prints it; run gdslim verify on
-that folder next.
+Analyzes the project as gdslim analyze does (on a copy, imported first),
+writes the build profile and the analysis next to the build (gdslim.gdbuild,
+analyze.json), builds a custom Web export template from the profile or takes
+it from the cache, then exports the project twice with the headless editor:
+with the official template (official/) and with the custom template and
+-exclude (slim/). With -profile, it builds from that profile instead of
+analyzing. Writes build.json in the output folder and prints it; run
+gdslim verify on that folder next.
+
+Both exports use the project's own Web export preset (its HTML shell, head
+include, canvas resize policy, PWA, VRAM compression and exclude filter),
+with encryption off; without one, gdslim's stock preset. A preset with
+thread or GDExtension support is refused: gdslim builds only the no-threads
+template so far.
 
 The template build needs a Godot source tree at the editor's version, SCons
 and Emscripten (the version Godot's CI uses, 6.0.12 for 4.8):
@@ -39,15 +49,37 @@ Flags:
 
 // buildReport is build.json.
 type buildReport struct {
-	Platform      string          `json:"platform"`
-	Preset        string          `json:"preset"`
-	Godot         string          `json:"godot"`
-	Emscripten    string          `json:"emscripten"`
-	Profile       string          `json:"profile"`
+	Platform   string `json:"platform"`
+	Preset     string `json:"preset"`
+	Godot      string `json:"godot"`
+	Emscripten string `json:"emscripten"`
+	Profile    string `json:"profile"`
+	// Analysis is the analyze report, when build analyzed the project
+	// itself (no -profile).
+	Analysis string `json:"analysis,omitempty"`
+	// ExportPreset is the preset both exports used.
+	ExportPreset presetReport `json:"export_preset"`
+	// ExcludeFilter is what the slim export leaves out: the preset's
+	// exclude filter and -exclude.
 	ExcludeFilter string          `json:"exclude_filter"`
 	Template      template.Result `json:"template"`
 	Official      exportReport    `json:"official"`
 	Slim          exportReport    `json:"slim"`
+}
+
+// presetReport says which export preset both exports used.
+type presetReport struct {
+	// Name is the project's Web export preset; empty for the stock one.
+	Name string `json:"name,omitempty"`
+	// Stock is true when the project has no Web preset (or -export-preset
+	// none), so gdslim's stock preset was used.
+	Stock bool `json:"stock"`
+	// ExcludeFilter is the preset's own, which the official export uses.
+	ExcludeFilter string `json:"exclude_filter"`
+	// Options are the preset's options as written, the templates aside.
+	Options map[string]string `json:"options"`
+	// Notes say what gdslim changed, such as turning encryption off.
+	Notes []string `json:"notes,omitempty"`
 }
 
 type exportReport struct {
@@ -82,8 +114,10 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	}
 	platform := flags.String("platform", "web", "the platform to export for (only web so far)")
 	presetName := flags.String("preset", "safe", "safe (nothing a player can see changes) or smallest (also the simpler text server)")
-	profile := flags.String("profile", "gdslim.gdbuild", "the build profile gdslim analyze wrote")
-	exclude := flags.String("exclude-filter", "", "files the slim export leaves out, as the editor's export filter:\ncomma-separated globs such as 'tests/*, addons/gut/*'")
+	profile := flags.String("profile", "", "a build profile gdslim analyze wrote\n(default: analyze the project, as gdslim analyze does)")
+	var excludes repeated
+	flags.Var(&excludes, "exclude", excludeUsage+";\nthe slim export and the analysis leave them out, the official export doesn't")
+	exportPreset := flags.String("export-preset", "", exportPresetUsage)
 	out := flags.String("o", "gdslim-web", "the output folder")
 	godot := flags.String("godot", envOr("GODOT", "godot"), "the Godot editor (env GODOT)")
 	official := flags.String("official-template", "", "the official web_nothreads_release.zip\n(default: the one installed for the editor's version)")
@@ -110,13 +144,18 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "gdslim build: -preset %q: want one of %s\n", *presetName, strings.Join(template.PresetNames(), ", "))
 		return 2
 	}
+	extra, err := analyze.ParseExcludes(excludes...)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "gdslim build: -exclude: %v\n", err)
+		return 2
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	ctx, stop := interruptible(ctx)
 	defer stop()
 	tc.Progress = stderr
 	b := builder{tc: tc, godot: *godot, cache: *cache, official: *official, stderr: stderr}
-	report, err := b.run(ctx, flags.Arg(0), *profile, preset, *exclude, *out)
+	report, err := b.run(ctx, flags.Arg(0), *profile, *exportPreset, preset, extra, *out)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim build: %v\n", err)
 		return 1
@@ -138,13 +177,35 @@ type builder struct {
 	stderr   io.Writer
 }
 
-func (b builder) run(ctx context.Context, project, profilePath string, preset template.Preset, exclude, out string) (buildReport, error) {
-	if _, err := os.Stat(filepath.Join(project, "project.godot")); err != nil {
+func (b builder) run(ctx context.Context, project, profilePath, presetName string, preset template.Preset, extra analyze.Excludes, out string) (buildReport, error) {
+	projectGodot, err := os.ReadFile(filepath.Join(project, "project.godot"))
+	if err != nil {
 		return buildReport{}, fmt.Errorf("%s: no project.godot, so not a Godot project", project)
 	}
-	profile, err := os.ReadFile(profilePath)
+	webPreset, err := projectPreset(project, presetName)
 	if err != nil {
-		return buildReport{}, fmt.Errorf("%v: write a build profile with gdslim analyze first, or pass -profile", err)
+		return buildReport{}, err
+	}
+	if err := webPreset.Check(); err != nil {
+		return buildReport{}, err
+	}
+	if webPreset.Stock() {
+		_, _ = fmt.Fprintln(b.stderr, "Export: the project has no Web export preset; exporting with gdslim's stock preset")
+	} else {
+		_, _ = fmt.Fprintf(b.stderr, "Export: with the project's Web export preset %q\n", webPreset.Name)
+	}
+	excluded := exportExcludes(webPreset, extra)
+	var profile []byte
+	var version string
+	if profilePath != "" {
+		if profile, err = os.ReadFile(profilePath); err != nil {
+			return buildReport{}, fmt.Errorf("%v: pass the profile gdslim analyze wrote, or leave out -profile to analyze the project", err)
+		}
+	} else {
+		var ok bool
+		if version, ok = analyze.ProjectVersion(projectGodot); !ok {
+			return buildReport{}, errors.New("cannot read the Godot version from config/features in project.godot: run gdslim analyze -godot <version> and pass its profile with -profile")
+		}
 	}
 	if out, err = filepath.Abs(out); err != nil {
 		return buildReport{}, err
@@ -155,7 +216,7 @@ func (b builder) run(ctx context.Context, project, profilePath string, preset te
 	}
 	// A report left from an earlier build must not outlive this one: if
 	// this build fails, gdslim verify would judge the earlier one.
-	for _, f := range []string{buildFile, verifyFile} {
+	for _, f := range []string{buildFile, verifyFile, analysisFile} {
 		if err := os.Remove(filepath.Join(out, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return buildReport{}, err
 		}
@@ -180,6 +241,10 @@ func (b builder) run(ctx context.Context, project, profilePath string, preset te
 		return buildReport{}, fmt.Errorf("the editor %s is %s, but the source tree %s is %s: use the same version for both",
 			b.godot, strings.TrimSpace(editorVersion), b.tc.GodotSrc, godotVersion)
 	}
+	if version != "" && !template.EditorMatches(editorVersion, version) {
+		return buildReport{}, fmt.Errorf("the editor %s is %s, but the project is for Godot %s: use a %s editor and source tree",
+			b.godot, strings.TrimSpace(editorVersion), version, version)
+	}
 	official := b.official
 	if official == "" {
 		if official, err = export.OfficialTemplate(godotVersion, template.TemplateName); err != nil {
@@ -187,6 +252,41 @@ func (b builder) run(ctx context.Context, project, profilePath string, preset te
 		}
 	} else if _, err := os.Stat(official); err != nil {
 		return buildReport{}, fmt.Errorf("-official-template: %w", err)
+	}
+
+	// Export a copy, so the project's own presets and files stay untouched.
+	// It is imported before anything else: the analysis reads what the
+	// import writes, as gdslim analyze does on its own copy.
+	work := filepath.Join(out, "project")
+	for _, d := range []string{work, filepath.Join(out, "official"), filepath.Join(out, "slim")} {
+		if err := os.RemoveAll(d); err != nil {
+			return buildReport{}, err
+		}
+	}
+	// Not the output folder itself, when it is inside the project.
+	if err := export.CopyProject(project, work, out); err != nil {
+		return buildReport{}, fmt.Errorf("copying the project: %w", err)
+	}
+	_, _ = fmt.Fprintln(b.stderr, "Export: importing a copy...")
+	if err := editor.Import(ctx, work); err != nil {
+		return buildReport{}, err
+	}
+	report := buildReport{
+		Platform: "web", Preset: preset.Name, Godot: godotVersion, Emscripten: emscripten,
+		Profile: profilePath, ExcludeFilter: excluded.Filter(),
+		ExportPreset: presetReport{
+			Name: webPreset.Name, Stock: webPreset.Stock(), ExcludeFilter: webPreset.Setting("exclude_filter"),
+			Options: maps.Clone(webPreset.Options), Notes: webPreset.Notes(),
+		},
+	}
+	delete(report.ExportPreset.Options, "custom_template/debug")
+	delete(report.ExportPreset.Options, "custom_template/release")
+	if profilePath == "" {
+		if profile, err = b.analyze(work, version, webPreset, excluded, out); err != nil {
+			return buildReport{}, err
+		}
+		report.Profile = filepath.Join(out, profileFile)
+		report.Analysis = filepath.Join(out, analysisFile)
 	}
 
 	sconsLog, err := os.Create(filepath.Join(logs, "scons.log"))
@@ -205,18 +305,8 @@ func (b builder) run(ctx context.Context, project, profilePath string, preset te
 	} else {
 		_, _ = fmt.Fprintf(b.stderr, "Template: built in %.0f s, %s\n", tmpl.Seconds, tmpl.Template)
 	}
+	report.Template = tmpl
 
-	// Export a copy, so the project's own presets and files stay untouched.
-	work := filepath.Join(out, "project")
-	for _, d := range []string{work, filepath.Join(out, "official"), filepath.Join(out, "slim")} {
-		if err := os.RemoveAll(d); err != nil {
-			return buildReport{}, err
-		}
-	}
-	// Not the output folder itself, when it is inside the project.
-	if err := export.CopyProject(project, work, out); err != nil {
-		return buildReport{}, fmt.Errorf("copying the project: %w", err)
-	}
 	presets := filepath.Join(work, "export_presets.cfg")
 	cfg, err := os.ReadFile(presets)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -224,20 +314,12 @@ func (b builder) run(ctx context.Context, project, profilePath string, preset te
 	}
 	const officialName, slimName = "gdslim official", "gdslim slim"
 	cfg = export.AddPresets(cfg,
-		export.Preset{Name: officialName, Template: official},
-		export.Preset{Name: slimName, ExcludeFilter: exclude, Template: tmpl.Template})
+		export.Preset{Name: officialName, Base: webPreset, ExcludeFilter: report.ExportPreset.ExcludeFilter, Template: official},
+		export.Preset{Name: slimName, Base: webPreset, ExcludeFilter: report.ExcludeFilter, Template: tmpl.Template})
 	if err := os.WriteFile(presets, cfg, 0o644); err != nil {
 		return buildReport{}, err
 	}
-	_, _ = fmt.Fprintln(b.stderr, "Export: importing...")
-	if err := editor.Import(ctx, work); err != nil {
-		return buildReport{}, err
-	}
 	brotli, _ := exec.LookPath("brotli")
-	report := buildReport{
-		Platform: "web", Preset: preset.Name, Godot: godotVersion, Emscripten: emscripten,
-		Profile: profilePath, ExcludeFilter: exclude, Template: tmpl,
-	}
 	for _, e := range []struct {
 		preset   string
 		template string
@@ -261,6 +343,34 @@ func (b builder) run(ctx context.Context, project, profilePath string, preset te
 	_, _ = fmt.Fprintf(b.stderr, "Official %s, slim %s (%s); wrote %s\n",
 		mb(o), mb(s), saved(o, s), filepath.Join(out, buildFile))
 	return report, nil
+}
+
+// profileFile and analysisFile are where gdslim build writes the profile
+// and the analysis when it analyzes the project itself.
+const (
+	profileFile  = "gdslim.gdbuild"
+	analysisFile = "analyze.json"
+)
+
+// analyze analyzes the imported copy work, as gdslim analyze does once it
+// has imported its own copy, and writes the profile and the report to out.
+func (b builder) analyze(work, version string, preset export.WebPreset, excluded analyze.Excludes, out string) ([]byte, error) {
+	notImported, err := analyze.StaleImports(os.DirFS(work), version, excluded)
+	if err != nil {
+		return nil, err
+	}
+	if len(notImported) > 0 {
+		_, _ = fmt.Fprintf(b.stderr, "Note: after the import, %s still not imported (%s); classes named only in their imported files are not read\n",
+			plural(len(notImported), "file is"), describeUnimported(notImported))
+	}
+	report, profile, err := profileProject(work, version, preset, excluded, notImported)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeAnalysis(&report, profile, filepath.Join(out, profileFile), b.stderr); err != nil {
+		return nil, err
+	}
+	return profile, writeJSON(filepath.Join(out, analysisFile), report)
 }
 
 func mb(f export.File) string {

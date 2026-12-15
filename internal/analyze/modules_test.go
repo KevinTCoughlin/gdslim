@@ -61,7 +61,7 @@ func TestProjectModuleFacts(t *testing.T) {
 		"addons/x/model.gd":         "rpc_config",
 		"translations/t.csv.import": "[remap]\nimporter=\"csv_translation\"\n",
 	})
-	excluded, err := CompileExcludes([]string{`tests/.*`})
+	excluded, err := ParseExcludes(`tests/*`)
 	if err != nil {
 		t.Fatal(err)
 	}

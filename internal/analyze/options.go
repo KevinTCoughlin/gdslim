@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"regexp"
 	"slices"
 
 	"github.com/kevintcoughlin/gdslim/internal/godotdata"
@@ -128,7 +127,7 @@ func loadBuildOptions(version string) (BuildOptions, error) {
 // fonts do: one imported as a multichannel signed distance field needs
 // module_msdfgen_enabled. It reads the .import files the editor would (see
 // walkProject), skipping excluded sources.
-func BuildDependencies(project fs.FS, excluded []*regexp.Regexp) (map[string]bool, error) {
+func BuildDependencies(project fs.FS, excluded Excludes) (map[string]bool, error) {
 	deps := map[string]bool{}
 	err := walkProject(project, projectDataDir(project), excluded, func(p string) error {
 		if suffix(p) != ".import" {
