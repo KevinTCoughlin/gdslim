@@ -125,7 +125,11 @@ Builds may run at once, so:
   SCons runs there. A second build in that tree waits, says so, and gives up
   at its timeout. Builds in different trees run in parallel.
 - A build compiles into a folder of its own and renames it into the cache
-  only once it is complete.
+  only once it is complete. The folder records the build's process (pid,
+  host and start time). A build killed outright (SIGKILL, a crash) can't
+  remove it, so the next build does, once that process is gone: no process
+  has the pid, or the one that has it started at another time. A folder
+  whose process may still run is kept.
 - Each entry has a manifest: its key and the template's size and SHA-256. An
   entry whose manifest or template doesn't match is rebuilt, never used.
 - Stopping a build (its timeout, Ctrl-C) stops SCons and every compiler it

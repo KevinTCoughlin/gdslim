@@ -96,7 +96,8 @@ baseline tells the toolchain's effect apart from the profile's:
 `-exclude` (the `.pck`).
 Builds can run at once: builds in one source tree take turns (the second
 waits, and says so), and the cache only ever holds complete templates, each
-checked against its manifest before it is used.
+checked against its manifest before it is used. What a killed build left in
+the cache is removed by the next build, once the killed one's process is gone.
 It needs the Godot editor, a Godot source tree at the same version, SCons and
 Emscripten; `gdslim build -h` says where to get them. The **safe** preset
 builds with full link-time optimization for size; **smallest** also swaps in

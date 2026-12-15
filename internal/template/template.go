@@ -137,7 +137,9 @@ type Manifest struct {
 // SCons writes its objects and output into the tree; a build that has to
 // wait says so on t.Progress, and gives up when ctx is done. Each build
 // compiles into a folder of its own and moves it into the cache only once
-// it is complete, so the cache only ever holds whole entries.
+// it is complete, so the cache only ever holds whole entries. A build
+// stopped before it could remove its work folder, as by SIGKILL, leaves it
+// behind; the next build removes it once that build's process is gone.
 func Build(ctx context.Context, t Toolchain, cacheDir string, profile []byte, p Preset) (Result, error) {
 	effective, err := EffectiveProfile(profile, p)
 	if err != nil {
@@ -172,6 +174,7 @@ func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, 
 	key.Inputs = inputs
 	hash := key.Hash()
 	templates := filepath.Join(cacheDir, "templates")
+	removeLeftovers(templates, t.progress())
 	dir := filepath.Join(templates, hash)
 	r := Result{Key: key, Hash: hash, Template: filepath.Join(dir, TemplateName)}
 	cached := func() (Result, bool) {
@@ -202,7 +205,7 @@ func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, 
 	if err := os.MkdirAll(templates, 0o755); err != nil {
 		return Result{}, err
 	}
-	work, err := os.MkdirTemp(templates, hash+".tmp-")
+	work, err := newWorkDir(templates, hash)
 	if err != nil {
 		return Result{}, err
 	}
@@ -246,6 +249,12 @@ func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, 
 	m := Manifest{Key: key, Hash: hash, Template: TemplateName, SHA256: sum, Size: size,
 		BuildSeconds: r.Seconds, Built: time.Now().UTC().Format(time.RFC3339)}
 	if err := writeManifest(work, m); err != nil {
+		return Result{}, err
+	}
+	// The entry is the template and its manifest, not the owner record. A
+	// build killed between here and the rename leaves a folder with no
+	// record, which other builds leave alone for unrecordedAge.
+	if err := os.Remove(filepath.Join(work, OwnerName)); err != nil {
 		return Result{}, err
 	}
 	if err := install(work, dir, key); err != nil {
