@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -174,6 +175,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	cache := flags.String("cache", envOr("GDSLIM_CACHE", defaultCache()), "where templates are kept (env GDSLIM_CACHE)")
 	var opts analyze.Options
 	flags.BoolVar(&opts.AllMembers, "all-members", false, allMembersUsage+"\n(when build analyzes the project)")
+	fromCache := flags.String("from-cache", "", "take both templates from the cache only, never build them: the toolchain's\nidentity that keys them, as gdslim template -identify printed it, is read\nfrom this file, and the toolchain itself is not needed. A template the cache\ndoesn't have makes build write "+template.RequestName+" and exit 4\n(gdslim serve's sandboxed jobs)")
 	timeout := flags.Duration("timeout", time.Hour, "the longest the whole build may take, waiting for\nanother build in the same source tree included")
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -218,7 +220,25 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	tc.Progress = stderr
 	b := builder{tc: tc, godot: *godot, cache: *cache, official: *official, debug: *debug, analyzeOpts: opts, stderr: stderr}
+	if *fromCache != "" {
+		data, err := os.ReadFile(*fromCache)
+		if err == nil {
+			b.identity = new(template.Identity)
+			err = json.Unmarshal(data, b.identity)
+		}
+		if err == nil && (b.identity.Godot == "" || b.identity.Emscripten == "") {
+			err = errors.New("no Godot or Emscripten version in it")
+		}
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "gdslim build: -from-cache %s: %v\n", *fromCache, err)
+			return 2
+		}
+	}
 	report, err := b.run(ctx, flags.Arg(0), *version, *profile, *exportPreset, preset, extra, *out)
+	if errors.Is(err, errNeedTemplates) {
+		_, _ = fmt.Fprintf(stderr, "gdslim build: %v\n", err)
+		return exitNeedTemplates
+	}
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim build: %v\n", err)
 		return 1
@@ -241,8 +261,19 @@ type builder struct {
 	debug bool
 	// analyzeOpts is how build analyzes the project, without -profile.
 	analyzeOpts analyze.Options
-	stderr      io.Writer
+	// identity, for -from-cache, is the toolchain's: templates come from
+	// the cache only.
+	identity *template.Identity
+	stderr   io.Writer
 }
+
+// exitNeedTemplates is gdslim build's exit status when -from-cache finds
+// a template missing from the cache.
+const exitNeedTemplates = 4
+
+// errNeedTemplates is build's error when -from-cache finds a template
+// missing.
+var errNeedTemplates = errors.New("a template is not in the cache")
 
 func (b builder) run(ctx context.Context, project, override, profilePath, presetName string, preset template.Preset, extra analyze.Excludes, out string) (buildReport, error) {
 	projectGodot, err := os.ReadFile(filepath.Join(project, "project.godot"))
@@ -299,15 +330,17 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	}
 	// A report left from an earlier build must not outlive this one: if
 	// this build fails, gdslim verify would judge the earlier one.
-	for _, f := range []string{buildFile, verifyFile, analysisFile} {
+	for _, f := range []string{buildFile, verifyFile, analysisFile, template.RequestName} {
 		if err := os.Remove(filepath.Join(out, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return buildReport{}, err
 		}
 	}
 
 	// Check every tool before the long compile.
-	godotVersion, emscripten, err := b.tc.Versions(ctx)
-	if err != nil {
+	var godotVersion, emscripten string
+	if b.identity != nil {
+		godotVersion, emscripten = b.identity.Godot, b.identity.Emscripten
+	} else if godotVersion, emscripten, err = b.tc.Versions(ctx); err != nil {
 		return buildReport{}, err
 	}
 	editorLog, err := os.Create(filepath.Join(logs, "godot.log"))
@@ -385,26 +418,11 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 		report.Analysis = filepath.Join(out, analysisFile)
 	}
 
-	sconsLog, err := os.Create(filepath.Join(logs, "scons.log"))
+	tmpl, base, err := b.templates(ctx, logs, profile, preset, variant, godotVersion, emscripten, out)
 	if err != nil {
 		return buildReport{}, err
 	}
-	defer func() { _ = sconsLog.Close() }()
-	b.tc.Log = sconsLog
-	_, _ = fmt.Fprintf(b.stderr, "Template: Godot %s, Emscripten %s, preset %s, %s...\n", godotVersion, emscripten, preset.Name, variant)
-	tmpl, err := template.Build(ctx, b.tc, b.cache, profile, preset, variant)
-	if err != nil {
-		return buildReport{}, fmt.Errorf("%w (see %s)", err, sconsLog.Name())
-	}
-	b.templateDone("Template", tmpl)
-	report.Template = tmpl
-	_, _ = fmt.Fprintln(b.stderr, "Baseline: the same toolchain and flags, no profile...")
-	base, err := template.BuildBaseline(ctx, b.tc, b.cache, preset, variant)
-	if err != nil {
-		return buildReport{}, fmt.Errorf("baseline template: %w (see %s)", err, sconsLog.Name())
-	}
-	b.templateDone("Baseline", base)
-	report.BaselineTemplate = base
+	report.Template, report.BaselineTemplate = tmpl, base
 
 	presets := filepath.Join(work, "export_presets.cfg")
 	cfg, err := os.ReadFile(presets)
@@ -445,6 +463,54 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	}
 	_, _ = fmt.Fprintf(b.stderr, "Wrote %s\n", filepath.Join(out, buildFile))
 	return report, nil
+}
+
+// templates builds the profile's template and the baseline, or takes them
+// from the cache; with -from-cache, only takes them, and writes a
+// template.Request in out for those the cache lacks.
+func (b builder) templates(ctx context.Context, logs string, profile []byte, preset template.Preset, variant template.Variant, godotVersion, emscripten, out string) (tmpl, base template.Result, err error) {
+	_, _ = fmt.Fprintf(b.stderr, "Template: Godot %s, Emscripten %s, preset %s, %s...\n", godotVersion, emscripten, preset.Name, variant)
+	if b.identity != nil {
+		req := template.Request{Godot: godotVersion, Preset: preset.Name, Variant: variant}
+		if tmpl, err = template.Lookup(b.cache, *b.identity, profile, preset, variant); errors.Is(err, fs.ErrNotExist) {
+			req.Profile, req.Missing = string(profile), append(req.Missing, "template")
+		} else if err != nil {
+			return tmpl, base, err
+		} else {
+			b.templateDone("Template", tmpl)
+		}
+		if base, err = template.Lookup(b.cache, *b.identity, nil, preset, variant); errors.Is(err, fs.ErrNotExist) {
+			req.Missing = append(req.Missing, "baseline")
+		} else if err != nil {
+			return tmpl, base, fmt.Errorf("baseline template: %w", err)
+		} else {
+			b.templateDone("Baseline", base)
+		}
+		if len(req.Missing) > 0 {
+			if err := writeJSON(filepath.Join(out, template.RequestName), req); err != nil {
+				return tmpl, base, err
+			}
+			_, _ = fmt.Fprintf(b.stderr, "Template: the cache has no %s; asked for in %s\n", strings.Join(req.Missing, " or "), filepath.Join(out, template.RequestName))
+			return tmpl, base, errNeedTemplates
+		}
+		return tmpl, base, nil
+	}
+	sconsLog, err := os.Create(filepath.Join(logs, "scons.log"))
+	if err != nil {
+		return tmpl, base, err
+	}
+	defer func() { _ = sconsLog.Close() }()
+	b.tc.Log = sconsLog
+	if tmpl, err = template.Build(ctx, b.tc, b.cache, profile, preset, variant); err != nil {
+		return tmpl, base, fmt.Errorf("%w (see %s)", err, sconsLog.Name())
+	}
+	b.templateDone("Template", tmpl)
+	_, _ = fmt.Fprintln(b.stderr, "Baseline: the same toolchain and flags, no profile...")
+	if base, err = template.BuildBaseline(ctx, b.tc, b.cache, preset, variant); err != nil {
+		return tmpl, base, fmt.Errorf("baseline template: %w (see %s)", err, sconsLog.Name())
+	}
+	b.templateDone("Baseline", base)
+	return tmpl, base, nil
 }
 
 // checkOfficialName refuses an -official-template named as one of Godot's

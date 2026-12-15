@@ -325,11 +325,17 @@ func templatesDir(goos, home, xdgData, appData string) string {
 	return filepath.Join(xdgData, "godot", "export_templates")
 }
 
+// TemplatesRoot returns the folder where the editor installs export
+// templates, a folder per version.
+func TemplatesRoot() string {
+	home, _ := os.UserHomeDir()
+	return templatesDir(runtime.GOOS, home, os.Getenv("XDG_DATA_HOME"), os.Getenv("APPDATA"))
+}
+
 // OfficialTemplate returns the installed official template file for an
 // editor version, such as "4.8.stable".
 func OfficialTemplate(version, file string) (string, error) {
-	home, _ := os.UserHomeDir()
-	p := filepath.Join(templatesDir(runtime.GOOS, home, os.Getenv("XDG_DATA_HOME"), os.Getenv("APPDATA")), version, file)
+	p := filepath.Join(TemplatesRoot(), version, file)
 	if _, err := os.Stat(p); err != nil {
 		return "", fmt.Errorf("the official template %s is not installed (no %s): install Godot %s's export templates from the editor, or pass -official-template", file, p, version)
 	}

@@ -162,32 +162,25 @@ func BuildBaseline(ctx context.Context, t Toolchain, cacheDir string, p Preset, 
 // build builds or takes from the cache the template of the variant for an
 // effective profile (nil for the baseline) and preset.
 func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, p Preset, v Variant) (Result, error) {
-	godot, emscripten, err := t.Versions(ctx)
-	if err != nil {
-		return Result{}, err
-	}
-	inputs, err := t.Inputs(ctx)
+	id, err := t.Identify(ctx)
 	if err != nil {
 		return Result{}, err
 	}
 	flags := Flags(p, v)
-	key := NewKey(godot, emscripten, effective, flags)
-	key.Inputs = inputs
-	key.Variant = v
+	key := id.key(effective, flags, v)
 	hash := key.Hash()
 	templates := filepath.Join(cacheDir, "templates")
 	removeLeftovers(templates, t.progress())
 	dir := filepath.Join(templates, hash)
 	r := Result{Key: key, Hash: hash, Template: filepath.Join(dir, v.TemplateName())}
 	cached := func() (Result, bool) {
-		m, err := ReadEntry(dir, key)
+		r, err := lookup(cacheDir, key)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
 				_, _ = fmt.Fprintf(t.progress(), "Template: rebuilding the cache entry %s: %v\n", dir, err)
 			}
 			return r, false
 		}
-		r.SHA256, r.Cached = m.SHA256, true
 		return r, true
 	}
 	if r, ok := cached(); ok {
@@ -274,6 +267,67 @@ func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, 
 	} else {
 		return Result{}, err
 	}
+	return r, nil
+}
+
+// Identity is what, besides the build profile, the preset and the variant,
+// decides the template a toolchain builds, and so keys the cache: the
+// Godot and Emscripten versions, and the rest of Toolchain.Inputs.
+type Identity struct {
+	Godot      string            `json:"godot"`
+	Emscripten string            `json:"emscripten"`
+	Inputs     map[string]string `json:"inputs,omitempty"`
+}
+
+// Identify checks every tool is there, as Versions does, and returns the
+// toolchain's identity.
+func (t Toolchain) Identify(ctx context.Context) (Identity, error) {
+	godot, emscripten, err := t.Versions(ctx)
+	if err != nil {
+		return Identity{}, err
+	}
+	inputs, err := t.Inputs(ctx)
+	if err != nil {
+		return Identity{}, err
+	}
+	return Identity{Godot: godot, Emscripten: emscripten, Inputs: inputs}, nil
+}
+
+// key returns the key of the template of the variant built with flags from
+// the effective profile (nil for the baseline).
+func (id Identity) key(effective []byte, flags []string, v Variant) Key {
+	key := NewKey(id.Godot, id.Emscripten, effective, flags)
+	key.Inputs = id.Inputs
+	key.Variant = v
+	return key
+}
+
+// Lookup returns the template Build would return for a build profile (nil
+// for BuildBaseline's) if the cache already holds it, without the
+// toolchain: id says what the toolchain would build. It never builds, and
+// never writes to the cache, so it can read one it may not change. The
+// error wraps fs.ErrNotExist if the cache has no entry for it.
+func Lookup(cacheDir string, id Identity, profile []byte, p Preset, v Variant) (Result, error) {
+	var effective []byte
+	if profile != nil {
+		var err error
+		if effective, err = EffectiveProfile(profile, p); err != nil {
+			return Result{}, err
+		}
+	}
+	return lookup(cacheDir, id.key(effective, Flags(p, v), v))
+}
+
+// lookup returns the cache's entry for key, checked as ReadEntry checks it.
+func lookup(cacheDir string, key Key) (Result, error) {
+	hash := key.Hash()
+	dir := filepath.Join(cacheDir, "templates", hash)
+	r := Result{Key: key, Hash: hash, Template: filepath.Join(dir, key.Variant.TemplateName())}
+	m, err := ReadEntry(dir, key)
+	if err != nil {
+		return r, err
+	}
+	r.SHA256, r.Cached = m.SHA256, true
 	return r, nil
 }
 
@@ -416,4 +470,24 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// RequestName is the file gdslim build -from-cache writes in its output
+// folder when the cache lacks a template it needs: a Request.
+const RequestName = "template-request.json"
+
+// Request is what a build that may only take templates from the cache
+// needs built: the template for its profile, the baseline, or both. The
+// build profile is the one it wrote; whoever builds from it must check it
+// first (analyze.CheckProfile), since the build that wrote it ran the
+// project.
+type Request struct {
+	Godot   string  `json:"godot"`
+	Preset  string  `json:"preset"`
+	Variant Variant `json:"variant"`
+	// Profile is the build profile, as analyze wrote it; empty when only
+	// the baseline is missing.
+	Profile string `json:"profile,omitempty"`
+	// Missing are "template", "baseline" or both.
+	Missing []string `json:"missing"`
 }
