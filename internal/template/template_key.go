@@ -106,6 +106,9 @@ type Key struct {
 	Emscripten string   `json:"emscripten"`
 	Profile    string   `json:"profile_sha256"`
 	Flags      []string `json:"flags"`
+	// Inputs are the rest: the source tree's local changes and custom.py,
+	// and the environment SCons and the compiler read (Toolchain.Inputs).
+	Inputs map[string]string `json:"inputs,omitempty"`
 }
 
 // NewKey returns the key for a template built by Godot version godot and
@@ -119,9 +122,10 @@ func NewKey(godot, emscripten string, profile []byte, flags []string) Key {
 	return Key{Godot: godot, Emscripten: emscripten, Profile: hex.EncodeToString(sum[:]), Flags: f}
 }
 
-// Hash is the key's cache entry name: the SHA-256 of its JSON encoding.
+// Hash is the key's cache entry name: the SHA-256 of its JSON encoding
+// (which sorts the inputs by name).
 func (k Key) Hash() string {
-	data, _ := json.Marshal(k) // a struct of strings always encodes
+	data, _ := json.Marshal(k) // strings always encode
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }

@@ -79,9 +79,13 @@ is kept without one.
 
 `gdslim build` compiles a custom Web export template from the profile, or
 takes it from the cache (`~/.cache/gdslim`, keyed by the Godot version, the
-Emscripten version, the profile and the build flags), then exports the
-project twice with the headless editor: with the official template
+Emscripten version, the profile, the build flags, the source tree's local
+changes and `custom.py`, and the environment SCons reads, such as
+`SCONSFLAGS`), then exports the project twice with the headless editor: with the official template
 (`out/official`) and with the custom one and the export filter (`out/slim`).
+Builds can run at once: builds in one source tree take turns (the second
+waits, and says so), and the cache only ever holds complete templates, each
+checked against its manifest before it is used.
 It needs the Godot editor, a Godot source tree at the same version, SCons and
 Emscripten; `gdslim build -h` says where to get them. The **safe** preset
 builds with full link-time optimization for size; **smallest** also swaps in

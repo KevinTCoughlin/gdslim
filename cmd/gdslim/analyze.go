@@ -221,6 +221,8 @@ func describeUnimported(files []analyze.Unimported) string {
 func importCopy(dir, work, editorPath, version, state string, stderr io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
+	ctx, stop := interruptible(ctx)
+	defer stop()
 	log, err := os.Create(filepath.Join(work, "godot.log"))
 	if err != nil {
 		return err
