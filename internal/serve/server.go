@@ -330,7 +330,7 @@ func (s *Server) parseSubmission(w http.ResponseWriter, r *http.Request) (submis
 			break
 		}
 		if err != nil {
-			return sub, err
+			return sub, malformed(err)
 		}
 		name := part.FormName()
 		if name == "project" && part.FileName() != "" {
@@ -345,7 +345,7 @@ func (s *Server) parseSubmission(w http.ResponseWriter, r *http.Request) (submis
 		}
 		value, err := io.ReadAll(io.LimitReader(part, maxField+1))
 		if err != nil {
-			return sub, err
+			return sub, malformed(err)
 		}
 		if len(value) > maxField {
 			return sub, badRequest{fmt.Sprintf("field %q is longer than %d bytes", name, maxField)}
@@ -370,6 +370,32 @@ func (s *Server) parseSubmission(w http.ResponseWriter, r *http.Request) (submis
 	return sub, s.check(&sub)
 }
 
+// malformed is an error reading the form: the client's, a body cut short
+// or not the multipart form it says it is (400), unless it was too large
+// or too slow, which fail says so.
+func malformed(err error) error {
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) || errors.Is(err, errSlowUpload) {
+		return err
+	}
+	return badRequest{"reading the form: " + err.Error()}
+}
+
+// readErr remembers the error its reader returned, so a copy's read error
+// can be told from its write error.
+type readErr struct {
+	r   io.Reader
+	err error
+}
+
+func (r *readErr) Read(b []byte) (int, error) {
+	n, err := r.r.Read(b)
+	if err != nil && err != io.EOF {
+		r.err = err
+	}
+	return n, err
+}
+
 // saveUpload streams an archive into the tmp folder, hashing it.
 func (s *Server) saveUpload(part *multipart.Part) (string, string, error) {
 	f, err := os.CreateTemp(s.M.tmpDir(), "upload-*.zip")
@@ -377,7 +403,11 @@ func (s *Server) saveUpload(part *multipart.Part) (string, string, error) {
 		return "", "", err
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), part)
+	src := &readErr{r: part}
+	n, err := io.Copy(io.MultiWriter(f, h), src)
+	if err != nil && err == src.err {
+		err = malformed(err)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
