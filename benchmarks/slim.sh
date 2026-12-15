@@ -49,7 +49,7 @@ grep -v -e '^#' -e '^[[:space:]]*$' "$here/projects.tsv" | while IFS=$'\t' read 
 	for preset in $presets; do
 		out="$dest/slim/$name-$preset"
 		# shellcheck disable=SC2086 # BUILD_FLAGS is a list of flags
-		"$gdslim" build -godot "$godot" -preset "$preset" -profile "$profile" "${exclude[@]}" \
+		"$gdslim" build -editor "$godot" -preset "$preset" -profile "$profile" "${exclude[@]}" \
 			${BUILD_FLAGS:-} -o "$out" "$project" >/dev/null 2>"$out.build.log" || {
 			echo "$name $preset: build failed, see $out.build.log" >&2
 			continue

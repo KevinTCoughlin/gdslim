@@ -1,5 +1,6 @@
-# 3d-platformer at 960x640: the robot idles, runs forward, jumps, shoots
-# (Control, a physical key, as the project maps it) and turns left. The
+# 3d-platformer at 960x640: the robot idles, runs forward toward an enemy,
+# jumps, shoots (Control, a physical key, as the project maps it) and turns
+# left; the follow camera turns with it, casting rays to avoid walls. The
 # jump and shoot sounds (WAV, through AudioStreamRandomizer) and the
 # enemies' walk loop (AudioStreamPlayer3D) must reach the speakers. Waits are
 # in the game's own time (60 frames a second), so the physics play out the
