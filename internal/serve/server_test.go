@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 type testServer struct {
@@ -582,4 +583,34 @@ func FuzzSubmit(f *testing.F) {
 			t.Fatalf("%d: %s", rec.Code, rec.Body)
 		}
 	})
+}
+
+// A job's name comes from the archive's file name, which the client
+// chooses: kept to a file name's length, since every job, and the list of
+// them on each page, holds it for good.
+func TestSubmitLongFileName(t *testing.T) {
+	ts := newServer(t, func(s *Server) { s.MaxUpload = 4 << 20 })
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	name := strings.Repeat("é", 1<<20) + ".zip"
+	w, _ := mw.CreateFormFile("project", name)
+	_, _ = w.Write(makeZip(t, project))
+	_ = mw.Close()
+	req, _ := http.NewRequest("POST", ts.URL+"/jobs", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Origin", ts.URL)
+	req.Header.Set("Accept", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("%s: %s", resp.Status, msg)
+	}
+	jobs := ts.m.List()
+	if len(jobs) != 1 || len(jobs[0].Name) > maxJobName || !utf8.ValidString(jobs[0].Name) || !strings.HasPrefix(jobs[0].Name, "éé") {
+		t.Errorf("job name of %d bytes", len(jobs[0].Name))
+	}
 }

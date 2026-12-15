@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kevintcoughlin/gdslim/internal/analyze"
 	"github.com/kevintcoughlin/gdslim/internal/godotdata"
@@ -226,9 +227,9 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	j := Job{Spec: sub.spec}
 	var prepare func(string) error
 	if sub.path != "" {
-		j.Name, j.Path = filepath.Base(sub.path), sub.path
+		j.Name, j.Path = jobName(filepath.Base(sub.path)), sub.path
 	} else {
-		j.Name = strings.TrimSuffix(sub.name, path.Ext(sub.name))
+		j.Name = jobName(strings.TrimSuffix(sub.name, path.Ext(sub.name)))
 		spec, _ := json.Marshal(sub.spec)
 		key := sha256.Sum256(append([]byte(sub.sum+"\x00"), spec...))
 		j.Key = hex.EncodeToString(key[:])
@@ -271,6 +272,24 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.created(w, r, j, http.StatusCreated)
+}
+
+// maxJobName is the most bytes of a job's name: a file name's most.
+const maxJobName = 255
+
+// jobName cuts a name the client chose to maxJobName bytes, at a whole
+// character: every job keeps it, and every page lists it.
+func jobName(s string) string {
+	if len(s) <= maxJobName {
+		return s
+	}
+	// Back to the start of the character the cut falls in, if any.
+	for i := maxJobName; i > maxJobName-utf8.UTFMax; i-- {
+		if utf8.RuneStart(s[i]) {
+			return s[:i]
+		}
+	}
+	return s[:maxJobName]
 }
 
 // created answers a submission: JSON for a client that asks for it, else
