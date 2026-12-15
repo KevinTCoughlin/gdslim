@@ -32,7 +32,7 @@ From a clone, with Go 1.26 or later:
 
 ```sh
 go build ./cmd/gdslim
-./gdslim analyze -exclude 'tests/.*' path/to/project > report.json
+./gdslim analyze -exclude 'tests/*, addons/gut/*' path/to/project > report.json
 ```
 
 `gdslim analyze` scans the project and writes `gdslim.gdbuild`, a build
@@ -40,8 +40,8 @@ profile that disables the engine classes the project does not use and turns
 off the build options it does not need, such as 3D, physics or XR, by the
 editor's own rules. It also turns off the engine modules the project does not
 need, such as networking, audio codecs or image formats; the report says why
-it keeps each one it keeps. Godot 4.8 is supported. `-exclude` takes the paths your
-export leaves out; the JSON report lists the classes used and disabled and the
+it keeps each one it keeps. Godot 4.8 is supported. `-exclude` takes the files your
+export leaves out (see [Excluding files](#excluding-files)); the JSON report lists the classes used and disabled and the
 build options set. Like the editor, the scan skips hidden folders, folders
 with a `.gdignore` file and nested projects, and reads only the
 imported files in `.godot` (compressed ones, such as imported 3D scenes,
@@ -72,17 +72,20 @@ is kept without one.
 ### Build and verify for Web
 
 ```sh
-./gdslim build -preset safe -profile gdslim.gdbuild \
-  -exclude-filter 'tests/*, addons/gut/*' -o out path/to/project
+./gdslim build -preset safe -exclude 'tests/*, addons/gut/*' -o out path/to/project
 ./gdslim verify -scenario my-game.txt out
 ```
 
-`gdslim build` compiles a custom Web export template from the profile, or
+`gdslim build` analyzes the project as `gdslim analyze` does (on a copy,
+imported first) and writes the profile and the analysis next to the build
+(`out/gdslim.gdbuild`, `out/analyze.json`); pass `-profile` to build from a
+profile you made with `gdslim analyze` instead. It then compiles a custom Web
+export template from the profile, or
 takes it from the cache (`~/.cache/gdslim`, keyed by the Godot version, the
 Emscripten version, the profile, the build flags, the source tree's local
 changes and `custom.py`, and the environment SCons reads, such as
 `SCONSFLAGS`), then exports the project twice with the headless editor: with the official template
-(`out/official`) and with the custom one and the export filter (`out/slim`).
+(`out/official`) and with the custom one and `-exclude` (`out/slim`).
 Builds can run at once: builds in one source tree take turns (the second
 waits, and says so), and the cache only ever holds complete templates, each
 checked against its manifest before it is used.
@@ -90,6 +93,31 @@ It needs the Godot editor, a Godot source tree at the same version, SCons and
 Emscripten; `gdslim build -h` says where to get them. The **safe** preset
 builds with full link-time optimization for size; **smallest** also swaps in
 the simpler text server (no kerning or shaping).
+
+Both exports use the project's own Web export preset from
+`export_presets.cfg`, so the comparison matches what you ship: its custom
+HTML shell, head include, canvas resize policy, progressive web app,
+VRAM compression, exclude filter and every other option, as written. Two
+things change: encryption is off (the templates have no key), and the
+templates are the official and the slim one. With more than one Web preset,
+it takes the one the editor runs, or the first; `-export-preset <name>`
+picks another, and `-export-preset none` takes gdslim's stock preset (the
+editor's defaults, every file), as does a project without a Web preset.
+`build.json` says which. A preset with thread support or GDExtension
+support is refused for now: gdslim builds only the no-threads template.
+
+### Excluding files
+
+`-exclude` works the same in `analyze` and `build`: it takes the editor's
+own export filter (an export preset's "Filters to exclude files"), so one
+value leaves the same files out of the analysis and the slim export.
+Patterns are comma-separated, and the flag can be repeated. Each is a glob
+over the path from the project root, matched as the editor matches it: `*`
+is any text, slashes included, `?` one character other than `.`, letters
+match in either case, and a pattern may start with `res://`. So `tests/*`
+is everything under `tests/`, `*.md` every Markdown file, and `LICENSE`
+only the root's. The project Web preset's own exclude filter is added
+(unless `-export-preset none`); the official export leaves out only that one.
 
 `gdslim verify` loads both exports in headless Chrome or Chromium, plays a
 scenario (`wait`, `click`, `key`, `press`, `release`, `type`, `sound`,
