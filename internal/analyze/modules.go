@@ -147,6 +147,9 @@ func ProjectModuleFacts(project fs.FS, excluded []*regexp.Regexp) (ModuleFacts, 
 			if err != nil {
 				return err
 			}
+			if data, err = resourceBytes(p, data); err != nil {
+				return err
+			}
 			for _, w := range words(decodeLossy(data)) {
 				if _, ok := facts.Words[w]; !ok {
 					facts.Words[w] = p

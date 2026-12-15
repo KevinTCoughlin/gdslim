@@ -380,12 +380,18 @@ func FuzzClassSources(f *testing.F) {
 		f.Fatal(err)
 	}
 	isClass := func(name string) bool { return len(name)%2 == 0 }
-	scan := func(t *testing.T, project fstest.MapFS) map[string]Source {
+	scan := func(t *testing.T, project fstest.MapFS) (map[string]Source, bool) {
 		got, err := ClassSources(project, isClass, excluded)
 		if err != nil {
+			// Only a compressed resource it cannot read fails the scan.
+			for _, file := range project {
+				if bytes.HasPrefix(file.Data, rsccMagic) && strings.Contains(err.Error(), "compressed resource") {
+					return nil, false
+				}
+			}
 			t.Fatalf("ClassSources: %v", err)
 		}
-		return got
+		return got, true
 	}
 	f.Fuzz(func(t *testing.T, paths string, a, b, c []byte) {
 		project := fstest.MapFS{}
@@ -404,7 +410,10 @@ func FuzzClassSources(f *testing.F) {
 				}
 			}
 		}
-		got := scan(t, project)
+		got, ok := scan(t, project)
+		if !ok {
+			return
+		}
 		dataDir := projectDataDir(project)
 		for name, at := range got {
 			file, ok := project[at.Path]
@@ -433,7 +442,7 @@ func FuzzClassSources(f *testing.F) {
 		}
 		more["ignored/.gdignore"] = &fstest.MapFile{}
 		more["nested/project.godot"] = &fstest.MapFile{}
-		if more := scan(t, more); !maps.Equal(more, got) {
+		if more, _ := scan(t, more); !maps.Equal(more, got) {
 			t.Fatalf("with skipped copies %v, alone %v", more, got)
 		}
 	})

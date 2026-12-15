@@ -1,0 +1,22 @@
+# starter-kit-3d-platformer at 960x640: the character idles, jumps in place,
+# lands, then walks to the edge of its platform. Its idle, jump and walk
+# animations are in character.glb's imported scene, the only file that names
+# AnimationLibrary; without it the character stands in its rest pose. Waits
+# are in the game's own time (60 frames a second), so the physics play out
+# the same on any machine.
+wait 1000
+screenshot idle
+key Space
+wait 200
+screenshot jump
+wait 600
+screenshot landed
+# A is move_left (a physical key), as the project maps it.
+press a
+wait 300
+screenshot walk
+# The jump, landing and footstep sounds (Ogg Vorbis) reached the speakers.
+sound
+release a
+wait 300
+screenshot stopped

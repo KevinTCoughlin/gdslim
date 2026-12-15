@@ -31,8 +31,8 @@ JSON report on stdout.
 Some classes are only named in the files the editor writes when it imports
 the project. For a project that was never imported, such as a fresh clone,
 analyze imports a copy with the Godot editor first if -editor (or GODOT)
-names one; without one it says so. Imported files the editor compresses,
-such as imported 3D scenes, are not read yet.
+names one; without one it says so. Compressed resources, such as imported
+3D scenes, are decompressed and read; one that cannot be read is an error.
 
 Flags:
 `
