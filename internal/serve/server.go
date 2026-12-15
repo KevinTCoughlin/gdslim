@@ -582,25 +582,27 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	}
 	// The root is the folder the file is in at the top (the export, the
 	// screenshots), so a link in it, such as slim/up -> .., can't reach a
-	// folder that is not served, such as the project copy.
-	base, name := filepath.Join(s.M.JobDir(j.ID), outDir), rel
-	if top, rest, ok := strings.Cut(rel, "/"); ok {
-		base, name = filepath.Join(base, top), rest
+	// folder that is not served, such as the project copy. That folder is
+	// opened through the output folder's root too: the job could have
+	// made it a link out of the output folder.
+	top, name, ok := strings.Cut(rel, "/")
+	if !ok {
+		top, name = ".", rel
 	}
-	root, err := os.OpenRoot(base)
+	root, err := openOutRoot(filepath.Join(s.M.JobDir(j.ID), outDir), top)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer func() { _ = root.Close() }()
-	f, err := root.Open(filepath.FromSlash(name))
+	f, err := openRegular(root, filepath.FromSlash(name))
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
+	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -627,7 +629,7 @@ func (s *Server) slimZip(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	root, err := os.OpenRoot(filepath.Join(s.M.JobDir(j.ID), outDir, "slim"))
+	root, err := openOutRoot(filepath.Join(s.M.JobDir(j.ID), outDir), "slim")
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -653,7 +655,7 @@ func (s *Server) slimZip(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	zw := zip.NewWriter(w)
 	for _, p := range files {
-		if err := addToZip(zw, fsys, p); err != nil {
+		if err := addToZip(zw, root, p); err != nil {
 			s.logf("%s: %v", r.URL.Path, err)
 			return
 		}
@@ -661,8 +663,8 @@ func (s *Server) slimZip(w http.ResponseWriter, r *http.Request) {
 	_ = zw.Close()
 }
 
-func addToZip(zw *zip.Writer, fsys fs.FS, p string) error {
-	f, err := fsys.Open(p)
+func addToZip(zw *zip.Writer, root *os.Root, p string) error {
+	f, err := openRegular(root, filepath.FromSlash(p))
 	if err != nil {
 		return err
 	}
@@ -682,6 +684,36 @@ func addToZip(zw *zip.Writer, fsys fs.FS, p string) error {
 	}
 	_, err = io.Copy(out, f)
 	return err
+}
+
+// openOutRoot opens the folder dir in a job's output folder out (or out
+// itself, for ".") as a root, through out's root: the job wrote out, and a
+// link there, the folder itself included, reaches nothing outside it.
+func openOutRoot(out, dir string) (*os.Root, error) {
+	root, err := os.OpenRoot(out)
+	if err != nil || dir == "." {
+		return root, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.OpenRoot(dir)
+}
+
+// openRegular opens the file name in root for reading, refusing anything
+// but a regular file. It never waits: a FIFO the job left there opens at
+// once, and is refused.
+func openRegular(root *os.Root, name string) (*os.File, error) {
+	f, err := root.OpenFile(name, os.O_RDONLY|openNonblock, 0)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil {
+		_ = f.Close()
+		return nil, err
+	} else if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s is not a file", name)
+	}
+	return f, nil
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)

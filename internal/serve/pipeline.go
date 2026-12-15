@@ -235,18 +235,19 @@ func readRequest(out string) (gdtemplate.Request, error) {
 
 // readOut reads the file name in a job's output folder, which a sandbox
 // may have written: through an os.Root, so a link reaches nothing outside
-// the folder, and at most limit bytes.
+// the folder, only if it is a regular file (never waiting on a FIFO), and
+// at most limit bytes.
 func readOut(out, name string, limit int64) ([]byte, error) {
-	f, err := os.OpenInRoot(out, name)
+	root, err := os.OpenRoot(out)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := openRegular(root, name)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	if fi, err := f.Stat(); err != nil {
-		return nil, err
-	} else if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a file", name)
-	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err == nil && int64(len(data)) > limit {
 		err = fmt.Errorf("%s is larger than %d bytes", name, limit)

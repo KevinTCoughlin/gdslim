@@ -15,3 +15,7 @@ func allocated(fi fs.FileInfo) int64 {
 	}
 	return fi.Size()
 }
+
+// openNonblock opens a FIFO without waiting for a writer, so it can be
+// refused; a regular file reads as it would without it.
+const openNonblock = syscall.O_NONBLOCK
