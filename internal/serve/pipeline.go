@@ -74,8 +74,10 @@ const (
 	// toolchainFile is gdslim template -identify's output, which the
 	// sandboxed build keys the cache with.
 	toolchainFile = "toolchain.json"
-	// requestedProfile is the checked profile a template is built from.
+	// requestedProfile is the checked profile a template is built from,
+	// and templateLog the build's SCons output.
 	requestedProfile = "requested.gdbuild"
+	templateLog      = "template-build.log"
 	// maxRequest is the most bytes of a template request read, and
 	// maxReport of build.json or verify.json.
 	maxRequest = 4 << 20
@@ -122,11 +124,22 @@ func (p ExecPipeline) sandboxedBuild(ctx context.Context, log io.Writer, stages 
 	if err := os.MkdirAll(r.Out, 0o755); err != nil {
 		return err
 	}
-	id, err := p.run(ctx, log, nil, r, "identify", &p.Toolchain, false, append([]string{"template", "-identify"}, p.Template...))
+	out, err := p.run(ctx, log, nil, r, "identify", &p.Toolchain, false, append([]string{"template", "-identify"}, p.Template...))
 	if err != nil {
 		return fmt.Errorf("reading the toolchain: %w", err)
 	}
-	if err := writeAtomic(filepath.Join(r.Dir, toolchainFile), id); err != nil {
+	// gdslim template's report: the identity is its toolchain.
+	var report struct {
+		Toolchain gdtemplate.Identity `json:"toolchain"`
+	}
+	if err := json.Unmarshal(out, &report); err != nil || report.Toolchain.Godot == "" {
+		return fmt.Errorf("reading the toolchain: gdslim template -identify printed %q (%v)", out, err)
+	}
+	id, err := json.MarshalIndent(report.Toolchain, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writeAtomic(filepath.Join(r.Dir, toolchainFile), append(id, '\n')); err != nil {
 		return err
 	}
 	args = append(args, "-from-cache", filepath.Join(r.Dir, toolchainFile), "-o", r.Out, r.Project)
@@ -164,7 +177,14 @@ func (p ExecPipeline) buildTemplates(ctx context.Context, log io.Writer, r RunSp
 	if req.Preset != r.Spec.Preset || req.Godot != id.Godot {
 		return fmt.Errorf("the build asked for a template for preset %q and Godot %s, not the job's %q and %s", req.Preset, req.Godot, r.Spec.Preset, id.Godot)
 	}
-	args := []string{"template", "-preset", r.Spec.Preset, "-log", filepath.Join(r.Dir, "template-build.log")}
+	// It sees, of the job's folder, only the checked profile, and its log.
+	box := p.Toolchain
+	logPath := filepath.Join(r.Dir, templateLog)
+	if err := os.WriteFile(logPath, nil, 0o644); err != nil {
+		return err
+	}
+	box.Mounts = append(slices.Clone(box.Mounts), sandbox.Mount{Path: logPath, Write: true})
+	args := []string{"template", "-preset", r.Spec.Preset, "-log", logPath}
 	if req.Variant.Threads {
 		args = append(args, "-threads")
 	}
@@ -181,10 +201,11 @@ func (p ExecPipeline) buildTemplates(ctx context.Context, log io.Writer, r RunSp
 			return err
 		}
 		args = append(args, "-profile", path)
+		box.Mounts = append(box.Mounts, sandbox.Mount{Path: path})
 	}
 	_, _ = fmt.Fprintf(log, "Template: building the %s outside the job's sandbox, from the checked profile\n", strings.Join(req.Missing, " and "))
-	if _, err := p.run(ctx, log, nil, r, "template", &p.Toolchain, false, append(args, p.Template...)); err != nil {
-		return fmt.Errorf("building the template: %w (see template-build.log in the job's folder)", err)
+	if _, err := p.run(ctx, log, nil, r, "template", &box, false, append(args, p.Template...)); err != nil {
+		return fmt.Errorf("building the template: %w (see %s in the job's folder)", err, templateLog)
 	}
 	return nil
 }

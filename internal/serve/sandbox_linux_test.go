@@ -32,8 +32,17 @@ import (
 const hostileGdslim = `#!/bin/bash
 cmd=$1 out=
 if [ "$cmd" = template ]; then
-	case " $* " in *" -identify "*) echo '{"godot": "4.8.stable", "emscripten": "6.0.12"}'; exit 0;; esac
-	if [ "$FAKE" = request-ok ]; then echo "$*" > "$CACHE/templates/built"; exit 0; fi
+	case " $* " in *" -identify "*) echo '{"toolchain": {"godot": "4.8.stable", "emscripten": "6.0.12"}}'; exit 0;; esac
+	if [ "$FAKE" = request-ok ]; then
+		args="$*"
+		while [ $# -gt 0 ]; do
+			[ "$1" = -profile ] && profile=$2
+			[ "$1" = -log ] && log=$2
+			shift
+		done
+		{ echo "$args"; cat "$profile"; } > "$CACHE/templates/built" && echo "SCons ran" > "$log" && exit 0
+		exit 1
+	fi
 	echo "gdslim template: built nothing" >&2
 	exit 1
 fi
@@ -316,8 +325,12 @@ func TestSandboxBuildsAMissingTemplateOutside(t *testing.T) {
 	if want := "template -preset safe -log " + filepath.Join(dir, "template-build.log") + " -profile " + filepath.Join(dir, requestedProfile); !strings.HasPrefix(string(args), want) {
 		t.Errorf("gdslim template ran with %q, want %q...", args, want)
 	}
-	if profile, err := os.ReadFile(filepath.Join(dir, requestedProfile)); err != nil || !strings.Contains(string(profile), "Node3D") {
-		t.Errorf("the profile built from = %q, %v", profile, err)
+	// The template build saw the checked profile and wrote its log.
+	if !strings.Contains(string(args), "Node3D") {
+		t.Errorf("the template build read no profile: %q", args)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, templateLog)); err != nil || string(data) != "SCons ran\n" {
+		t.Errorf("%s = %q, %v", templateLog, data, err)
 	}
 	log, _ := os.ReadFile(filepath.Join(dir, logFile))
 	for _, want := range []string{"$ gdslim template -identify", "Template: building the template and baseline outside the job's sandbox",
@@ -325,6 +338,10 @@ func TestSandboxBuildsAMissingTemplateOutside(t *testing.T) {
 		if !strings.Contains(string(log), want) {
 			t.Errorf("log lacks %q:\n%s", want, log)
 		}
+	}
+	id, err := os.ReadFile(filepath.Join(dir, toolchainFile))
+	if err != nil || !strings.Contains(string(id), `"godot": "4.8.stable"`) || strings.Contains(string(id), "toolchain") {
+		t.Errorf("%s = %s, %v; want the identity alone", toolchainFile, id, err)
 	}
 	if n := strings.Count(string(log), "$ gdslim build"); n != 2 {
 		t.Errorf("the build ran %d times, want 2:\n%s", n, log)
