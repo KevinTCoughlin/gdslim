@@ -3,6 +3,8 @@ package serve
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,6 +60,11 @@ type ExecPipeline struct {
 	// Template are the flags of every gdslim template: the toolchain's and
 	// -cache.
 	Template []string
+	// Templates, if not nil, caps the distinct templates built for jobs
+	// (-template-builds): a job whose template would go past it fails,
+	// saying so, before anything is built. Without a sandbox the job's
+	// own build makes what it needs, and this has no say.
+	Templates *TemplateBudget
 }
 
 // exitRefused is gdslim verify's exit status for a refused preset, and
@@ -202,6 +209,19 @@ func (p ExecPipeline) buildTemplates(ctx context.Context, log io.Writer, r RunSp
 		}
 		args = append(args, "-profile", path)
 		box.Mounts = append(box.Mounts, sandbox.Mount{Path: path})
+	}
+	if p.Templates != nil {
+		key, _ := json.Marshal(struct {
+			Preset, Godot string
+			Toolchain     gdtemplate.Identity
+			Variant       any
+			Missing       []string
+			Profile       string
+		}{r.Spec.Preset, req.Godot, id, req.Variant, req.Missing, string(req.Profile)})
+		sum := sha256.Sum256(key)
+		if err := p.Templates.Take(hex.EncodeToString(sum[:])); err != nil {
+			return err
+		}
 	}
 	_, _ = fmt.Fprintf(log, "Template: building the %s outside the job's sandbox, from the checked profile\n", strings.Join(req.Missing, " and "))
 	if _, err := p.run(ctx, log, nil, r, "template", &box, false, append(args, p.Template...)); err != nil {

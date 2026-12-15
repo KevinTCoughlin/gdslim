@@ -64,7 +64,19 @@ The server listens on 127.0.0.1 unless -listen names another address. It
 has no accounts and runs the projects it is given: listening beyond
 loopback lets anyone who reaches it run code in its sandboxes, or, with
 no sandbox, on this machine, so it says so, and naming a folder on the
-machine is then turned off.
+machine is then turned off. Beyond loopback it also refuses to start
+where the memory, CPU and task limits can't be enforced (no systemd user
+manager, or one without the memory, cpu and pids controllers), unless
+-unsafe-no-limits says to.
+
+A loopback server answers only its loopback names as the Host header;
+beyond loopback, only the names -host gives and IP literals of its
+address, so a web page whose name is rebound to the server's address
+(DNS rebinding) is refused. Slow clients are cut off: an upload must keep
+up -upload-min-rate after its first 30 seconds and end within
+-upload-timeout, and at most -max-uploads are taken at once. At most
+-max-queued jobs wait in the queue, and the server builds at most
+-template-builds new templates an hour for jobs.
 
 The toolchain flags are gdslim build's (and their environment variables
 too), passed to every job's build; -chrome is gdslim verify's.
@@ -82,7 +94,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	listen := flags.String("listen", "127.0.0.1:8370", "the address to listen on; beyond loopback only when named here")
 	data := flags.String("data", filepath.Join(defaultCache(), "serve"), "where jobs, their projects and their results are kept")
 	workers := flags.Int("workers", 1, "jobs run at once (a template build peaks at about 5 GB)")
-	maxUpload := flags.Int64("max-upload", 512<<20, "the largest project archive accepted, in bytes")
+	maxUpload := flags.Int64("max-upload", 512<<20, "the largest project archive accepted, in bytes. Reading an archive's\ndirectory takes up to about 4 times its size in memory (about 2 times for\na usual archive), for each of -max-uploads at once")
 	maxExtract := flags.Int64("max-extract", serve.DefaultLimits.Bytes, "the most bytes an archive may extract to")
 	maxFiles := flags.Int("max-files", serve.DefaultLimits.Files, "the most files and folders an archive may hold")
 	mode := flags.String("sandbox", sandbox.Auto, "where each stage of a job runs: bwrap (a sandbox with no network; Linux),\nnone, or auto (bwrap if it works here, else none with a warning)")
@@ -90,6 +102,20 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	jobCPUs := flags.Float64("job-cpus", float64(runtime.NumCPU()), "how many CPUs' time each stage of a job may take")
 	jobTasks := flags.Int("job-tasks", 4096, "the most processes and threads each stage of a job may run at once")
 	jobDisk := flags.String("job-disk", "16G", "the most a job's folder may hold: its upload, project and results (K, M, G, T)")
+	var hosts []string
+	flags.Func("host", "a host name (or name:port) the server answers as, beyond loopback; repeat for more.\nIP literals of the listen address are always answered", func(v string) error {
+		h, err := serve.ParseHost(v)
+		if err == nil {
+			hosts = append(hosts, h)
+		}
+		return err
+	})
+	unsafeNoLimits := flags.Bool("unsafe-no-limits", false, "listen beyond loopback even where the per-job memory, CPU and task limits\ncan't be enforced, so any project can exhaust this machine")
+	maxQueued := flags.Int("max-queued", 50, "the most jobs that may wait in the queue; another is refused with 503")
+	maxUploads := flags.Int("max-uploads", serve.DefaultMaxUploads, "the most uploads taken at once; another is refused with 503")
+	uploadRate := flags.String("upload-min-rate", "32K", "the slowest an upload may arrive, in bytes a second after its first 30 s (K, M)")
+	uploadTimeout := flags.Duration("upload-timeout", serve.DefaultTimeouts.Upload, "the most time an upload may take")
+	templateBuilds := flags.Int("template-builds", 4, "the most distinct templates built for jobs an hour, each about 5 GB of memory\nand many minutes outside the job's sandbox; 0 builds none. Applies beyond\nloopback, and on loopback only when named")
 	// gdslim build's toolchain, passed on when set.
 	var build []string
 	set := map[string]string{}
@@ -117,8 +143,17 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		flags.Usage()
 		return 2
 	}
-	if *workers < 1 || *maxUpload < 1 || *maxExtract < 1 || *maxFiles < 1 {
-		_, _ = fmt.Fprintln(stderr, "gdslim serve: -workers, -max-upload, -max-extract and -max-files must be at least 1")
+	if *workers < 1 || *maxUpload < 1 || *maxExtract < 1 || *maxFiles < 1 || *maxQueued < 1 || *maxUploads < 1 {
+		_, _ = fmt.Fprintln(stderr, "gdslim serve: -workers, -max-upload, -max-extract, -max-files, -max-queued and -max-uploads must be at least 1")
+		return 2
+	}
+	if *templateBuilds < 0 || *uploadTimeout <= 0 {
+		_, _ = fmt.Fprintln(stderr, "gdslim serve: -template-builds must be at least 0, and -upload-timeout more than 0")
+		return 2
+	}
+	minRate, err := sandbox.ParseBytes(*uploadRate)
+	if err != nil || minRate < 1 {
+		_, _ = fmt.Fprintf(stderr, "gdslim serve: -upload-min-rate %q: want a number of bytes a second, such as 32K\n", *uploadRate)
 		return 2
 	}
 	for i := 0; i+1 < len(build); i += 2 {
@@ -129,7 +164,6 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	named := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { named[f.Name] = true })
 	var limits sandbox.Limits
-	var err error
 	if limits.Memory, err = sandbox.ParseBytes(*jobMemory); err == nil {
 		limits.Disk, err = sandbox.ParseBytes(*jobDisk)
 	}
@@ -172,12 +206,26 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	ln, loopback, err := listenFor(*listen, named["listen"], runner.Isolated(), stderr)
+	ln, loopback, err := listenFor(*listen, listenOptions{
+		named: named["listen"], isolated: runner.Isolated(),
+		unenforced: runner.Unenforced(), unsafeNoLimits: *unsafeNoLimits,
+	}, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim serve: %v\n", err)
 		return 2
 	}
 	addr := ln.Addr().(*net.TCPAddr)
+	if loopback && len(hosts) > 0 {
+		_, _ = fmt.Fprintln(stderr, "gdslim serve: -host applies beyond loopback only; a loopback server answers its loopback names")
+	}
+	budget := "no cap on template builds for jobs on loopback (-template-builds)"
+	if !loopback || named["template-builds"] {
+		p.Templates = &serve.TemplateBudget{Max: *templateBuilds}
+		budget = fmt.Sprintf("at most %d new templates built for jobs an hour (-template-builds)", *templateBuilds)
+		if !runner.Isolated() {
+			budget += ", for sandboxed jobs only: without a sandbox a job's build makes what it needs"
+		}
+	}
 
 	m, err := serve.Open(*data, p)
 	if err != nil {
@@ -185,23 +233,22 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "gdslim serve: %v\n", err)
 		return 1
 	}
-	m.Isolation = &serve.Isolation{Mode: runner.Mode(), Enforced: runner.Limited(), Limits: limits}
+	m.Isolation = &serve.Isolation{Mode: runner.Mode(), Enforced: runner.Enforced(), Limits: limits}
+	m.MaxQueued = *maxQueued
+	timeouts := serve.DefaultTimeouts
+	timeouts.Upload, timeouts.UploadMinRate = *uploadTimeout, minRate
 	s := &serve.Server{
-		M: m, MaxUpload: *maxUpload, AllowPaths: loopback,
+		M: m, MaxUpload: *maxUpload, AllowPaths: loopback, MaxUploads: *maxUploads, Timeouts: timeouts,
 		Limits: serve.Limits{Files: *maxFiles, Bytes: *maxExtract, File: min(*maxExtract, serve.DefaultLimits.File)},
 		Log:    log.New(stderr, "gdslim serve: ", log.LstdFlags),
 	}
-	if loopback {
-		s.Hosts = loopbackHosts(addr.Port)
-	}
+	hostLine := s.AllowHosts(addr, hosts)
 	// Cancelled first when stopping, so open event streams end and
 	// Shutdown need not wait for them.
 	base, endRequests := context.WithCancel(context.Background())
 	defer endRequests()
-	srv := &http.Server{
-		Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: s.Log,
-		BaseContext: func(net.Listener) context.Context { return base },
-	}
+	srv := s.HTTPServer()
+	srv.BaseContext = func(net.Listener) context.Context { return base }
 	m.Start(*workers)
 
 	ctx, stop := interruptible(context.Background())
@@ -213,6 +260,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		url = "http://localhost:" + strconv.Itoa(addr.Port) + "/"
 	}
 	_, _ = fmt.Fprintf(stderr, "gdslim serve: %s, %d worker(s), data in %s\ngdslim serve: jobs run in %s\n", url, *workers, *data, runner.Describe(limits))
+	_, _ = fmt.Fprintf(stderr, "gdslim serve: %s\ngdslim serve: at most %d jobs queued, %d uploads at once; %s\n", hostLine, *maxQueued, *maxUploads, budget)
 	select {
 	case err = <-done:
 	case <-ctx.Done():
@@ -230,18 +278,25 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// loopbackHosts are the Host headers a loopback server answers: its
-// loopback names at its port.
-func loopbackHosts(port int) []string {
-	p := strconv.Itoa(port)
-	return []string{"localhost:" + p, "127.0.0.1:" + p, "[::1]:" + p}
+// listenOptions say how listenFor may listen beyond loopback.
+type listenOptions struct {
+	// named: -listen named the address.
+	named bool
+	// isolated: jobs run in a sandbox.
+	isolated bool
+	// unenforced says why the per-job memory, CPU and task limits don't
+	// hold; "" if they do.
+	unenforced string
+	// unsafeNoLimits: -unsafe-no-limits.
+	unsafeNoLimits bool
 }
 
 // listenFor listens on addr, refusing an address beyond loopback unless
-// -listen named it (named), and warning when it does: that anyone who
-// reaches it runs code in a sandbox, if jobs are isolated, else on this
-// machine.
-func listenFor(addr string, named, isolated bool, stderr io.Writer) (net.Listener, bool, error) {
+// -listen named it, and, where the per-job limits can't be enforced,
+// unless -unsafe-no-limits says to; and warning when it does: that anyone
+// who reaches it runs code in a sandbox, if jobs are isolated, else on
+// this machine.
+func listenFor(addr string, o listenOptions, stderr io.Writer) (net.Listener, bool, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, false, err
@@ -250,11 +305,18 @@ func listenFor(addr string, named, isolated bool, stderr io.Writer) (net.Listene
 	if tcp.IP.IsLoopback() {
 		return ln, true, nil
 	}
-	if !named {
+	if !o.named {
 		_ = ln.Close()
 		return nil, false, fmt.Errorf("%s is not a loopback address: name it with -listen to serve beyond this machine", tcp)
 	}
-	if isolated {
+	if o.unenforced != "" {
+		if !o.unsafeNoLimits {
+			_ = ln.Close()
+			return nil, false, fmt.Errorf("refusing to listen on %s, beyond loopback: the per-job memory, CPU and task limits can't be enforced here (%s), so any project could take all of this machine's memory, CPUs and processes. Run it on loopback, set up a systemd user manager with those controllers, or name -unsafe-no-limits to listen anyway", tcp, o.unenforced)
+		}
+		_, _ = fmt.Fprintf(stderr, "WARNING: -unsafe-no-limits: listening on %s, beyond loopback, with NO per-job memory, CPU or task limits (%s). Any project anyone sends can take all of this machine's memory, CPUs and processes.\n", tcp, o.unenforced)
+	}
+	if o.isolated {
 		_, _ = fmt.Fprintf(stderr, "WARNING: listening on %s, beyond loopback. gdslim serve has no accounts, and every job opens its project in the Godot editor, which runs the project's @tool scripts and plugins: anyone who can reach this address can run code in a job's sandbox, with no network, under the job limits. Naming a folder on this machine is turned off.\n", tcp)
 	} else {
 		_, _ = fmt.Fprintf(stderr, "WARNING: listening on %s, beyond loopback, with no sandbox. gdslim serve has no accounts, and every job opens its project in the Godot editor, which runs the project's @tool scripts and plugins: anyone who can reach this address can run code on this machine, with the network and every file this user can reach. Naming a folder on this machine is turned off.\n", tcp)

@@ -59,8 +59,8 @@ func Detect(ctx context.Context, mode string) (Runner, []string, error) {
 		return r, notes, nil
 	}
 	r.SystemdRun, r.Systemctl = run, ctl
-	if missing := missingControllers(ctx, ctl); len(missing) > 0 {
-		notes = append(notes, fmt.Sprintf("Note: the user's systemd manager has no %s controller, so the limits it sets are not enforced.", strings.Join(missing, ", ")))
+	if r.Missing = missingControllers(ctx, ctl); len(r.Missing) > 0 {
+		notes = append(notes, fmt.Sprintf("Note: the user's systemd manager has no %s controller, so the limits it sets are not enforced.", strings.Join(r.Missing, ", ")))
 	}
 	return r, notes, nil
 }

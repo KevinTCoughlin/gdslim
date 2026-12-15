@@ -221,6 +221,31 @@ the archive's folder or is a link; downloads come only from the exports,
 screenshots, logs and reports, served sandboxed; and a POST from another
 origin is refused.
 
+The server answers only the Host headers it expects, so a web page whose
+name is rebound to its address (DNS rebinding) gets a 421. On loopback
+those are `localhost`, `127.0.0.1` and `[::1]` at its port. Beyond loopback,
+they are the names given with `-host` (repeat it; a name without a port
+matches at any port) and IP literals of the listen address. The startup
+log prints the list.
+
+Slow and idle clients are cut off: headers within 10 s, other requests
+within a minute, idle connections after 2 minutes. An upload must keep up
+`-upload-min-rate` (32 KiB/s) after its first 30 s and finish within
+`-upload-timeout` (30 min). The live log and downloads stream for as long
+as they need, but any one write that stalls for a minute ends them. These
+limits refuse new work with a 503 that says why:
+
+- `-max-uploads` (4) uploads at once;
+- `-max-queued` (50) jobs waiting in the queue.
+
+Reading an archive's directory takes up to about 4 times the archive's size
+in memory (about 2 times for an ordinary one), so `-max-upload` times
+`-max-uploads` bounds that memory. Beyond loopback, `-template-builds` (4)
+caps the new templates built for jobs each hour, since each new build
+profile costs a template build of about 5 GB and many minutes outside the
+job's sandbox. A job past the cap fails and says when to retry. On loopback
+there's no cap unless the flag is named.
+
 On Linux with bubblewrap (`bwrap`), each stage of a job runs in a sandbox of
 its own (`-sandbox auto`, the default): no network but its own loopback, its
 own `/tmp` and an empty home folder, the editor, Chrome and the caches
@@ -230,7 +255,10 @@ wrote once it is checked, so a job never writes to the cache. Each stage
 runs under `-job-memory`, `-job-cpus` and `-job-tasks` (a systemd scope), and
 `-job-disk` caps the job's folder; a job stopped at a limit fails and says
 which. Without bwrap, or on macOS and Windows, jobs run unsandboxed and the
-server warns. See [the design](docs/design.md#the-job-sandbox-linux).
+server warns. Where those limits can't be enforced (no systemd user manager,
+or one without the memory, cpu and pids controllers), the server stays on
+loopback: `-listen` beyond it is refused unless `-unsafe-no-limits` is named,
+which warns loudly. See [the design](docs/design.md#the-job-sandbox-linux).
 
 ## Planned
 

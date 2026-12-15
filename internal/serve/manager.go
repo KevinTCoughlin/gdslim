@@ -44,6 +44,20 @@ type RunSpec struct {
 // ErrNotFound is returned for a job id the manager doesn't have.
 var ErrNotFound = errors.New("no such job")
 
+// ErrQueueFull is returned for a job submitted while MaxQueued jobs wait.
+var ErrQueueFull = errors.New("the queue is full")
+
+// queueFull is ErrQueueFull, saying how many jobs wait.
+type queueFull int
+
+func (n queueFull) Error() string { return queueFullMessage(int(n)) }
+func (queueFull) Unwrap() error   { return ErrQueueFull }
+
+// queueFullMessage says, for a person, that n jobs wait and no more fit.
+func queueFullMessage(n int) string {
+	return fmt.Sprintf("the queue is full: %d jobs are waiting, the server's limit (-max-queued). Try again once some have run.", n)
+}
+
 // Manager keeps the jobs, in memory and in a folder per job, and runs the
 // queued ones on its workers, oldest first.
 type Manager struct {
@@ -54,6 +68,10 @@ type Manager struct {
 	// DiskInterval is how often a running job's folder is measured
 	// (default 2 s).
 	DiskInterval time.Duration
+	// MaxQueued, if more than 0, is the most jobs that may wait in the
+	// queue: Create refuses another with ErrQueueFull. Jobs queued before
+	// a restart are queued again whatever their number.
+	MaxQueued int
 
 	dir  string
 	pipe Pipeline
@@ -163,11 +181,22 @@ func (m *Manager) Close() {
 	m.wg.Wait()
 }
 
+// queueFull reports whether MaxQueued jobs are waiting, and how many wait.
+func (m *Manager) queueFull() (int, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.queue), m.MaxQueued > 0 && len(m.queue) >= m.MaxQueued
+}
+
 // Create adds a job: it makes the job's folder, lets prepare fill it (such
 // as extracting an upload; on an error the folder is removed and nothing is
 // added), then records and queues the job. j's ID, Seq, State and Created
-// are set here.
+// are set here. With MaxQueued jobs waiting, before or after prepare, it
+// refuses the job with ErrQueueFull.
 func (m *Manager) Create(j Job, prepare func(dir string) error) (Job, error) {
+	if n, full := m.queueFull(); full {
+		return Job{}, queueFull(n)
+	}
 	j.ID = newID()
 	dir := m.JobDir(j.ID)
 	if err := os.Mkdir(dir, 0o755); err != nil {
@@ -181,6 +210,10 @@ func (m *Manager) Create(j Job, prepare func(dir string) error) (Job, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.MaxQueued > 0 && len(m.queue) >= m.MaxQueued {
+		_ = os.RemoveAll(dir)
+		return Job{}, queueFull(len(m.queue))
+	}
 	m.seq++
 	j.Seq, j.State, j.Created = m.seq, Queued, time.Now().UTC()
 	if err := j.save(dir); err != nil {

@@ -193,3 +193,20 @@ func TestDescribe(t *testing.T) {
 		t.Errorf("Describe with nothing = %q", got)
 	}
 }
+
+func TestRunnerEnforced(t *testing.T) {
+	for _, c := range []struct {
+		r    Runner
+		want string
+	}{
+		{Runner{}, "no systemd user manager"},
+		{Runner{Bwrap: "bwrap"}, "no systemd user manager"},
+		{Runner{SystemdRun: "systemd-run", Missing: []string{"memory", "pids"}}, "no memory, pids controller"},
+		{Runner{SystemdRun: "systemd-run"}, ""},
+	} {
+		why := c.r.Unenforced()
+		if c.r.Enforced() != (c.want == "") || (c.want == "") != (why == "") || !strings.Contains(why, c.want) {
+			t.Errorf("%+v: Enforced %v, Unenforced %q; want %q", c.r, c.r.Enforced(), why, c.want)
+		}
+	}
+}
