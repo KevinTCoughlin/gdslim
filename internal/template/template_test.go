@@ -835,3 +835,61 @@ func FuzzEmscriptenVersion(f *testing.F) {
 		}
 	})
 }
+
+func TestLookupFindsWhatBuildStoredWithoutTheToolchain(t *testing.T) {
+	tc, args := fakeToolchain(t)
+	cache := t.TempDir()
+	ctx := context.Background()
+	id, err := tc.Identify(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id.Godot != "4.8.stable" || id.Emscripten != "6.0.12" {
+		t.Errorf("Identify = %+v", id)
+	}
+	if _, err := Lookup(cache, id, []byte(profile), Presets["safe"], Variant{}); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Lookup before any build = %v, want fs.ErrNotExist", err)
+	}
+	built, err := Build(ctx, tc, cache, []byte(profile), Presets["safe"], Variant{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := BuildBaseline(ctx, tc, cache, Presets["safe"], Variant{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The identity round-trips through JSON, as gdslim template -identify
+	// hands it to gdslim build -from-cache.
+	data, _ := json.Marshal(id)
+	var read Identity
+	must(t, json.Unmarshal(data, &read))
+	for _, c := range []struct {
+		name    string
+		profile []byte
+		want    Result
+	}{{"profile", []byte(profile), built}, {"baseline", nil, base}} {
+		got, err := Lookup(cache, read, c.profile, Presets["safe"], Variant{})
+		if err != nil || !got.Cached || got.Hash != c.want.Hash || got.Template != c.want.Template || got.SHA256 != c.want.SHA256 {
+			t.Errorf("Lookup %s = %+v, %v; want %+v", c.name, got, err, c.want)
+		}
+	}
+	if _, err := Lookup(cache, read, []byte(profile), Presets["smallest"], Variant{}); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Lookup of another preset = %v, want fs.ErrNotExist", err)
+	}
+	other := read
+	other.Inputs = map[string]string{"env:SCONSFLAGS": "dev_build=yes"}
+	if _, err := Lookup(cache, other, []byte(profile), Presets["safe"], Variant{}); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Lookup with other inputs = %v, want fs.ErrNotExist", err)
+	}
+	if n := sconsRuns(t, args); n != 2 {
+		t.Errorf("scons ran %d times, want 2 (Lookup never builds)", n)
+	}
+}
+
+func TestKeyedEnv(t *testing.T) {
+	got := KeyedEnv([]string{"PATH=/bin", "SCONSFLAGS=x=1", "EMCC_CFLAGS=-O1", "EM_LLVM_ROOT=/l", "HOME=/h", "CPATH=/i", "GITHUB_TOKEN=secret"})
+	want := []string{"SCONSFLAGS=x=1", "EMCC_CFLAGS=-O1", "EM_LLVM_ROOT=/l", "CPATH=/i"}
+	if !slices.Equal(got, want) {
+		t.Errorf("KeyedEnv = %q, want %q", got, want)
+	}
+}

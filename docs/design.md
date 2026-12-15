@@ -163,7 +163,8 @@ with more than one process.
 
 Each job runs `gdslim build` and `gdslim verify` as the CLI does, as child
 processes, so cancelling a job (or the server dying) stops their process
-trees the way Ctrl-C stops the CLI's.
+trees the way Ctrl-C stops the CLI's. On Linux each runs in a sandbox of its
+own, under per-job limits (see Running untrusted projects).
 
 Later, if load needs it: the API and web interface on Cloudflare Workers, jobs
 in D1, files in R2, the queue in Cloudflare Queues, and build workers that pull
@@ -197,6 +198,110 @@ hostile:
 - uploads and builds deleted after a retention period, with a delete button.
 
 Teams that can't upload a game run the CLI instead.
+
+#### The job sandbox (Linux)
+
+`gdslim serve -sandbox auto|bwrap|none` (default `auto`: bwrap when it is
+installed and this system lets it make a sandbox, otherwise none, with a
+warning). Each stage of a job (build, then verify) runs in a bubblewrap
+sandbox of its own, made fresh and gone when the stage ends:
+
+- **Namespaces:** new user, process, network, IPC, UTS and cgroup
+  namespaces. The network namespace has only its own loopback, so nothing
+  in it reaches another machine, or a service on this one. Everything in
+  it dies with bwrap (`--die-with-parent`, and the process namespace's
+  init), so cancelling a job or the server dying still stops it all;
+  `--new-session` keeps it off the server's terminal.
+- **Files:** an empty root with the system folders read-only (`/usr`,
+  `/etc`, `/opt`, a merged `/usr`'s links), a new `/proc` and `/dev`, its
+  own `/tmp`, and an empty home folder at the user's home path, where the
+  editor and Chrome keep their settings and caches. The host's home is not
+  there: not its keys, tokens or other jobs. Shown read-only: gdslim, the
+  editor, Chrome, brotli (with the prefix it was installed in, such as a
+  package manager's, but never the home folder, one of its own folders, or
+  one that holds the jobs or the cache), the official templates, and the
+  cache's `templates/`, `sizes/` and `served/`. Of the job's folder, the
+  project and the scenario are read-only, and only `out/` is writable:
+  `job.json`, the log and the upload are not there at all. The environment
+  is cleared, so every tool is named by a flag.
+- **Verify** serves the exports on 127.0.0.1 and Chrome loads them in the
+  same sandbox, over its loopback. Chrome's own sandbox still works inside
+  it (it makes its own user namespace).
+- **Reading results:** the server reads what a job wrote (`build.json`,
+  `verify.json`, the template request) through an `os.Root` at `out/`, as
+  it already served downloads, so a link the job left there reaches
+  nothing outside it.
+
+bwrap rather than a container runtime: it is one small program with no
+daemon and no root, which needs only unprivileged user namespaces, starts in milliseconds, runs
+the same `gdslim` binary on the same paths (a job is still exactly the CLI
+run, with no image to build or keep in step with the toolchain), and nests
+inside a container that runs `serve` itself.
+
+#### Limits
+
+Each sandboxed stage runs in a systemd scope of its own under the user's
+manager (`systemd-run --user --scope`), with `-job-memory` (MemoryMax, and
+MemorySwapMax=0 so it can't page out instead), `-job-cpus` (CPUQuota) and
+`-job-tasks` (TasksMax, which also caps a fork bomb: a process namespace
+alone does not). The scope's OOMPolicy is stop: when the kernel kills one of
+its processes for memory, the rest stop too, the scope's Result is
+`oom-kill`, and the job fails saying it was stopped at its memory limit. The
+server also follows the scope's `pids.events`, so a job that failed after
+reaching its task limit says so. Memory the sandbox's `/tmp` and home use
+counts against its memory limit.
+
+`-job-disk` is the server's own: the extraction limits (`-max-extract`,
+`-max-files`) bound what an upload brings, and a watch measures the job's
+folder every 2 s while it runs (allocated blocks, and at least 4 KiB for
+every file, so a million empty files count). A job that grows past it is
+stopped and fails saying so. A tmpfs's `--size` is set to it too, when bwrap
+takes one.
+
+`job.json` records the sandbox and the limits each job ran under, and its
+page shows them. The memory, CPU and task limits need a systemd user
+manager with those controllers delegated (Linux): elsewhere, or without one,
+they are not enforced, the server says so, and naming them is an error.
+
+#### Templates the cache lacks
+
+A template build needs no network either, since its sources are local, but
+it writes to the shared cache and to the source tree, so it does not run in
+the job's sandbox. A sandboxed build only reads the cache: `gdslim build
+-from-cache` keys it with the toolchain's identity (the Godot and Emscripten
+versions and the rest of the key's inputs), which the server reads first
+with `gdslim template -identify`, so the job's sandbox needs neither the
+source tree nor Emscripten. When the cache lacks a template, the build
+writes `template-request.json` and exits 4. The server then:
+
+1. reads the request through `os.Root`, after the sandbox is gone;
+2. checks its build profile against the Godot version's own tables
+   (`analyze.CheckProfile`): only known classes, and only build options and
+   module switches analyze writes. Godot's SConstruct applies a profile's
+   options to the build's settings, so a profile the job forged must not
+   reach SCons;
+3. builds it with `gdslim template`, in a sandbox of the toolchain's: no
+   network, the source tree, emsdk and the template cache writable, the job
+   seen only as the checked profile and the build's log. It shares the
+   host's process ids, since the tree's lock and its SCons record name pids
+   other builds check. It runs without the job's limits: it is the
+   server's own work, from Godot's source and a checked profile, bounded by
+   the server's own limits;
+4. runs the job's build again, which now finds it. A build that asks again
+   fails: its profile changed between two runs.
+
+So a job never writes to the cache, and the cache only ever holds templates
+SCons built from Godot's source. The alternative, giving the job's sandbox
+the cache under its lock, would let a project's export plugin replace a
+template other jobs then ship. A cache miss costs a second import of the
+project, next to minutes of compiling; a hit costs nothing more.
+
+#### Without a sandbox
+
+On macOS and Windows, and on Linux without bwrap or with `-sandbox none`,
+stages run as they are, with the server's user's network and files. The
+server warns when it starts so, and more loudly when it listens beyond
+loopback.
 
 ## Targets
 

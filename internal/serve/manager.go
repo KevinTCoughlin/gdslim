@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/kevintcoughlin/gdslim/internal/sandbox"
 )
 
 // Pipeline runs one job: analyze, build and verify a project.
@@ -25,7 +28,11 @@ type Pipeline interface {
 
 // RunSpec is one run of the pipeline.
 type RunSpec struct {
+	// ID is the job's.
+	ID   string
 	Spec Spec
+	// Dir is the job's folder.
+	Dir string
 	// Project is the Godot project's folder.
 	Project string
 	// Out is gdslim build's output folder.
@@ -40,6 +47,14 @@ var ErrNotFound = errors.New("no such job")
 // Manager keeps the jobs, in memory and in a folder per job, and runs the
 // queued ones on its workers, oldest first.
 type Manager struct {
+	// Isolation, if set before Start, is recorded in each job as it starts,
+	// and its disk limit is enforced: a job whose folder grows past it is
+	// stopped and fails.
+	Isolation *Isolation
+	// DiskInterval is how often a running job's folder is measured
+	// (default 2 s).
+	DiskInterval time.Duration
+
 	dir  string
 	pipe Pipeline
 
@@ -50,7 +65,7 @@ type Manager struct {
 	wake  *sync.Cond
 	seq   int64
 	// running cancels a running job; cancelled marks those a user stopped.
-	running   map[string]context.CancelFunc
+	running   map[string]context.CancelCauseFunc
 	cancelled map[string]bool
 	// changed is closed, and replaced, whenever a job changes or its log
 	// grows.
@@ -68,7 +83,7 @@ type Manager struct {
 func Open(dir string, p Pipeline) (*Manager, error) {
 	m := &Manager{
 		dir: dir, pipe: p, jobs: map[string]*Job{},
-		running: map[string]context.CancelFunc{}, cancelled: map[string]bool{}, changed: map[string]chan struct{}{},
+		running: map[string]context.CancelCauseFunc{}, cancelled: map[string]bool{}, changed: map[string]chan struct{}{},
 	}
 	m.wake = sync.NewCond(&m.mu)
 	m.ctx, m.stop = context.WithCancel(context.Background())
@@ -274,7 +289,7 @@ func (m *Manager) Cancel(id string) error {
 		return j.save(m.JobDir(id))
 	case Running:
 		m.cancelled[id] = true
-		m.running[id]()
+		m.running[id](nil)
 	}
 	return nil
 }
@@ -305,10 +320,14 @@ func (m *Manager) next() (string, context.Context, bool) {
 	}
 	id := m.queue[0]
 	m.queue = m.queue[1:]
-	ctx, cancel := context.WithCancel(m.ctx)
+	ctx, cancel := context.WithCancelCause(m.ctx)
 	m.running[id] = cancel
 	err := m.updateLocked(id, func(j *Job) {
 		j.State, j.Stage, j.Started = Running, StageAnalyze, time.Now().UTC()
+		if m.Isolation != nil {
+			iso := *m.Isolation
+			j.Sandbox = &iso
+		}
 	})
 	if err != nil {
 		// The job stays running in memory; its run fails below as it
@@ -332,7 +351,7 @@ func (m *Manager) work() {
 func (m *Manager) run(ctx context.Context, id string) {
 	j, _ := m.Get(id)
 	dir := m.JobDir(id)
-	r := RunSpec{Spec: j.Spec, Project: j.Path, Out: filepath.Join(dir, outDir)}
+	r := RunSpec{ID: id, Spec: j.Spec, Dir: dir, Project: j.Path, Out: filepath.Join(dir, outDir)}
 	if r.Project == "" {
 		r.Project = filepath.Join(dir, projectDir)
 		if root, err := projectRoot(r.Project); err == nil {
@@ -341,6 +360,15 @@ func (m *Manager) run(ctx context.Context, id string) {
 	}
 	if j.Spec.Scenario != "" {
 		r.Scenario = filepath.Join(dir, scenarioFile)
+	}
+	if m.Isolation != nil && m.Isolation.Disk > 0 {
+		m.mu.Lock()
+		stop := m.running[id]
+		m.mu.Unlock()
+		limit := m.Isolation.Disk
+		defer watchDisk(ctx, dir, limit, cmp.Or(m.DiskInterval, 2*time.Second), func(used int64) {
+			stop(fmt.Errorf("the job's folder grew past its disk limit, %s (-job-disk): it held %s", sandbox.FormatBytes(limit), formatBytes(used)))
+		})()
 	}
 	var err error
 	log, err := os.OpenFile(filepath.Join(dir, logFile), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
@@ -356,7 +384,7 @@ func (m *Manager) run(ctx context.Context, id string) {
 	defer m.mu.Unlock()
 	cancel := m.running[id]
 	delete(m.running, id)
-	cancel()
+	cancel(nil)
 	user := m.cancelled[id]
 	delete(m.cancelled, id)
 	_ = m.updateLocked(id, func(j *Job) {
@@ -386,10 +414,69 @@ func (n notifyWriter) Write(p []byte) (int, error) {
 	return k, err
 }
 
+// watchDisk measures the job's folder dir every interval until ctx is done
+// or the returned func is called, and calls over, once, if it holds more
+// than limit bytes.
+func watchDisk(ctx context.Context, dir string, limit int64, interval time.Duration, over func(used int64)) func() {
+	quit := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-quit:
+				return
+			case <-t.C:
+			}
+			if used := diskUsage(dir); used > limit {
+				over(used)
+				return
+			}
+		}
+	}()
+	return func() {
+		close(quit)
+		<-done
+	}
+}
+
+// diskUsage returns what the folder dir takes on disk: each file's blocks,
+// and at least one block (4 KiB) for every file and folder, so a million
+// empty files count too. Links are not followed.
+func diskUsage(dir string) int64 {
+	var used int64
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		used += 4096
+		if fi, err := d.Info(); err == nil {
+			used += max(allocated(fi)-4096, 0)
+		}
+		return nil
+	})
+	return used
+}
+
+// formatBytes writes n bytes for a person: 1.5 GB.
+func formatBytes(n int64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	}
+	return fmt.Sprintf("%d KiB", n>>10)
+}
+
 // readVerdict returns verify's verdict from the job's verify.json, or ""
 // if verify wrote none.
 func readVerdict(out string) string {
-	data, err := os.ReadFile(filepath.Join(out, "verify.json"))
+	data, err := readOut(out, "verify.json", maxReport)
 	if err != nil {
 		return ""
 	}

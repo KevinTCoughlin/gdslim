@@ -29,6 +29,25 @@ var keyedEnv = []string{"SCONSFLAGS", "BUILD_NAME", "GODOT_VERSION_STATUS", "CPA
 // the LLVM it runs.
 var keyedEnvPrefixes = []string{"EM_", "EMCC_"}
 
+// KeyedEnv returns the variables of environ that change what SCons builds,
+// and so are part of a template's key: those Inputs reads.
+func KeyedEnv(environ []string) []string {
+	var out []string
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if keyed(name) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+func keyed(name string) bool {
+	return slices.Contains(keyedEnv, name) || slices.ContainsFunc(keyedEnvPrefixes, func(p string) bool {
+		return strings.HasPrefix(name, p)
+	})
+}
+
 // environ returns the environment the tools run with.
 func (t Toolchain) environ() []string {
 	if t.Env != nil {
@@ -65,9 +84,7 @@ func (t Toolchain) Inputs(ctx context.Context) (map[string]string, error) {
 	}
 	for _, kv := range t.environ() {
 		name, value, _ := strings.Cut(kv, "=")
-		if slices.Contains(keyedEnv, name) || slices.ContainsFunc(keyedEnvPrefixes, func(p string) bool {
-			return strings.HasPrefix(name, p)
-		}) {
+		if keyed(name) {
 			in["env:"+name] = value
 		}
 	}
