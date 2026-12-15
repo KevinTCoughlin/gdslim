@@ -54,6 +54,17 @@ version; without one, the report lists those files under `not_imported`.
 Godot 3 class names that Godot 4 still loads, such as `Spatial` or
 `OpenSimplexNoise`, keep the class they stand for.
 
+A script can reach classes it never names: `get_world_3d().get_space()` needs
+`World3D`, because GDScript types each engine call and property read by its
+signature and fails to parse when a class in it is disabled. So for every
+kept class, analyze also keeps the classes in the signatures of the methods
+and properties your scripts name (any word in a script counts), and repeats
+until nothing new is added. The report lists them under `reached`, with the
+member, such as `"World3D": "Node3D.get_world_3d"`. `-all-members` follows
+every member of every kept class instead, whether scripts name it or not;
+that keeps 3D, image loaders and networking in every project of the
+benchmark corpus, so it is a fallback, not the default.
+
 What the game makes from a name it builds at run time, such as
 `ClassDB.instantiate(kind)` with `kind` read from level data, no scan can
 see. List it in `gdslim.keep` at the project root, one class to a line, or

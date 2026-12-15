@@ -283,7 +283,7 @@ func TestModulesForMagicSquare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept := KeptClasses(used, db, deps)
+	kept := KeptClasses(used, db, deps, Reach{})
 	buildOptions := options.Disabled(kept, ConfigValues([]byte(magicSquareRendering)), nil)
 	table, rules, err := loadModules("4.8")
 	if err != nil {

@@ -179,7 +179,7 @@ func TestDisabledBuildOptionsForMagicSquare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := options.Disabled(KeptClasses(used, db, deps), ConfigValues([]byte(magicSquareRendering)), nil)
+	got := options.Disabled(KeptClasses(used, db, deps, Reach{}), ConfigValues([]byte(magicSquareRendering)), nil)
 	want := map[string]bool{
 		"disable_2d": true, "disable_3d": true, "disable_navigation_2d": true, "disable_navigation_3d": true,
 		"disable_physics_2d": true, "disable_physics_3d": true, "disable_xr": true,

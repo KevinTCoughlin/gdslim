@@ -20,7 +20,11 @@
 //     from that version's source by genmodules;
 //   - <version>/import_extensions.json: the extensions of the files the
 //     editor imports, written from that version's editor by genmodules
-//     -editor.
+//     -editor;
+//   - <version>/member_classes.json: the classes each class's methods and
+//     properties use (return values, arguments, property getters), from the
+//     extension API that version's editor dumps, written by genmodules
+//     -editor; see analyze.MemberClasses.
 //
 // A version is Godot's major.minor, as project.godot's config/features names it.
 package godotdata
@@ -72,6 +76,10 @@ func CompatClasses(version string) ([]byte, error) { return read(version, "compa
 func ImportExtensions(version string) ([]byte, error) {
 	return read(version, "import_extensions.json")
 }
+
+// MemberClasses returns the classes each class's members use, for a Godot
+// version.
+func MemberClasses(version string) ([]byte, error) { return read(version, "member_classes.json") }
 
 func read(version, name string) ([]byte, error) {
 	if !slices.Contains(Versions(), version) {
