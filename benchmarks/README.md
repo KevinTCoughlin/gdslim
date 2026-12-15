@@ -12,6 +12,7 @@ time; none of their files are committed here.
 benchmarks/fetch.sh      # each project at its commit, after checking its license is MIT
 benchmarks/baseline.sh   # import, open without errors, export to Web, measure
 benchmarks/ttff.sh       # time to first frame in headless Chrome (npm ci in spike/ first)
+benchmarks/slim.sh       # gdslim analyze, build and verify, safe and smallest
 ```
 
 `fetch.sh` makes one shallow, sparse checkout per repository and copies each
@@ -21,7 +22,9 @@ preset (every resource, the official no-threads template) and measures every
 file of the export. `ttff.sh` loads each export three times with the spike's
 `loadtest.mjs` and keeps the median: headless Chrome on a 10 Mbit/s connection
 with 40 ms latency, every file served with brotli, ready when Godot's loading
-screen is gone.
+screen is gone. `slim.sh` runs gdslim on each project, plays
+[scenarios/](scenarios/)`<name>.txt` in `gdslim verify` and writes one row
+per project and preset, as in [results.tsv](results.tsv).
 
 ## Baseline: official template
 

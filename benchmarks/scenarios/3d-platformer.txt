@@ -1,0 +1,25 @@
+# 3d-platformer at 960x640: the robot idles, runs forward, jumps, shoots
+# (Control, a physical key, as the project maps it) and turns left. The
+# jump and shoot sounds (WAV, through AudioStreamRandomizer) and the
+# enemies' walk loop (AudioStreamPlayer3D) must reach the speakers. Waits are
+# in the game's own time (60 frames a second), so the physics play out the
+# same on any machine.
+wait 1000
+screenshot idle
+press ArrowUp
+wait 800
+release ArrowUp
+screenshot forward
+key Space
+wait 300
+screenshot jump
+wait 600
+key Control
+wait 200
+screenshot shoot
+sound
+press ArrowLeft
+wait 600
+release ArrowLeft
+wait 300
+screenshot left

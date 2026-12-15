@@ -34,7 +34,8 @@ failed job can resume.
    also with the baseline and the official template, without the filter.
 4. **Verify**: load the slim export and the baseline's (or the official one)
    in a headless browser, play the same script against both, and compare
-   screenshots.
+   screenshots. Then time each build's first frame on a throttled
+   connection, served with brotli.
 5. **Report**: JSON for machines, HTML for people.
 
 ### Analyze
