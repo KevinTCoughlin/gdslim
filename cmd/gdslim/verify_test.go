@@ -9,18 +9,24 @@ import (
 
 func TestFirstFrameLine(t *testing.T) {
 	n := verify.Network{Mbps: 10, LatencyMs: 40, Encoding: "br", Loads: 3}
+	head := "First frame at 10 Mbit/s, 40 ms latency, br (median of 3): "
 	for _, tt := range []struct {
 		name string
 		ff   verify.FirstFrame
 		want string
 	}{
-		{"sooner", verify.FirstFrame{Network: n, Official: verify.Load{ReadyMs: 7433, TransferredBytes: 8172350},
-			Slim: verify.Load{ReadyMs: 4223, TransferredBytes: 3572104}, DeltaMs: -3210},
-			"First frame at 10 Mbit/s, 40 ms latency, br (median of 3): official 7.43 s (8.17 MB), slim 4.22 s (3.57 MB), 3.21 s sooner"},
-		{"later", verify.FirstFrame{Network: n, Official: verify.Load{ReadyMs: 1000}, Slim: verify.Load{ReadyMs: 1500}, DeltaMs: 500},
-			"First frame at 10 Mbit/s, 40 ms latency, br (median of 3): official 1.00 s (0.00 MB), slim 1.50 s (0.00 MB), 0.50 s later"},
-		{"failed", verify.FirstFrame{Network: n, Official: verify.Load{ReadyMs: 1000}, Slim: verify.Load{Failure: "no first frame after 2m0s"}},
-			"First frame at 10 Mbit/s, 40 ms latency, br (median of 3): official 1.00 s (0.00 MB), slim no first frame (no first frame after 2m0s)"},
+		{"against baseline", verify.FirstFrame{Network: n, Builds: []verify.Load{
+			{Name: "official", ReadyMs: 7433, TransferredBytes: 8172350},
+			{Name: "baseline", ReadyMs: 4000, TransferredBytes: 3800000},
+			{Name: "slim", ReadyMs: 4223, TransferredBytes: 3572104}},
+			SlimDeltaMs: map[string]int64{"official": -3210, "baseline": 223}},
+			head + "official 7.43 s (8.17 MB), baseline 4.00 s (3.80 MB), slim 4.22 s (3.57 MB); slim 3.21 s sooner than official, 0.22 s later than baseline"},
+		{"the same", verify.FirstFrame{Network: n, Builds: []verify.Load{{Name: "official", ReadyMs: 1000}, {Name: "slim", ReadyMs: 1000}},
+			SlimDeltaMs: map[string]int64{"official": 0}},
+			head + "official 1.00 s (0.00 MB), slim 1.00 s (0.00 MB); slim the same as official"},
+		{"failed", verify.FirstFrame{Network: n, Builds: []verify.Load{{Name: "official", ReadyMs: 1000}, {Name: "slim", Failure: "no first frame after 2m0s"}},
+			SlimDeltaMs: map[string]int64{}},
+			head + "official 1.00 s (0.00 MB), slim no first frame (no first frame after 2m0s)"},
 	} {
 		if got := firstFrameLine(tt.ff); got != tt.want {
 			t.Errorf("%s:\n got %q\nwant %q", tt.name, got, tt.want)

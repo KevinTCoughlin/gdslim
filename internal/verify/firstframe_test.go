@@ -162,28 +162,34 @@ func TestMeasureFirstFrame(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	ff, err := MeasureFirstFrame(ctx, o, game(""), game(""), t.TempDir(), Network{Mbps: 1, LatencyMs: 40, Loads: 2}, Encoder{})
+	// Three builds, as verify times the official, baseline and slim ones.
+	others := []Build{{"official", game("")}, {"baseline", game("")}}
+	ff, err := MeasureFirstFrame(ctx, o, others, game(""), t.TempDir(), Network{Mbps: 1, LatencyMs: 40, Loads: 2}, Encoder{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ff.Encoding != "gzip" || len(ff.Official.RunsMs) != 2 || len(ff.Slim.RunsMs) != 2 {
+	if ff.Encoding != "gzip" || len(ff.Builds) != 3 || len(ff.SlimDeltaMs) != 2 {
 		t.Fatalf("%+v", ff)
 	}
-	for _, l := range []Load{ff.Official, ff.Slim} {
-		if l.ReadyMs < 900 || l.TransferredBytes < 100_000 || l.Failure != "" {
-			t.Errorf("1 Mbit/s: %+v", l)
+	for i, l := range ff.Builds {
+		if want := []string{"official", "baseline", "slim"}[i]; l.Name != want || len(l.RunsMs) != 2 ||
+			l.ReadyMs < 900 || l.TransferredBytes < 100_000 || l.Failure != "" {
+			t.Errorf("1 Mbit/s, build %d (want %s): %+v", i, want, l)
 		}
 	}
+	if d := ff.SlimDeltaMs["official"]; d != ff.Builds[2].ReadyMs-ff.Builds[0].ReadyMs {
+		t.Errorf("slim less official: %d", d)
+	}
 
-	fast, err := MeasureFirstFrame(ctx, o, game(""), game("broken"), t.TempDir(), Network{Mbps: 1000, Loads: 2}, Encoder{})
+	fast, err := MeasureFirstFrame(ctx, o, others[:1], game("broken"), t.TempDir(), Network{Mbps: 1000, Loads: 2}, Encoder{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fast.Official.ReadyMs >= ff.Official.ReadyMs || fast.Official.Failure != "" {
-		t.Errorf("1000 Mbit/s: %+v, not sooner than at 1 Mbit/s (%d ms)", fast.Official, ff.Official.ReadyMs)
+	if official := fast.Builds[0]; official.ReadyMs >= ff.Builds[0].ReadyMs || official.Failure != "" {
+		t.Errorf("1000 Mbit/s: %+v, not sooner than at 1 Mbit/s (%d ms)", official, ff.Builds[0].ReadyMs)
 	}
 	// A build that does not start is loaded once and has no time.
-	if !strings.Contains(fast.Slim.Failure, "WebGL not available") || len(fast.Slim.RunsMs) != 0 || fast.DeltaMs != 0 {
+	if slim := fast.Builds[1]; !strings.Contains(slim.Failure, "WebGL not available") || len(slim.RunsMs) != 0 || len(fast.SlimDeltaMs) != 0 {
 		t.Errorf("broken slim build: %+v", fast)
 	}
 }

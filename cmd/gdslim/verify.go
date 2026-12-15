@@ -56,8 +56,10 @@ screenshot. A scenario file has one step per line:
   sound                # sound reached the speakers since the last check
   screenshot seed42    # a screenshot to compare
 
-Then verify times each build's first frame on a throttled connection, as a
-player on a slow link would wait for it: -loads loads of each build, at
+Then verify times the first frame on a throttled connection, as a player
+on a slow link would wait for it, of the official build (as
+benchmarks/ttff.sh times it), the baseline one when it is the one compared
+with, and the slim one: -loads loads of each build, in turn, at
 -mbps down (5 Mbit/s up) and -latency per request, every file served with
 brotli -q 11 as a CDN would (gzip -9 if no brotli tool is on PATH). These
 loads play no scenario and run without gdslim's clock, so the time is the
