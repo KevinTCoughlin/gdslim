@@ -202,6 +202,11 @@ func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, 
 		return r, nil
 	}
 
+	// A build killed outright may have left its SCons running in the tree.
+	if err := waitForStraySCons(ctx, t.GodotSrc, t.progress()); err != nil {
+		return Result{}, err
+	}
+
 	if err := os.MkdirAll(templates, 0o755); err != nil {
 		return Result{}, err
 	}
@@ -234,7 +239,7 @@ func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, 
 	cmd.Dir = t.GodotSrc
 	cmd.Stdout, cmd.Stderr = t.Log, t.Log
 	start := time.Now()
-	if err := cmd.Run(); err != nil {
+	if err := runSCons(cmd, t.GodotSrc, hash); err != nil {
 		if ctx.Err() != nil {
 			return Result{}, fmt.Errorf("scons stopped in %s, with every compiler it started: %w", t.GodotSrc, context.Cause(ctx))
 		}
@@ -268,6 +273,24 @@ func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, 
 		return Result{}, err
 	}
 	return r, nil
+}
+
+// runSCons runs cmd, the build of the template hash in src, recording it
+// in src (SConsName) while it runs.
+func runSCons(cmd *exec.Cmd, src, hash string) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	remove, err := recordSCons(src, cmd.Process.Pid, hash)
+	if err != nil {
+		if cmd.Cancel != nil {
+			_ = cmd.Cancel()
+		}
+		_ = cmd.Wait()
+		return fmt.Errorf("recording the SCons run: %w", err)
+	}
+	defer remove()
+	return cmd.Wait()
 }
 
 // ReadEntry reads the cache entry dir for key and checks it: its manifest

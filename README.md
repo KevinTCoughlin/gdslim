@@ -98,6 +98,8 @@ Builds can run at once: builds in one source tree take turns (the second
 waits, and says so), and the cache only ever holds complete templates, each
 checked against its manifest before it is used. What a killed build left in
 the cache is removed by the next build, once the killed one's process is gone.
+A killed build's SCons and compilers stop with it on Unix; on Windows, the
+next build in that tree waits for them to finish.
 The project's Godot version comes from `config/features` in
 `project.godot`, and the editor and source tree must be at that version. A
 project saved by an older version, such as 4.7 for a 4.8 editor, builds
