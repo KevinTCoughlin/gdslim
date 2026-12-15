@@ -21,6 +21,9 @@ type Report struct {
 	OfficialAgain Run    `json:"official_again"`
 	Slim          Run    `json:"slim"`
 	Shots         []Shot `json:"screenshots"`
+	// FirstFrame times each build's first frame over a throttled
+	// connection, in loads of their own (see MeasureFirstFrame).
+	FirstFrame *FirstFrame `json:"first_frame,omitempty"`
 }
 
 // Verify plays the scenario against the official export twice and the

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -55,6 +56,16 @@ screenshot. A scenario file has one step per line:
   sound                # sound reached the speakers since the last check
   screenshot seed42    # a screenshot to compare
 
+Then verify times each build's first frame on a throttled connection, as a
+player on a slow link would wait for it: -loads loads of each build, at
+-mbps down (5 Mbit/s up) and -latency per request, every file served with
+brotli -q 11 as a CDN would (gzip -9 if no brotli tool is on PATH). These
+loads play no scenario and run without gdslim's clock, so the time is the
+browser's real time from navigation until Godot's loading screen is gone,
+which is after its first frame. The median of each, and the difference, go
+in verify.json's first_frame and the report; they never refuse a preset.
+-mbps 0 skips them.
+
 Flags:
 `
 
@@ -78,6 +89,10 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	timeout := flags.Duration("timeout", 2*time.Minute, "the longest wait for each build's first frame, and for each step's frames")
 	tolerance := flags.Uint("tolerance", 0, "how much a pixel's color channel may differ (0-255) and still count as the same")
 	against := flags.String("against", againstBaseline, "the export to compare the slim one with: baseline (the same toolchain, no profile)\nor official (the official template)")
+	mbps := flags.Float64("mbps", 10, "the throttled download speed, in Mbit/s, to time each build's first frame at (0: don't)")
+	latency := flags.Duration("latency", 40*time.Millisecond, "the throttled connection's latency per request")
+	loads := flags.Int("loads", 3, "how many throttled loads of each build to take the median of")
+	cache := flags.String("cache", envOr("GDSLIM_CACHE", defaultCache()), "where compressed files are kept (env GDSLIM_CACHE)")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -93,6 +108,10 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	}
 	if *tolerance > 255 {
 		_, _ = fmt.Fprintf(stderr, "gdslim verify: -tolerance %d: want 0 to 255\n", *tolerance)
+		return 2
+	}
+	if *mbps < 0 || *loads < 1 || *latency < 0 {
+		_, _ = fmt.Fprintf(stderr, "gdslim verify: want -mbps >= 0, -latency >= 0 and -loads >= 1\n")
 		return 2
 	}
 	text := verify.DefaultScenario
@@ -145,8 +164,13 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	// Two loads, each bounded by -timeout, plus the scenario twice.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*(*timeout)+10*time.Minute)
+	// Three loads, each bounded by -timeout, plus the scenario three
+	// times, and the throttled loads.
+	limit := 3*(*timeout) + 10*time.Minute
+	if *mbps > 0 {
+		limit += time.Duration(2**loads)*(*timeout) + 5*time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	out := filepath.Join(dir, "verify")
 	if err := os.RemoveAll(out); err != nil {
@@ -157,6 +181,21 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	report.Against, report.AgainstDir = *against, reference
 	_, _ = fmt.Fprintf(stderr, "Comparing the slim build with the %s build, %s\n", *against, reference)
 	report.Report, err = verify.Verify(ctx, o, reference, b.Slim.Dir, out, scenario, preset, uint8(*tolerance))
+	if err == nil && *mbps > 0 {
+		e := verify.Encoder{Cache: *cache}
+		e.Brotli, _ = exec.LookPath("brotli")
+		n := verify.Network{Mbps: *mbps, LatencyMs: int(latency.Milliseconds()), Loads: *loads}
+		// The official export, as benchmarks/ttff.sh times it, and the one
+		// compared with if that is another.
+		others := []verify.Build{{Name: againstOfficial, Dir: b.Official.Dir}}
+		if *against != againstOfficial {
+			others = append(others, verify.Build{Name: *against, Dir: reference})
+		}
+		var ff verify.FirstFrame
+		if ff, err = verify.MeasureFirstFrame(ctx, o, others, b.Slim.Dir, out, n, e); err == nil {
+			report.FirstFrame = &ff
+		}
+	}
 	if err == nil {
 		err = writeJSON(filepath.Join(dir, verifyFile), report)
 	}
@@ -171,6 +210,9 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	}
 	_, _ = fmt.Fprintf(stdout, "%s\n", data)
 	_, _ = fmt.Fprintf(stderr, "First frame: %s %d ms, slim %d ms (served locally, unthrottled)\n", *against, report.Official.ReadyMs, report.Slim.ReadyMs)
+	if ff := report.FirstFrame; ff != nil {
+		_, _ = fmt.Fprintln(stderr, firstFrameLine(*ff))
+	}
 	for _, s := range report.Shots {
 		_, _ = fmt.Fprintf(stderr, "Screenshot %s: %d of %d pixels differ (%d unstable, not compared)\n", s.Name, s.Differing, s.Pixels, s.Unstable)
 	}
@@ -212,4 +254,32 @@ func (b buildReport) reference(against string) (string, error) {
 		return b.Official.Dir, nil
 	}
 	return "", fmt.Errorf("-against %q: want baseline or official", against)
+}
+
+// firstFrameLine reports the throttled first-frame times.
+func firstFrameLine(ff verify.FirstFrame) string {
+	var builds, deltas []string
+	for _, l := range ff.Builds {
+		if l.Failure != "" {
+			builds = append(builds, l.Name+" no first frame ("+l.Failure+")")
+			continue
+		}
+		builds = append(builds, fmt.Sprintf("%s %.2f s (%.2f MB)", l.Name, float64(l.ReadyMs)/1000, float64(l.TransferredBytes)/1e6))
+		d, ok := ff.SlimDeltaMs[l.Name]
+		switch {
+		case !ok:
+		case d < 0:
+			deltas = append(deltas, fmt.Sprintf("%.2f s sooner than %s", -float64(d)/1000, l.Name))
+		case d > 0:
+			deltas = append(deltas, fmt.Sprintf("%.2f s later than %s", float64(d)/1000, l.Name))
+		default:
+			deltas = append(deltas, "the same as "+l.Name)
+		}
+	}
+	s := fmt.Sprintf("First frame at %g Mbit/s, %d ms latency, %s (median of %d): %s",
+		ff.Mbps, ff.LatencyMs, ff.Encoding, ff.Loads, strings.Join(builds, ", "))
+	if len(deltas) > 0 {
+		s += "; slim " + strings.Join(deltas, ", ")
+	}
+	return s
 }

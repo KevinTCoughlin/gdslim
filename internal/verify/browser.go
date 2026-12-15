@@ -91,22 +91,6 @@ func Play(ctx context.Context, o Options, dir, shots, label string, s Scenario) 
 	go func() { _ = server.Serve(ln) }()
 	defer func() { _ = server.Close() }()
 
-	profile, err := os.MkdirTemp(shots, ".chrome-")
-	if err != nil {
-		return run, err
-	}
-	defer func() { _ = os.RemoveAll(profile) }()
-	args := []string{
-		"--headless", "--no-first-run", "--no-default-browser-check", "--user-data-dir=" + profile,
-		// The same software renderer on every machine, for comparable pixels.
-		"--use-angle=swiftshader", "--enable-unsafe-swiftshader",
-		"--hide-scrollbars", "--mute-audio", "--autoplay-policy=no-user-gesture-required",
-		fmt.Sprintf("--window-size=%d,%d", o.Width, o.Height), "about:blank",
-	}
-	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
-		args = append(args, "--no-sandbox")
-	}
-
 	var mu sync.Mutex
 	var console []string
 	// Each build is served from its own port; messages name the page's
@@ -176,48 +160,12 @@ func Play(ctx context.Context, o Options, dir, shots, label string, s Scenario) 
 		}
 	}
 
-	c, cmd, err := startChrome(ctx, o.Chrome, args, o.Log, onEvent)
+	p, closeBrowser, err := openPage(ctx, o, shots, onEvent)
 	if err != nil {
 		return run, err
 	}
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = c.send(closeCtx, "", "Browser.close", nil, nil)
-		cancel()
-		_ = c.w.Close()
-		done := make(chan struct{})
-		go func() { _ = cmd.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			_ = cmd.Process.Kill()
-			<-done
-		}
-	}()
-
-	var target struct {
-		TargetID string `json:"targetId"`
-	}
-	if err := c.send(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank"}, &target); err != nil {
-		return run, err
-	}
-	var attached struct {
-		SessionID string `json:"sessionId"`
-	}
-	if err := c.send(ctx, "", "Target.attachToTarget", map[string]any{"targetId": target.TargetID, "flatten": true}, &attached); err != nil {
-		return run, err
-	}
-	p := page{s: session{c: c, id: attached.SessionID}, timeout: o.Timeout}
-	for _, m := range []string{"Runtime.enable", "Log.enable", "Page.enable"} {
-		if err := p.send(ctx, m, nil, nil); err != nil {
-			return run, err
-		}
-	}
+	defer closeBrowser()
 	if err := p.send(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": clockJS}, nil); err != nil {
-		return run, err
-	}
-	if err := p.send(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{
-		"width": o.Width, "height": o.Height, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
 		return run, err
 	}
 
@@ -390,6 +338,11 @@ func (p page) sound(ctx context.Context) error {
 // waitReady polls until Godot has drawn its first frame and returns "", or
 // returns why it did not.
 func (p page) waitReady(ctx context.Context, timeout time.Duration) string {
+	return p.waitFor(ctx, timeout, readyCheck)
+}
+
+// waitFor polls check, a readyCheck, until it says the game is ready.
+func (p page) waitFor(ctx context.Context, timeout time.Duration, check string) string {
 	deadline := time.Now().Add(timeout)
 	noClock := false
 	for {
@@ -401,7 +354,7 @@ func (p page) waitReady(ctx context.Context, timeout time.Duration) string {
 		// A page stuck in a loop never answers: past the deadline, it is
 		// the build that failed, not gdslim.
 		pollCtx, cancel := context.WithDeadline(ctx, deadline.Add(answerGrace))
-		err := p.send(pollCtx, "Runtime.evaluate", map[string]any{"expression": readyCheck, "returnByValue": true}, &r)
+		err := p.send(pollCtx, "Runtime.evaluate", map[string]any{"expression": check, "returnByValue": true}, &r)
 		stuck := pollCtx.Err() != nil
 		cancel()
 		switch {
@@ -513,4 +466,73 @@ func (p page) key(ctx context.Context, k key, down bool) error {
 		}
 	}
 	return p.send(ctx, "Input.dispatchKeyEvent", ev, nil)
+}
+
+// openPage starts Chrome, with its profile in a new folder in tmp, and
+// opens a blank page at o's size. onEvent receives the browser's events. The
+// returned func closes the browser and removes its profile.
+func openPage(ctx context.Context, o Options, tmp string, onEvent func(method, session string, params json.RawMessage)) (_ page, closeBrowser func(), err error) {
+	profile, err := os.MkdirTemp(tmp, ".chrome-")
+	if err != nil {
+		return page{}, nil, err
+	}
+	args := []string{
+		"--headless", "--no-first-run", "--no-default-browser-check", "--user-data-dir=" + profile,
+		// The same software renderer on every machine, for comparable pixels.
+		"--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+		"--hide-scrollbars", "--mute-audio", "--autoplay-policy=no-user-gesture-required",
+		fmt.Sprintf("--window-size=%d,%d", o.Width, o.Height), "about:blank",
+	}
+	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		args = append(args, "--no-sandbox")
+	}
+	c, cmd, err := startChrome(ctx, o.Chrome, args, o.Log, onEvent)
+	if err != nil {
+		_ = os.RemoveAll(profile)
+		return page{}, nil, err
+	}
+	closeBrowser = func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = c.send(closeCtx, "", "Browser.close", nil, nil)
+		cancel()
+		_ = c.w.Close()
+		done := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+		_ = os.RemoveAll(profile)
+	}
+	defer func() {
+		if err != nil {
+			closeBrowser()
+		}
+	}()
+
+	var target struct {
+		TargetID string `json:"targetId"`
+	}
+	if err := c.send(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank"}, &target); err != nil {
+		return page{}, nil, err
+	}
+	var attached struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := c.send(ctx, "", "Target.attachToTarget", map[string]any{"targetId": target.TargetID, "flatten": true}, &attached); err != nil {
+		return page{}, nil, err
+	}
+	p := page{s: session{c: c, id: attached.SessionID}, timeout: o.Timeout}
+	for _, m := range []string{"Runtime.enable", "Log.enable", "Page.enable"} {
+		if err := p.send(ctx, m, nil, nil); err != nil {
+			return page{}, nil, err
+		}
+	}
+	if err := p.send(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": o.Width, "height": o.Height, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
+		return page{}, nil, err
+	}
+	return p, closeBrowser, nil
 }

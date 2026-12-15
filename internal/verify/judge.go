@@ -80,7 +80,8 @@ func channelDiff(a, b uint8) uint8 {
 
 // Run is what happened when one build was loaded and played.
 type Run struct {
-	// ReadyMs is the time from navigation until the game's first frame.
+	// ReadyMs is the time from navigation until the game's first frame,
+	// served locally with no throttling (see FirstFrame for that).
 	ReadyMs int64 `json:"ready_ms"`
 	// Frames is how many frames the game ran after its first, all at the
 	// game's own 60 a second.
