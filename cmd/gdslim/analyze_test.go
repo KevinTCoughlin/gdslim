@@ -218,11 +218,125 @@ func TestAnalyzeImportsANeverImportedCopy(t *testing.T) {
 		}
 	}
 
-	// An imported project is read as it is.
+	// An imported project whose scene's imported file is gone is imported
+	// again, on a copy.
 	if err := os.MkdirAll(filepath.Join(dir, ".godot", "imported"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, stderr, code := analyzeWith(good); code != 0 || strings.Contains(stderr, "never imported") {
+	r, stderr, code = analyzeWith(good)
+	if code != 0 || strings.Contains(stderr, "never imported") ||
+		!strings.Contains(stderr, "has 1 file the editor would import first (box.glb: its .import file has no uid") ||
+		!slices.Contains(r.UsedClasses, "MeshInstance3D") {
 		t.Errorf("imported project: exit %d, %s", code, stderr)
+	}
+}
+
+// fakeImporter is a fake Godot 4.8 editor whose import runs script in the
+// project folder.
+func fakeImporter(t *testing.T, script string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "godot")
+	text := "#!/bin/sh\ncase \"$*\" in\n*--version*) echo 4.8.stable.official.6b1d9928d ;;\n" +
+		"*--import*) cd \"$3\" && mkdir -p .godot/imported && " + script + " ;;\nesac\n"
+	if err := os.WriteFile(p, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// importNewPNG imports new.png as the 4.8 editor records it: a .import file
+// with a uid, the imported texture (naming a class) and the md5 record.
+const importNewPNG = `h=$(printf 'res://new.png' | md5sum | cut -c1-32) && s=$(md5sum new.png | cut -c1-32) && ` +
+	`printf '[remap]\nimporter="texture"\nuid="uid://n"\npath="res://.godot/imported/new.png-%s.ctex"\n[deps]\nsource_file="res://new.png"\n' $h >new.png.import && ` +
+	`printf 'RSRC\0PortableCompressedTexture2D' >.godot/imported/new.png-$h.ctex && printf 'source_md5="%s"\n' $s >.godot/imported/new.png-$h.md5`
+
+type importReport struct {
+	report
+	NotImported []struct{ Path, Why string } `json:"not_imported"`
+}
+
+func analyzeImporting(t *testing.T, dir, editor string) (importReport, string, int) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"analyze", "-editor", editor, "-o", filepath.Join(t.TempDir(), "p.gdbuild"), dir}, &stdout, &stderr)
+	var r importReport
+	if code == 0 {
+		if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r, stderr.String(), code
+}
+
+// A project imported before a file was added: the new file is imported on
+// a copy first, and what its import writes is read.
+func TestAnalyzeImportsAPartiallyImportedCopy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake editor is a shell script")
+	}
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "internal", "analyze", "testdata", "imports"))); err != nil {
+		t.Fatal(err)
+	}
+	png, err := os.ReadFile(filepath.Join(dir, "red.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new.png"), png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	r, stderr, code := analyzeImporting(t, dir, fakeImporter(t, importNewPNG))
+	if code != 0 || !strings.Contains(stderr, "has 1 file the editor would import first (new.png: never imported: no .import file): importing a copy") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if !slices.Contains(r.UsedClasses, "PortableCompressedTexture2D") || len(r.NotImported) != 0 || strings.Contains(stderr, "Note:") {
+		t.Errorf("used %q, not imported %v, stderr %s", r.UsedClasses, r.NotImported, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new.png.import")); err == nil {
+		t.Error("the original project was imported")
+	}
+
+	// Without an editor: the profile is made from what is there, and the
+	// report and a note say what wasn't imported.
+	r, stderr, code = analyzeImporting(t, dir, "")
+	if code != 0 || !strings.Contains(stderr, "Note: "+dir+" has 1 file the editor would import first") ||
+		len(r.NotImported) != 1 || r.NotImported[0].Path != "new.png" || slices.Contains(r.UsedClasses, "PortableCompressedTexture2D") {
+		t.Errorf("no editor: exit %d, %s, report %+v", code, stderr, r.NotImported)
+	}
+
+	// An import that leaves the file out: the note says so.
+	r, stderr, code = analyzeImporting(t, dir, fakeImporter(t, "true"))
+	if code != 0 || !strings.Contains(stderr, "after the import, 1 file is still not imported (new.png: never imported") || len(r.NotImported) != 1 {
+		t.Errorf("failed import: exit %d, %s, report %+v", code, stderr, r.NotImported)
+	}
+
+	// Up to date: nothing to import, and the editor isn't run.
+	if err := os.Remove(filepath.Join(dir, "new.png")); err != nil {
+		t.Fatal(err)
+	}
+	r, stderr, code = analyzeImporting(t, dir, filepath.Join(t.TempDir(), "none"))
+	if code != 0 || strings.Contains(stderr, "import") || r.NotImported == nil || len(r.NotImported) != 0 {
+		t.Errorf("up to date: exit %d, %s, report %+v", code, stderr, r.NotImported)
+	}
+}
+
+// A project that commits no .import files and was never opened is still a
+// never-imported one: its importable files are imported on a copy first.
+func TestAnalyzeImportsACopyWithNoImportFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake editor is a shell script")
+	}
+	files := maps.Clone(smallProject)
+	files["new.png"] = "\x89PNG"
+	dir := writeProject(t, files)
+	r, stderr, code := analyzeImporting(t, dir, fakeImporter(t, importNewPNG))
+	if code != 0 || !strings.Contains(stderr, "was never imported: importing a copy") || !slices.Contains(r.UsedClasses, "PortableCompressedTexture2D") {
+		t.Errorf("exit %d, %s, used %q", code, stderr, r.UsedClasses)
+	}
+	// Without importable files there is nothing to import.
+	dir = writeProject(t, smallProject)
+	if _, stderr, code := analyzeImporting(t, dir, filepath.Join(t.TempDir(), "none")); code != 0 || strings.Contains(stderr, "import") {
+		t.Errorf("nothing to import: exit %d, %s", code, stderr)
 	}
 }

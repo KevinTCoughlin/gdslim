@@ -214,9 +214,23 @@ func groupEnd(s string, i int) int {
 // returns its value and the index after it; ok is false where Godot's parser
 // would fail.
 func unquote(s string, i int) (value string, end int, ok bool) {
+	return unquoteAt(s, i, nil)
+}
+
+// unquoteAt is unquote that also appends, to at when it is not nil, the
+// index in s of the character each byte of value comes from.
+func unquoteAt(s string, i int, at *[]int) (value string, end int, ok bool) {
 	var b strings.Builder
+	mark := func(from int) {
+		if at != nil {
+			for len(*at) < b.Len() {
+				*at = append(*at, from)
+			}
+		}
+	}
 	for i++; i < len(s); i++ {
 		c := s[i]
+		from := i
 		switch {
 		case c == 0:
 			return "", len(s), false
@@ -245,6 +259,7 @@ func unquote(s string, i int) (value string, end int, ok bool) {
 		default:
 			b.WriteByte(c)
 		}
+		mark(from)
 	}
 	return "", len(s), false
 }

@@ -91,7 +91,7 @@ func TestClassSourcesCompressedImport(t *testing.T) {
 		"models/character.glb.import":         {Data: importFile},
 		".godot/imported/character.glb-1.scn": {Data: library},
 	}
-	got, err := ClassSources(project, isClass, nil)
+	got, err := ClassSources(project, Classes{Is: isClass}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestClassSourcesCompressedImport(t *testing.T) {
 	broken := slices.Clone(library)
 	broken = broken[:len(broken)/2]
 	project[".godot/imported/character.glb-1.scn"] = &fstest.MapFile{Data: broken}
-	_, err = ClassSources(project, isClass, nil)
+	_, err = ClassSources(project, Classes{Is: isClass}, nil)
 	if err == nil || !strings.Contains(err.Error(), ".godot/imported/character.glb-1.scn") || !strings.Contains(err.Error(), "cut short") {
 		t.Errorf("ClassSources with a truncated scene: %v; want an error naming it", err)
 	}
@@ -112,7 +112,7 @@ func TestClassSourcesCompressedImport(t *testing.T) {
 	// module rules' words as well.
 	delete(project, ".godot/imported/character.glb-1.scn")
 	project["level.scn"] = &fstest.MapFile{Data: broken}
-	if _, err := ClassSources(project, isClass, nil); err == nil || !strings.Contains(err.Error(), "level.scn") {
+	if _, err := ClassSources(project, Classes{Is: isClass}, nil); err == nil || !strings.Contains(err.Error(), "level.scn") {
 		t.Errorf("ClassSources with a truncated level.scn: %v", err)
 	}
 	if _, err := ProjectModuleFacts(project, nil); err == nil || !strings.Contains(err.Error(), "level.scn") {

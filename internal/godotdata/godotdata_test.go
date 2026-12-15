@@ -3,6 +3,7 @@ package godotdata
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -42,6 +43,41 @@ func TestEveryVersionHasValidData(t *testing.T) {
 		}
 		checkBuildOptions(t, v, db)
 		checkModules(t, v, db)
+		checkCompatAndImports(t, v, db)
+	}
+}
+
+// checkCompatAndImports checks a version's compatibility classes (each new
+// name is in the class tree, no old name maps to itself) and import
+// extensions (lowercase, sorted, no dot).
+func checkCompatAndImports(t *testing.T, v string, db map[string]struct {
+	Parent string `json:"parent"`
+	Core   bool   `json:"core"`
+}) {
+	data, err := CompatClasses(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compat map[string]string
+	if err := json.Unmarshal(data, &compat); err != nil || compat["OpenSimplexNoise"] != "FastNoiseLite" {
+		t.Errorf("Godot %s compatibility classes: %v, OpenSimplexNoise -> %q", v, err, compat["OpenSimplexNoise"])
+	}
+	for old, now := range compat {
+		if _, ok := db[now]; !ok || old == now {
+			t.Errorf("Godot %s: compatibility class %s -> %s, not in the class tree or itself", v, old, now)
+		}
+	}
+	if data, err = ImportExtensions(v); err != nil {
+		t.Fatal(err)
+	}
+	var exts []string
+	if err := json.Unmarshal(data, &exts); err != nil || !slices.IsSorted(exts) || !slices.Contains(exts, "png") || slices.Contains(exts, "tscn") {
+		t.Errorf("Godot %s import extensions: %v, %q", v, err, exts)
+	}
+	for _, e := range exts {
+		if e == "" || strings.ToLower(e) != e || strings.Contains(e, ".") {
+			t.Errorf("Godot %s: import extension %q", v, e)
+		}
 	}
 }
 

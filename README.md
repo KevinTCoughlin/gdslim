@@ -47,8 +47,27 @@ with a `.gdignore` file and nested projects, and reads only the
 imported files in `.godot` (compressed ones, such as imported 3D scenes,
 decompressed), so the profile is the same whether or not the
 project was exported before. A project that was never imported, such as a
-fresh clone, is imported on a copy first when `-editor` (or `GODOT`) names a
-Godot editor at the project's version.
+fresh clone, or one with files the editor would import again (added or
+changed since the last import, by the editor's own checks), is imported on a
+copy first when `-editor` (or `GODOT`) names a Godot editor at the project's
+version; without one, the report lists those files under `not_imported`.
+Godot 3 class names that Godot 4 still loads, such as `Spatial` or
+`OpenSimplexNoise`, keep the class they stand for.
+
+What the game makes from a name it builds at run time, such as
+`ClassDB.instantiate(kind)` with `kind` read from level data, no scan can
+see. List it in `gdslim.keep` at the project root, one class to a line, or
+`module <name>` for an engine module, such as an image format the game
+decodes from downloads:
+
+```
+# Spawned by name from level data.
+Sprite2D
+module jpg  # Image.load_jpg_from_buffer
+```
+
+A class named in a script's string, such as `ClassDB.instantiate("Sprite2D")`,
+is kept without one.
 
 ### Build and verify for Web
 

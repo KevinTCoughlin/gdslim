@@ -2,6 +2,7 @@ package analyze
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -65,9 +66,28 @@ func Analyze(project fs.FS, version string, excluded []*regexp.Regexp) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
-	used, err := UsedClasses(project, func(name string) bool { _, ok := db[name]; return ok }, excluded)
+	compat, err := loadCompat(version)
 	if err != nil {
 		return Result{}, err
+	}
+	isClass := func(name string) bool { _, ok := db[name]; return ok }
+	used, err := UsedClasses(project, Classes{Is: isClass, Compat: compat}, excluded)
+	if err != nil {
+		return Result{}, err
+	}
+	table, rules, err := loadModules(version)
+	if err != nil {
+		return Result{}, err
+	}
+	keepList, err := readKeepList(project, isClass, compat, table)
+	if err != nil {
+		return Result{}, err
+	}
+	for _, c := range keepList.Classes {
+		used[c.Name] = struct{}{}
+		if now, ok := compat[c.Name]; ok {
+			used[now] = struct{}{}
+		}
 	}
 	buildDeps, err := BuildDependencies(project, excluded)
 	if err != nil {
@@ -81,15 +101,22 @@ func Analyze(project fs.FS, version string, excluded []*regexp.Regexp) (Result, 
 	}
 	slices.Sort(names)
 	keep := KeptClasses(used, db, deps)
-	table, rules, err := loadModules(version)
-	if err != nil {
-		return Result{}, err
-	}
 	facts, err := ProjectModuleFacts(project, excluded)
 	if err != nil {
 		return Result{}, err
 	}
 	buildOptions := options.Disabled(keep, ConfigValues(projectGodot), buildDeps)
+	facts.Keep = map[string]string{}
+	for _, m := range keepList.Modules {
+		where := fmt.Sprintf("%s:%d", KeepFile, m.Line)
+		if why, ok := rules.Leave[m.Name]; ok {
+			return Result{}, fmt.Errorf("%s: gdslim leaves module %s alone (%s); keep a class that needs it instead", where, m.Name, why)
+		}
+		if o := rules.Modules[m.Name].BuiltUnless; o != "" && buildOptions[o] {
+			return Result{}, fmt.Errorf("%s: module %s is not built with %s, which the profile sets; keep a class that needs it instead", where, m.Name, o)
+		}
+		facts.Keep[m.Name] = "listed in " + where
+	}
 	modules := DeriveModules(table, rules, buildOptions, keep, facts, project)
 	maps.Copy(buildOptions, DisabledModules(modules))
 	return Result{
@@ -99,6 +126,32 @@ func Analyze(project fs.FS, version string, excluded []*regexp.Regexp) (Result, 
 		BuildOptions:    buildOptions,
 		Modules:         modules,
 	}, nil
+}
+
+// readKeepList reads the project's keep file (KeepFile), if it has one.
+func readKeepList(project fs.FS, isClass func(string) bool, compat map[string]string, modules map[string]Module) (KeepList, error) {
+	text, err := fs.ReadFile(project, KeepFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return KeepList{}, nil
+	}
+	if err != nil {
+		return KeepList{}, err
+	}
+	return ParseKeepList(text,
+		func(name string) bool { _, old := compat[name]; return old || isClass(name) },
+		func(name string) bool { _, ok := modules[name]; return ok })
+}
+
+func loadCompat(version string) (map[string]string, error) {
+	data, err := godotdata.CompatClasses(version)
+	if err != nil {
+		return nil, err
+	}
+	var compat map[string]string
+	if err := json.Unmarshal(data, &compat); err != nil {
+		return nil, fmt.Errorf("compatibility classes for Godot %s: %w", version, err)
+	}
+	return compat, nil
 }
 
 func loadVersion(version string) (ClassDB, map[string][]string, error) {

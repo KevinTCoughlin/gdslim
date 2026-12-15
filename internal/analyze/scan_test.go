@@ -101,7 +101,7 @@ func TestUsedClasses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := UsedClasses(project, func(n string) bool { return classes[n] }, excluded)
+	got, err := UsedClasses(project, Classes{Is: func(n string) bool { return classes[n] }}, excluded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestUsedClassesReadsOnlyImportedFilesOfExportedSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := ClassSources(project, func(n string) bool { return classes[n] }, excluded)
+	got, err := ClassSources(project, Classes{Is: func(n string) bool { return classes[n] }}, excluded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestClassScanSkipsWhatTheEditorSkips(t *testing.T) {
 		".github/x.tscn":             {Data: []byte(`[node type="Label"]`)},
 		"ui/.hidden/font.ttf.import": {Data: msdf},
 	}
-	got, err := UsedClasses(project, func(n string) bool { return classes[n] }, nil)
+	got, err := UsedClasses(project, Classes{Is: func(n string) bool { return classes[n] }}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestClassScanVisibleProjectDataFolder(t *testing.T) {
 		"godot/imported/icon.ctex":      {Data: []byte("RSRC\x00Image")},
 		"godot/exported/1/export-x.scn": {Data: []byte("RSRC\x00Node2D")},
 	}
-	got, err := ClassSources(project, func(n string) bool { return classes[n] }, nil)
+	got, err := ClassSources(project, Classes{Is: func(n string) bool { return classes[n] }}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestClassSources(t *testing.T) {
 		"z/menu.tscn":            {Data: []byte("[node type=\"Label\"]\n")},
 		"z/label.gd":             {Data: []byte("# Label\n")},
 	}
-	got, err := ClassSources(project, func(n string) bool { return classes[n] }, nil)
+	got, err := ClassSources(project, Classes{Is: func(n string) bool { return classes[n] }}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,14 +374,17 @@ func FuzzClassSources(f *testing.F) {
 		[]byte("[remap]\ntype=\"CompressedTexture2D\"\npath=\"res://.godot/imported/icon.ctex\"\n[deps]\ndest_files=[\"res://.godot/imported/icon.ctex\"]\n"),
 		[]byte("RSRC\x00Image\x00Node2D"))
 	f.Add("a.gd\nb.tres\nc.scn", []byte("extends Node\n# Timer\nvar x := Timer.new()\n"), []byte(`[gd_resource type="Theme"]`), []byte("RSRC\x00Sprite2D"))
+	f.Add("old.tscn\nb.gd\nc.tres", []byte("[node type=\"Spatial\"]\n[node type=\"Viewport\"]\n"), []byte(`var v: Viewport = ClassDB.instantiate("Viewport")`),
+		[]byte("script/source = \"extends Node\n\\u0041bc\n\\\"Viewport\\\"\"\n"))
 	f.Add("x.png.import\nx.png.import\n.godot/imported/x", []byte("path.s3tc=\"res://.godot/imported/x\" ; \"res://.godot/imported/y\"\n"), []byte{}, []byte("RSRCImage"))
 	excluded, err := CompileExcludes([]string{`ex/.*`})
 	if err != nil {
 		f.Fatal(err)
 	}
 	isClass := func(name string) bool { return len(name)%2 == 0 }
+	compat := map[string]string{"Spatial": "Node3D", "Viewport": "SubViewport", "Abc": "Node3D"}
 	scan := func(t *testing.T, project fstest.MapFS) (map[string]Source, bool) {
-		got, err := ClassSources(project, isClass, excluded)
+		got, err := ClassSources(project, Classes{Is: isClass, Compat: compat}, excluded)
 		if err != nil {
 			// Only a compressed resource it cannot read fails the scan.
 			for _, file := range project {
@@ -423,7 +426,19 @@ func FuzzClassSources(f *testing.F) {
 			// A line names the class; a cached file is an imported one.
 			if at.Line > 0 {
 				lines := strings.Split(decodeLossy(file.Data), "\n")
-				if at.Line > len(lines) || !strings.Contains(lines[at.Line-1], name) {
+				named := func(line string) bool {
+					if strings.Contains(line, name) {
+						return true
+					}
+					for old, now := range compat {
+						if now == name && strings.Contains(line, old) {
+							return true
+						}
+					}
+					// A built-in script's escapes (\u0041) can spell a name.
+					return strings.Contains(line, `\`)
+				}
+				if at.Line > len(lines) || !named(lines[at.Line-1]) {
 					t.Fatalf("%q is not on line %d of %q", name, at.Line, file.Data)
 				}
 			}
@@ -482,7 +497,7 @@ func TestClassSourcesCSVTranslationNeverImported(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := ClassSources(project, func(string) bool { return false }, excluded)
+			got, err := ClassSources(project, Classes{Is: func(string) bool { return false }}, excluded)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -504,7 +519,7 @@ func TestClassSourcesOggNeverImported(t *testing.T) {
 		"project.godot":    {Data: []byte("config_version=5\n")},
 		"music.ogg.import": {Data: []byte("[remap]\n\nimporter=\"oggvorbisstr\"\ntype=\"AudioStreamOggVorbis\"\n")},
 	}
-	got, err := ClassSources(project, func(string) bool { return false }, nil)
+	got, err := ClassSources(project, Classes{Is: func(string) bool { return false }}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

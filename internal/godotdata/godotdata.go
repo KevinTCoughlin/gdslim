@@ -14,7 +14,13 @@
 //     source by genmodules (go run ./internal/godotdata/genmodules -src
 //     <godot source> -version <version>);
 //   - <version>/module_rules.json: what a project needs each module for, by
-//     hand, in analyze.ModuleRules' format.
+//     hand, in analyze.ModuleRules' format;
+//   - <version>/compat_classes.json: the old class names the runtime still
+//     resolves (ClassDB::add_compatibility_class), old name to new, written
+//     from that version's source by genmodules;
+//   - <version>/import_extensions.json: the extensions of the files the
+//     editor imports, written from that version's editor by genmodules
+//     -editor.
 //
 // A version is Godot's major.minor, as project.godot's config/features names it.
 package godotdata
@@ -57,6 +63,15 @@ func Modules(version string) ([]byte, error) { return read(version, "modules.jso
 
 // ModuleRules returns the rules that say which modules a project needs.
 func ModuleRules(version string) ([]byte, error) { return read(version, "module_rules.json") }
+
+// CompatClasses returns the compatibility class names for a Godot version.
+func CompatClasses(version string) ([]byte, error) { return read(version, "compat_classes.json") }
+
+// ImportExtensions returns the extensions of the files a Godot version's
+// editor imports.
+func ImportExtensions(version string) ([]byte, error) {
+	return read(version, "import_extensions.json")
+}
 
 func read(version, name string) ([]byte, error) {
 	if !slices.Contains(Versions(), version) {
