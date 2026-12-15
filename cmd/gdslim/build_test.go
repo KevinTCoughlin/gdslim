@@ -78,6 +78,24 @@ func TestBuildExportsOfficialAndSlim(t *testing.T) {
 	if len(r.Slim.Sizes.Files) != 3 || r.Slim.Sizes.Total.Raw == 0 {
 		t.Errorf("slim sizes = %+v", r.Slim.Sizes)
 	}
+	// The baseline: the same toolchain and flags, no profile, exported with
+	// the official export's files.
+	if bt := r.BaselineTemplate; !bt.Key.Baseline() || bt.Hash == r.Template.Hash || bt.Cached ||
+		!slices.Equal(bt.Key.Flags, r.Template.Key.Flags) || bt.Key.Emscripten != r.Emscripten ||
+		r.Baseline.Dir != filepath.Join(out, "baseline") || r.Baseline.Template != bt.Template {
+		t.Errorf("baseline = %+v, template %+v", r.Baseline, bt)
+	}
+	if total, _ := split(r.Baseline.Sizes); total.Raw == 0 || r.Sizes.Baseline != total {
+		t.Errorf("sizes = %+v, baseline total %+v", r.Sizes, total)
+	}
+	if sum := r.Sizes.Toolchain.plus(r.Sizes.Profile).plus(r.Sizes.Excludes); sum != r.Sizes.Saved {
+		t.Errorf("sizes = %+v: the parts add up to %+v", r.Sizes, sum)
+	}
+	for _, line := range []string{"Official ", "Baseline ", "Slim "} {
+		if !strings.Contains(stderr.String(), "\n"+line) {
+			t.Errorf("stderr lacks %q:\n%s", line, stderr.String())
+		}
+	}
 	if saved, err := os.ReadFile(filepath.Join(out, buildFile)); err != nil || !json.Valid(saved) {
 		t.Errorf("build.json: %v", err)
 	}
@@ -87,7 +105,8 @@ func TestBuildExportsOfficialAndSlim(t *testing.T) {
 		t.Errorf("slim export ran as %s", wasm)
 	}
 	cfg, _ := os.ReadFile(filepath.Join(out, "project", "export_presets.cfg"))
-	if !strings.Contains(string(cfg), `exclude_filter="tests/*"`) || !strings.Contains(string(cfg), r.Template.Template) {
+	if !strings.Contains(string(cfg), `exclude_filter="tests/*"`) || !strings.Contains(string(cfg), r.Template.Template) ||
+		!strings.Contains(string(cfg), `name="gdslim baseline"`) || !strings.Contains(string(cfg), r.BaselineTemplate.Template) {
 		t.Errorf("presets:\n%s", cfg)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "export_presets.cfg")); err == nil {
@@ -99,8 +118,8 @@ func TestBuildExportsOfficialAndSlim(t *testing.T) {
 	if code := run(append([]string{"build"}, args...), &stdout, &stderr); code != 0 {
 		t.Fatalf("second build: exit %d: %s", code, stderr.String())
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil || !r.Template.Cached {
-		t.Errorf("second build: cached %v, %v", r.Template.Cached, err)
+	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil || !r.Template.Cached || !r.BaselineTemplate.Cached {
+		t.Errorf("second build: cached %v, baseline cached %v, %v", r.Template.Cached, r.BaselineTemplate.Cached, err)
 	}
 }
 
@@ -139,6 +158,11 @@ func TestVerifyErrors(t *testing.T) {
 	if err := os.WriteFile(scenario, []byte("wait 10\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// A build.json from before baselines.
+	oldBuild := t.TempDir()
+	if err := os.WriteFile(filepath.Join(oldBuild, buildFile), []byte(`{"preset":"safe","official":{"dir":"/o"},"slim":{"dir":"/s"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		name string
 		args []string
@@ -150,6 +174,8 @@ func TestVerifyErrors(t *testing.T) {
 		{"bad tolerance", []string{"verify", "-tolerance", "300", t.TempDir()}, 2, "0 to 255"},
 		{"bad scenario", []string{"verify", "-scenario", scenario, t.TempDir()}, 2, "takes no screenshot"},
 		{"no build", []string{"verify", t.TempDir()}, 1, "run gdslim build first"},
+		{"no baseline", []string{"verify", oldBuild}, 2, "pass -against official"},
+		{"bad against", []string{"verify", "-against", "slim", oldBuild}, 2, "want baseline or official"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -93,6 +93,33 @@ func TestKey(t *testing.T) {
 	}
 }
 
+func TestBaselineKey(t *testing.T) {
+	flags := Flags(Presets["safe"])
+	baseline := NewKey("4.8.stable", "6.0.12", nil, flags)
+	if !baseline.Baseline() || baseline.Profile != "" {
+		t.Errorf("baseline key = %+v", baseline)
+	}
+	// An empty profile is a profile: it is not the baseline.
+	empty := NewKey("4.8.stable", "6.0.12", []byte{}, flags)
+	if empty.Baseline() || empty.Hash() == baseline.Hash() {
+		t.Errorf("empty profile key = %+v, same hash as the baseline's: %v", empty, empty.Hash() == baseline.Hash())
+	}
+	// Every preset with the same flags shares one baseline.
+	if NewKey("4.8.stable", "6.0.12", nil, Flags(Presets["smallest"])).Hash() != baseline.Hash() {
+		t.Error("safe and smallest have different baselines")
+	}
+	// A profile's key encodes as it did before baselines, so the cache
+	// entries built then stay valid; the baseline's leaves the profile out.
+	data, _ := json.Marshal(NewKey("4.8.stable", "6.0.12", []byte("x"), []string{"b", "a"}))
+	if want := `{"godot":"4.8.stable","emscripten":"6.0.12","profile_sha256":"2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","flags":["a","b"]}`; string(data) != want {
+		t.Errorf("key encodes as\n%s\nwant\n%s", data, want)
+	}
+	data, _ = json.Marshal(baseline)
+	if strings.Contains(string(data), "profile") {
+		t.Errorf("baseline key encodes as %s", data)
+	}
+}
+
 func reversed(s []string) []string {
 	r := slices.Clone(s)
 	slices.Reverse(r)
@@ -105,6 +132,11 @@ func TestSConsArgs(t *testing.T) {
 		"optimize=size_extra", "build_profile=/c/profile.gdbuild", "-j8"}
 	if !slices.Equal(got, want) {
 		t.Errorf("SConsArgs = %q, want %q", got, want)
+	}
+	// The baseline has no profile.
+	got = SConsArgs(Flags(Presets["safe"]), "", 8)
+	if slices.ContainsFunc(got, func(a string) bool { return strings.HasPrefix(a, "build_profile") }) || got[len(got)-1] != "-j8" {
+		t.Errorf("baseline SConsArgs = %q", got)
 	}
 	// Building the arguments leaves the preset alone.
 	if len(Presets["safe"].Flags) != 3 {
@@ -260,6 +292,39 @@ func TestTemplateBuildsOnceThenCaches(t *testing.T) {
 	small, err := Build(ctx, tc, cache, []byte(profile), Presets["smallest"])
 	if err != nil || small.Cached || small.Hash == r.Hash {
 		t.Errorf("smallest = %+v, %v", small, err)
+	}
+}
+
+func TestBaselineBuildsWithNoProfileOnceThenCaches(t *testing.T) {
+	tc, args := fakeToolchain(t)
+	cache := t.TempDir()
+	ctx := context.Background()
+	slim, err := Build(ctx, tc, cache, []byte(profile), Presets["safe"])
+	if err != nil {
+		t.Fatalf("%v\n%s", err, tc.Log)
+	}
+	b, err := BuildBaseline(ctx, tc, cache, Presets["safe"])
+	if err != nil {
+		t.Fatalf("%v\n%s", err, tc.Log)
+	}
+	if b.Cached || !b.Key.Baseline() || b.Hash == slim.Hash || !slices.Equal(b.Key.Flags, slim.Key.Flags) || b.Key.Emscripten != slim.Key.Emscripten {
+		t.Errorf("baseline = %+v, slim = %+v", b, slim)
+	}
+	if _, err := ReadEntry(filepath.Join(cache, "templates", b.Hash), b.Key); err != nil {
+		t.Errorf("baseline entry: %v", err)
+	}
+	logged, _ := os.ReadFile(args)
+	lines := strings.Split(strings.TrimSpace(string(logged)), "\n")
+	if want := "platform=web target=template_release threads=no production=yes lto=full optimize=size_extra -j3"; len(lines) != 2 || lines[1] != want {
+		t.Errorf("scons ran with\n%s\nwant last\n%s", logged, want)
+	}
+	// smallest has the same flags, so the same baseline: from the cache.
+	again, err := BuildBaseline(ctx, tc, cache, Presets["smallest"])
+	if err != nil || !again.Cached || again.Hash != b.Hash || again.SHA256 != b.SHA256 {
+		t.Errorf("smallest's baseline = %+v, %v", again, err)
+	}
+	if n := sconsRuns(t, args); n != 2 {
+		t.Errorf("scons ran %d times", n)
 	}
 }
 

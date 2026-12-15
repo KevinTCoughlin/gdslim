@@ -24,11 +24,21 @@ const buildUsage = `usage: gdslim build [flags] <project>
 Analyzes the project as gdslim analyze does (on a copy, imported first),
 writes the build profile and the analysis next to the build (gdslim.gdbuild,
 analyze.json), builds a custom Web export template from the profile or takes
-it from the cache, then exports the project twice with the headless editor:
-with the official template (official/) and with the custom template and
--exclude (slim/). With -profile, it builds from that profile instead of
-analyzing. Writes build.json in the output folder and prints it; run
-gdslim verify on that folder next.
+it from the cache, then exports the project three times with the headless
+editor: with the official template (official/), with the baseline template
+(baseline/), and with the custom template and -exclude (slim/). With
+-profile, it builds from that profile instead of analyzing. Writes
+build.json in the output folder and prints it; run gdslim verify on that
+folder next.
+
+The baseline template is built from the same source tree, with the same
+Emscripten and the same SCons flags as the custom one, but with no build
+profile: every class and module is in, as in the official template. It is
+built once per toolchain and cached. The baseline export uses the same
+files as the official one, so of what the slim build saves, build.json's
+sizes attribute the official-to-baseline part to the toolchain and flags,
+and the baseline-to-slim part to the profile (engine files) and to -exclude
+(the .pck).
 
 Both exports use the project's own Web export preset (its HTML shell, head
 include, canvas resize policy, PWA, VRAM compression and exclude filter),
@@ -63,8 +73,18 @@ type buildReport struct {
 	// exclude filter and -exclude.
 	ExcludeFilter string          `json:"exclude_filter"`
 	Template      template.Result `json:"template"`
-	Official      exportReport    `json:"official"`
-	Slim          exportReport    `json:"slim"`
+	// BaselineTemplate is the template built with the same toolchain and
+	// flags as Template, but no profile.
+	BaselineTemplate template.Result `json:"baseline_template"`
+	// Official is exported with the official template: what you ship today.
+	Official exportReport `json:"official"`
+	// Baseline is exported with the baseline template and the official
+	// export's files.
+	Baseline exportReport `json:"baseline"`
+	Slim     exportReport `json:"slim"`
+	// Sizes compares the three exports' totals and says where the
+	// difference comes from.
+	Sizes sizeReport `json:"sizes"`
 }
 
 // presetReport says which export preset both exports used.
@@ -300,21 +320,25 @@ func (b builder) run(ctx context.Context, project, profilePath, presetName strin
 	if err != nil {
 		return buildReport{}, fmt.Errorf("%w (see %s)", err, sconsLog.Name())
 	}
-	if tmpl.Cached {
-		_, _ = fmt.Fprintf(b.stderr, "Template: from the cache, %s\n", tmpl.Template)
-	} else {
-		_, _ = fmt.Fprintf(b.stderr, "Template: built in %.0f s, %s\n", tmpl.Seconds, tmpl.Template)
-	}
+	b.templateDone("Template", tmpl)
 	report.Template = tmpl
+	_, _ = fmt.Fprintln(b.stderr, "Baseline: the same toolchain and flags, no profile...")
+	base, err := template.BuildBaseline(ctx, b.tc, b.cache, preset)
+	if err != nil {
+		return buildReport{}, fmt.Errorf("baseline template: %w (see %s)", err, sconsLog.Name())
+	}
+	b.templateDone("Baseline", base)
+	report.BaselineTemplate = base
 
 	presets := filepath.Join(work, "export_presets.cfg")
 	cfg, err := os.ReadFile(presets)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return buildReport{}, err
 	}
-	const officialName, slimName = "gdslim official", "gdslim slim"
+	const officialName, baselineName, slimName = "gdslim official", "gdslim baseline", "gdslim slim"
 	cfg = export.AddPresets(cfg,
 		export.Preset{Name: officialName, Base: webPreset, ExcludeFilter: report.ExportPreset.ExcludeFilter, Template: official},
+		export.Preset{Name: baselineName, Base: webPreset, ExcludeFilter: report.ExportPreset.ExcludeFilter, Template: base.Template},
 		export.Preset{Name: slimName, Base: webPreset, ExcludeFilter: report.ExcludeFilter, Template: tmpl.Template})
 	if err := os.WriteFile(presets, cfg, 0o644); err != nil {
 		return buildReport{}, err
@@ -324,7 +348,7 @@ func (b builder) run(ctx context.Context, project, profilePath, presetName strin
 		preset   string
 		template string
 		into     *exportReport
-	}{{officialName, official, &report.Official}, {slimName, tmpl.Template, &report.Slim}} {
+	}{{officialName, official, &report.Official}, {baselineName, base.Template, &report.Baseline}, {slimName, tmpl.Template, &report.Slim}} {
 		dir := filepath.Join(out, strings.TrimPrefix(e.preset, "gdslim "))
 		_, _ = fmt.Fprintf(b.stderr, "Export: %s...\n", dir)
 		if err := editor.Export(ctx, work, e.preset, dir); err != nil {
@@ -336,13 +360,24 @@ func (b builder) run(ctx context.Context, project, profilePath, presetName strin
 		}
 		*e.into = exportReport{Dir: dir, Template: e.template, Sizes: sizes}
 	}
+	report.Sizes = compareSizes(report.Official.Sizes, report.Baseline.Sizes, report.Slim.Sizes)
 	if err := writeJSON(filepath.Join(out, buildFile), report); err != nil {
 		return buildReport{}, err
 	}
-	o, s := report.Official.Sizes.Total, report.Slim.Sizes.Total
-	_, _ = fmt.Fprintf(b.stderr, "Official %s, slim %s (%s); wrote %s\n",
-		mb(o), mb(s), saved(o, s), filepath.Join(out, buildFile))
+	for line := range strings.Lines(report.Sizes.Summary()) {
+		_, _ = fmt.Fprint(b.stderr, line)
+	}
+	_, _ = fmt.Fprintf(b.stderr, "Wrote %s\n", filepath.Join(out, buildFile))
 	return report, nil
+}
+
+// templateDone says where a template came from.
+func (b builder) templateDone(what string, r template.Result) {
+	if r.Cached {
+		_, _ = fmt.Fprintf(b.stderr, "%s: from the cache, %s\n", what, r.Template)
+	} else {
+		_, _ = fmt.Fprintf(b.stderr, "%s: built in %.0f s, %s\n", what, r.Seconds, r.Template)
+	}
 }
 
 // profileFile and analysisFile are where gdslim build writes the profile
@@ -371,25 +406,6 @@ func (b builder) analyze(work, version string, preset export.WebPreset, excluded
 		return nil, err
 	}
 	return profile, writeJSON(filepath.Join(out, analysisFile), report)
-}
-
-func mb(f export.File) string {
-	s := fmt.Sprintf("%.2f MB raw, %.2f MB gzip", float64(f.Raw)/1e6, float64(f.Gzip)/1e6)
-	if f.Brotli > 0 {
-		s += fmt.Sprintf(", %.2f MB brotli", float64(f.Brotli)/1e6)
-	}
-	return s
-}
-
-func saved(o, s export.File) string {
-	before, after, how := o.Gzip, s.Gzip, "gzip"
-	if o.Brotli > 0 && s.Brotli > 0 {
-		before, after, how = o.Brotli, s.Brotli, "brotli"
-	}
-	if before == 0 {
-		return "nothing to compare"
-	}
-	return fmt.Sprintf("%.0f %% smaller with %s", 100*(1-float64(after)/float64(before)), how)
 }
 
 func writeJSON(path string, v any) error {

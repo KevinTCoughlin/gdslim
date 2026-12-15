@@ -18,15 +18,22 @@ import (
 
 const verifyUsage = `usage: gdslim verify [flags] <build-folder>
 
-Loads the official and the slim export that gdslim build wrote in headless
-Chrome, plays the same scenario against both, and compares their
-screenshots. The official build is played twice: pixels that differ between
-its two runs, such as a blinking caret, are not compared. Two runs don't
-catch everything random, so seed the game first. The
-preset is refused if the slim build does not start, fails a step, logs an
-error the official one does not, or looks different by more than the preset
-allows (safe: not one pixel). Writes verify.json and the
-screenshots in the folder's verify/ and prints the report.
+Loads the slim export that gdslim build wrote and the export to compare it
+with in headless Chrome, plays the same scenario against both, and compares
+their screenshots. By default that is the baseline export, whose template
+gdslim built with the same source tree, Emscripten and flags as the slim
+one but no profile, so only what the profile changes can differ: a
+difference is the preset's doing, not the compiler's. -against official
+compares with the official template's export instead, what you ship today,
+so differences from the toolchain count too. The build compared with is
+played twice: pixels that differ between its two runs, such as a blinking
+caret, are not compared. Two runs don't catch everything random, so seed the
+game first. The preset is refused if the slim build does not start, fails a
+step, logs an error the other one does not, or looks different by more than
+the preset allows (safe: not one pixel). Writes verify.json and the
+screenshots in the folder's verify/ and prints the report. In both, and in
+the verdict's reasons, "official" is the build compared with; verify.json's
+"against" says which it was.
 
 Exit status: 0 accepted, 3 refused, 1 when verification itself failed
 (including when the official build fails the scenario), 2 for bad usage.
@@ -70,6 +77,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	size := flags.String("size", "960x640", "the page size in CSS pixels")
 	timeout := flags.Duration("timeout", 2*time.Minute, "the longest wait for each build's first frame, and for each step's frames")
 	tolerance := flags.Uint("tolerance", 0, "how much a pixel's color channel may differ (0-255) and still count as the same")
+	against := flags.String("against", againstBaseline, "the export to compare the slim one with: baseline (the same toolchain, no profile)\nor official (the official template)")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -120,6 +128,11 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	if *presetName == "" {
 		*presetName = b.Preset
 	}
+	reference, err := b.reference(*against)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "gdslim verify: %v\n", err)
+		return 2
+	}
 	preset, ok := template.Presets[*presetName]
 	if !ok {
 		_, _ = fmt.Fprintf(stderr, "gdslim verify: preset %q: want one of %s\n", *presetName, strings.Join(template.PresetNames(), ", "))
@@ -140,7 +153,10 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "gdslim verify: %v\n", err)
 		return 1
 	}
-	report, err := verify.Verify(ctx, o, b.Official.Dir, b.Slim.Dir, out, scenario, preset, uint8(*tolerance))
+	var report verifyReport
+	report.Against, report.AgainstDir = *against, reference
+	_, _ = fmt.Fprintf(stderr, "Comparing the slim build with the %s build, %s\n", *against, reference)
+	report.Report, err = verify.Verify(ctx, o, reference, b.Slim.Dir, out, scenario, preset, uint8(*tolerance))
 	if err == nil {
 		err = writeJSON(filepath.Join(dir, verifyFile), report)
 	}
@@ -154,7 +170,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	_, _ = fmt.Fprintf(stdout, "%s\n", data)
-	_, _ = fmt.Fprintf(stderr, "First frame: official %d ms, slim %d ms (served locally, unthrottled)\n", report.Official.ReadyMs, report.Slim.ReadyMs)
+	_, _ = fmt.Fprintf(stderr, "First frame: %s %d ms, slim %d ms (served locally, unthrottled)\n", *against, report.Official.ReadyMs, report.Slim.ReadyMs)
 	for _, s := range report.Shots {
 		_, _ = fmt.Fprintf(stderr, "Screenshot %s: %d of %d pixels differ (%d unstable, not compared)\n", s.Name, s.Differing, s.Pixels, s.Unstable)
 	}
@@ -162,9 +178,38 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "Visible: %s\n", v)
 	}
 	if !report.Verdict.Accepted {
-		_, _ = fmt.Fprintf(stderr, "Refused: the %s preset fails verification:\n  %s\n", preset.Name, strings.Join(report.Verdict.Reasons, "\n  "))
+		_, _ = fmt.Fprintf(stderr, "Refused: the %s preset fails verification against the %s build:\n  %s\n", preset.Name, *against, strings.Join(report.Verdict.Reasons, "\n  "))
 		return exitRefused
 	}
-	_, _ = fmt.Fprintf(stderr, "Accepted: the %s preset passes verification\n", preset.Name)
+	_, _ = fmt.Fprintf(stderr, "Accepted: the %s preset passes verification against the %s build\n", preset.Name, *against)
 	return 0
+}
+
+// The exports gdslim verify can compare the slim one with.
+const (
+	againstBaseline = "baseline"
+	againstOfficial = "official"
+)
+
+// verifyReport is verify.json: verify's report, whose "official" runs are
+// those of the build compared with, and which build that was.
+type verifyReport struct {
+	// Against is baseline or official.
+	Against    string `json:"against"`
+	AgainstDir string `json:"against_dir"`
+	verify.Report
+}
+
+// reference returns the folder of the export -against names.
+func (b buildReport) reference(against string) (string, error) {
+	switch against {
+	case againstBaseline:
+		if b.Baseline.Dir == "" {
+			return "", errors.New("-against baseline: build.json has no baseline export, so an older gdslim wrote it: build again, or pass -against official")
+		}
+		return b.Baseline.Dir, nil
+	case againstOfficial:
+		return b.Official.Dir, nil
+	}
+	return "", fmt.Errorf("-against %q: want baseline or official", against)
 }
