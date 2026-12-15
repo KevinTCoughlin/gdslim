@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -10,11 +11,19 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/kevintcoughlin/gdslim/internal/export"
+	"github.com/kevintcoughlin/gdslim/internal/sandbox"
 	"github.com/kevintcoughlin/gdslim/internal/serve"
+	gdtemplate "github.com/kevintcoughlin/gdslim/internal/template"
+	"github.com/kevintcoughlin/gdslim/internal/verify"
 )
 
 const serveUsage = `usage: gdslim serve [flags]
@@ -32,11 +41,30 @@ up to about 5 GB of memory. Jobs and their results are kept under -data
 and survive a restart; a job that was running when the server stopped is
 marked interrupted. Cancelling a job stops every process it started.
 
+Opening a project in the Godot editor runs its @tool scripts and plugins,
+and exporting it runs its export plugins, so on Linux each stage of a job
+runs in a sandbox of its own (-sandbox, bubblewrap): no network (only its
+own loopback, where verify serves the exports to Chrome), its own /tmp and
+an empty home folder, the editor, Chrome and the caches read-only, and
+only the job's output folder writable. The sandboxed build takes templates
+from the cache only; a template the cache lacks is built outside the
+sandbox, with no network either, from the build profile the job wrote once
+it has been checked, so a job can't put anything in the cache. Without
+bwrap, jobs run as they are, with a warning.
+
+Each stage also runs in a systemd scope of its own that limits its memory
+(-job-memory, with no swap), CPU (-job-cpus) and tasks (-job-tasks); a
+stage stopped at its memory limit fails the job and says so. -job-disk
+caps the job's folder: the server measures it as the job runs and stops
+a job that grows past it. job.json records the sandbox and the limits.
+The memory, CPU and task limits need systemd (Linux); on macOS and Windows
+jobs run as they are, and only -job-disk applies.
+
 The server listens on 127.0.0.1 unless -listen names another address. It
-has no accounts and runs the projects it is given, and opening a project
-in the Godot editor runs its @tool scripts and plugins: listening beyond
-loopback lets anyone who reaches it run code on this machine, so it says
-so, and naming a folder on the machine is then turned off.
+has no accounts and runs the projects it is given: listening beyond
+loopback lets anyone who reaches it run code in its sandboxes, or, with
+no sandbox, on this machine, so it says so, and naming a folder on the
+machine is then turned off.
 
 The toolchain flags are gdslim build's (and their environment variables
 too), passed to every job's build; -chrome is gdslim verify's.
@@ -57,11 +85,18 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	maxUpload := flags.Int64("max-upload", 512<<20, "the largest project archive accepted, in bytes")
 	maxExtract := flags.Int64("max-extract", serve.DefaultLimits.Bytes, "the most bytes an archive may extract to")
 	maxFiles := flags.Int("max-files", serve.DefaultLimits.Files, "the most files and folders an archive may hold")
+	mode := flags.String("sandbox", sandbox.Auto, "where each stage of a job runs: bwrap (a sandbox with no network; Linux),\nnone, or auto (bwrap if it works here, else none with a warning)")
+	jobMemory := flags.String("job-memory", "8G", "the most memory each stage of a job may use, with no swap (K, M, G, T)")
+	jobCPUs := flags.Float64("job-cpus", float64(runtime.NumCPU()), "how many CPUs' time each stage of a job may take")
+	jobTasks := flags.Int("job-tasks", 4096, "the most processes and threads each stage of a job may run at once")
+	jobDisk := flags.String("job-disk", "16G", "the most a job's folder may hold: its upload, project and results (K, M, G, T)")
 	// gdslim build's toolchain, passed on when set.
 	var build []string
+	set := map[string]string{}
 	pass := func(name, usage string, into *[]string) {
 		flags.Func(name, usage, func(v string) error {
 			*into = append(*into, "-"+name, v)
+			set[name] = v
 			return nil
 		})
 	}
@@ -91,27 +126,66 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 			verify = append(verify, build[i], build[i+1])
 		}
 	}
-	listenSet := false
-	flags.Visit(func(f *flag.Flag) { listenSet = listenSet || f.Name == "listen" })
+	named := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { named[f.Name] = true })
+	var limits sandbox.Limits
+	var err error
+	if limits.Memory, err = sandbox.ParseBytes(*jobMemory); err == nil {
+		limits.Disk, err = sandbox.ParseBytes(*jobDisk)
+	}
+	limits.CPUs, limits.Tasks = *jobCPUs, *jobTasks
+	if err == nil && (limits.Memory < 64<<20 || limits.CPUs <= 0 || limits.Tasks < 16) {
+		err = errors.New("-job-memory must be at least 64M, -job-cpus more than 0 and -job-tasks at least 16")
+	}
+	if err == nil && limits.Disk <= *maxExtract+*maxUpload {
+		err = fmt.Errorf("-job-disk (%s) must be more than -max-extract and -max-upload together, or no upload could run", sandbox.FormatBytes(limits.Disk))
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "gdslim serve: %v\n", err)
+		return 2
+	}
 
 	exe, err := os.Executable()
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim serve: %v\n", err)
 		return 1
 	}
-	ln, loopback, err := listenFor(*listen, listenSet, stderr)
+	runner, notes, err := sandbox.Detect(context.Background(), *mode)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "gdslim serve: %v\n", err)
+		return 2
+	}
+	if !runner.Limited() {
+		if named["job-memory"] || named["job-cpus"] || named["job-tasks"] {
+			_, _ = fmt.Fprintf(stderr, "gdslim serve: -job-memory, -job-cpus and -job-tasks need a systemd user manager (Linux), which this system doesn't offer\n")
+			return 2
+		}
+		limits.Memory, limits.CPUs, limits.Tasks = 0, 0, 0
+	}
+	for _, n := range notes {
+		_, _ = fmt.Fprintln(stderr, n)
+	}
+	p := serve.ExecPipeline{Exe: exe, Build: build, Verify: verify, Runner: runner, Limits: limits}
+	if runner.Isolated() {
+		if err := isolate(&p, set, *data); err != nil {
+			_, _ = fmt.Fprintf(stderr, "gdslim serve: %v\n", err)
+			return 1
+		}
+	}
+	ln, loopback, err := listenFor(*listen, named["listen"], runner.Isolated(), stderr)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim serve: %v\n", err)
 		return 2
 	}
 	addr := ln.Addr().(*net.TCPAddr)
 
-	m, err := serve.Open(*data, serve.ExecPipeline{Exe: exe, Build: build, Verify: verify})
+	m, err := serve.Open(*data, p)
 	if err != nil {
 		_ = ln.Close()
 		_, _ = fmt.Fprintf(stderr, "gdslim serve: %v\n", err)
 		return 1
 	}
+	m.Isolation = &serve.Isolation{Mode: runner.Mode(), Enforced: runner.Limited(), Limits: limits}
 	s := &serve.Server{
 		M: m, MaxUpload: *maxUpload, AllowPaths: loopback,
 		Limits: serve.Limits{Files: *maxFiles, Bytes: *maxExtract, File: min(*maxExtract, serve.DefaultLimits.File)},
@@ -138,7 +212,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	if loopback && addr.IP.To4() != nil {
 		url = "http://localhost:" + strconv.Itoa(addr.Port) + "/"
 	}
-	_, _ = fmt.Fprintf(stderr, "gdslim serve: %s, %d worker(s), data in %s\n", url, *workers, *data)
+	_, _ = fmt.Fprintf(stderr, "gdslim serve: %s, %d worker(s), data in %s\ngdslim serve: jobs run in %s\n", url, *workers, *data, runner.Describe(limits))
 	select {
 	case err = <-done:
 	case <-ctx.Done():
@@ -164,8 +238,10 @@ func loopbackHosts(port int) []string {
 }
 
 // listenFor listens on addr, refusing an address beyond loopback unless
-// -listen named it (named), and warning when it does.
-func listenFor(addr string, named bool, stderr io.Writer) (net.Listener, bool, error) {
+// -listen named it (named), and warning when it does: that anyone who
+// reaches it runs code in a sandbox, if jobs are isolated, else on this
+// machine.
+func listenFor(addr string, named, isolated bool, stderr io.Writer) (net.Listener, bool, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, false, err
@@ -178,6 +254,151 @@ func listenFor(addr string, named bool, stderr io.Writer) (net.Listener, bool, e
 		_ = ln.Close()
 		return nil, false, fmt.Errorf("%s is not a loopback address: name it with -listen to serve beyond this machine", tcp)
 	}
-	_, _ = fmt.Fprintf(stderr, "WARNING: listening on %s, beyond loopback. gdslim serve has no accounts, and every job opens its project in the Godot editor, which runs the project's @tool scripts and plugins: anyone who can reach this address can run code on this machine. Naming a folder on this machine is turned off.\n", tcp)
+	if isolated {
+		_, _ = fmt.Fprintf(stderr, "WARNING: listening on %s, beyond loopback. gdslim serve has no accounts, and every job opens its project in the Godot editor, which runs the project's @tool scripts and plugins: anyone who can reach this address can run code in a job's sandbox, with no network, under the job limits. Naming a folder on this machine is turned off.\n", tcp)
+	} else {
+		_, _ = fmt.Fprintf(stderr, "WARNING: listening on %s, beyond loopback, with no sandbox. gdslim serve has no accounts, and every job opens its project in the Godot editor, which runs the project's @tool scripts and plugins: anyone who can reach this address can run code on this machine, with the network and every file this user can reach. Naming a folder on this machine is turned off.\n", tcp)
+	}
 	return ln, false, nil
+}
+
+// isolate sets p up to run each job's stages in a sandbox: what they see,
+// and the flags that point gdslim at it all. In a sandbox the environment
+// is not passed on, so every tool is named by a flag. set holds the flags
+// serve was given by name; data is where jobs are kept, which no sandbox
+// sees but its own job's folders.
+func isolate(p *serve.ExecPipeline, set map[string]string, data string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	value := func(flagName, env, def string) string {
+		return cmp.Or(set[flagName], os.Getenv(env), def)
+	}
+	tool := func(what, name string) (string, error) {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			return "", fmt.Errorf("%s %s: %w", what, name, err)
+		}
+		return filepath.Abs(path)
+	}
+	cache, err := filepath.Abs(value("cache", "GDSLIM_CACHE", defaultCache()))
+	if err != nil {
+		return err
+	}
+	data, err = filepath.Abs(data)
+	if err != nil {
+		return err
+	}
+	deny := []string{data, cache}
+	mounts := func(paths ...string) []sandbox.Mount {
+		var out []sandbox.Mount
+		for _, p := range paths {
+			if p != "" {
+				out = append(out, sandbox.ToolMounts(p, home, deny...)...)
+			}
+		}
+		return out
+	}
+	// PATH: the folders the tools were found in, then the system's.
+	path := func(tools ...string) string {
+		var dirs []string
+		for _, t := range tools {
+			if d := filepath.Dir(t); t != "" && !slices.Contains(dirs, d) {
+				dirs = append(dirs, d)
+			}
+		}
+		return strings.Join(append(dirs, "/usr/local/bin", "/usr/bin", "/bin"), ":")
+	}
+	env := func(pathVar string, extra ...string) []string {
+		e := []string{"PATH=" + pathVar, "HOME=" + home, "TMPDIR=/tmp", "LANG=" + cmp.Or(os.Getenv("LANG"), "C.UTF-8")}
+		if x := os.Getenv("XDG_DATA_HOME"); x != "" {
+			e = append(e, "XDG_DATA_HOME="+x)
+		}
+		return append(e, extra...)
+	}
+
+	// The job's stages: the editor, Chrome and brotli, the official
+	// templates, and the caches read-only.
+	editor, err := tool("the editor", value("editor", "GODOT", "godot"))
+	if err != nil {
+		return err
+	}
+	chrome := value("chrome", "CHROME", "")
+	if chrome == "" {
+		if chrome, err = verify.FindChrome(); err != nil {
+			return err
+		}
+	}
+	if chrome, err = tool("Chrome", chrome); err != nil {
+		return err
+	}
+	brotli, _ := exec.LookPath("brotli")
+	official := set["official-template"]
+	if official == "" {
+		official = export.TemplatesRoot()
+	} else if official, err = filepath.Abs(official); err != nil {
+		return err
+	}
+	jobMounts := append(mounts(p.Exe, editor, chrome, brotli),
+		sandbox.Mount{Path: official, Try: true},
+		sandbox.Mount{Path: filepath.Join(cache, "templates"), Try: true},
+		sandbox.Mount{Path: filepath.Join(cache, "sizes"), Try: true},
+		sandbox.Mount{Path: filepath.Join(cache, "served"), Try: true},
+	)
+	p.Job = sandbox.Box{Mounts: jobMounts, Home: home, Env: env(path(brotli)), TmpSize: p.Limits.Disk}
+	p.Build = []string{"-editor", editor, "-cache", cache}
+	if set["official-template"] != "" {
+		p.Build = append(p.Build, "-official-template", official)
+	}
+	if t := set["timeout"]; t != "" {
+		p.Build = append(p.Build, "-timeout", t)
+	}
+	p.Verify = []string{"-chrome", chrome, "-cache", cache}
+
+	// Template builds: the source tree, emsdk and the template cache
+	// writable; SCons, git and bash read-only; the environment that keys
+	// the cache passed on, so they build what the CLI would.
+	src := value("godot-src", "GODOT_SRC", "")
+	if src != "" {
+		if src, err = filepath.Abs(src); err != nil {
+			return err
+		}
+	}
+	emsdk := value("emsdk", "EMSDK", "")
+	if emsdk != "" {
+		if emsdk, err = filepath.Abs(emsdk); err != nil {
+			return err
+		}
+	}
+	scons, err := tool("SCons", value("scons", "SCONS", "scons"))
+	if err != nil {
+		return err
+	}
+	git, _ := exec.LookPath("git")
+	bash, _ := exec.LookPath("bash")
+	templates := filepath.Join(cache, "templates")
+	if err := os.MkdirAll(templates, 0o755); err != nil {
+		return err
+	}
+	tcMounts := append(mounts(p.Exe, scons, git, bash),
+		sandbox.Mount{Path: templates, Write: true},
+		sandbox.Mount{Path: src, Write: true, Try: true},
+		sandbox.Mount{Path: emsdk, Write: true, Try: true},
+	)
+	p.Toolchain = sandbox.Box{Mounts: tcMounts, Home: home, SharePID: true,
+		Env: env(path(git, bash), gdtemplate.KeyedEnv(os.Environ())...)}
+	p.Template = []string{"-scons", scons, "-cache", cache}
+	if src != "" {
+		p.Template = append(p.Template, "-godot-src", src)
+	}
+	if emsdk != "" {
+		p.Template = append(p.Template, "-emsdk", emsdk)
+	}
+	for _, f := range []string{"j", "timeout"} {
+		if v := set[f]; v != "" {
+			p.Template = append(p.Template, "-"+f, v)
+		}
+	}
+	return nil
 }

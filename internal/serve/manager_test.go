@@ -8,9 +8,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kevintcoughlin/gdslim/internal/sandbox"
 )
 
 // fakePipeline stands in for gdslim build and verify. Each run logs, goes
@@ -20,6 +23,7 @@ import (
 //	"block": waits until ctx is done (or release is closed)
 //	"fail": fails
 //	"refuse": writes a refused verify.json
+//	"big": writes 2 MiB into the output folder and waits until ctx is done
 //	else: writes the reports and a slim export, accepted
 type fakePipeline struct {
 	mu      sync.Mutex
@@ -39,6 +43,16 @@ func (f *fakePipeline) Run(ctx context.Context, r RunSpec, log io.Writer, stage 
 	f.started <- r.Spec.Exclude
 	_, _ = fmt.Fprintf(log, "Analyzing %s\n", r.Project)
 	stage(StageAnalyze)
+	if r.Spec.Godot == "big" {
+		if err := os.MkdirAll(r.Out, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(r.Out, "big"), make([]byte, 2<<20), 0o644); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		return context.Cause(ctx)
+	}
 	if r.Spec.Godot == "block" {
 		select {
 		case <-ctx.Done():
@@ -374,5 +388,57 @@ func TestCreatePrepareFails(t *testing.T) {
 	}
 	if len(m.List()) != 0 {
 		t.Error("the job is listed")
+	}
+}
+
+// A job whose folder grows past the disk limit is stopped, and fails
+// saying why; job.json records the sandbox and limits it ran under.
+func TestDiskLimit(t *testing.T) {
+	dir := t.TempDir()
+	m := open(t, dir, newFake())
+	m.Isolation = &Isolation{Mode: "none", Limits: sandbox.Limits{Disk: 1 << 20}}
+	m.DiskInterval = 20 * time.Millisecond
+	m.Start(1)
+	defer m.Close()
+	big := submit(t, m, "big", "big")
+	j := waitState(t, m, big.ID, Failed)
+	if !strings.Contains(j.Error, "disk limit, 1M (-job-disk)") {
+		t.Errorf("error = %q, want the disk limit", j.Error)
+	}
+	small := submit(t, m, "small", "")
+	waitState(t, m, small.ID, Done)
+	data, err := os.ReadFile(filepath.Join(m.JobDir(small.ID), jobFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved Job
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Sandbox == nil || saved.Sandbox.Mode != "none" || saved.Sandbox.Disk != 1<<20 {
+		t.Errorf("job.json sandbox = %+v", saved.Sandbox)
+	}
+	if !strings.Contains(string(data), `"disk_bytes": 1048576`) {
+		t.Errorf("job.json:\n%s", data)
+	}
+}
+
+func TestDiskUsageCountsFilesAndBlocks(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 10 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprint(i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "data"), make([]byte, 1<<20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A link is not followed.
+	if err := os.Symlink("/", filepath.Join(dir, "root")); err != nil {
+		t.Fatal(err)
+	}
+	got := diskUsage(dir)
+	if min := int64(12*4096 + 1<<20 - 4096); got < min || got > 4<<20 {
+		t.Errorf("diskUsage = %d, want about %d", got, min)
 	}
 }

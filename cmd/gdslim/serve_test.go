@@ -8,7 +8,7 @@ import (
 
 func TestListenFor(t *testing.T) {
 	var stderr bytes.Buffer
-	ln, loopback, err := listenFor("127.0.0.1:0", false, &stderr)
+	ln, loopback, err := listenFor("127.0.0.1:0", false, false, &stderr)
 	if err != nil || !loopback {
 		t.Fatalf("loopback: %v, %v", loopback, err)
 	}
@@ -18,13 +18,13 @@ func TestListenFor(t *testing.T) {
 	}
 
 	// Beyond loopback: refused unless -listen named it, and then warned.
-	if ln, _, err := listenFor("0.0.0.0:0", false, &stderr); err == nil {
+	if ln, _, err := listenFor("0.0.0.0:0", false, false, &stderr); err == nil {
 		_ = ln.Close()
 		t.Error("listened beyond loopback without -listen")
 	} else if !strings.Contains(err.Error(), "not a loopback address") {
 		t.Errorf("err = %v", err)
 	}
-	ln, loopback, err = listenFor("0.0.0.0:0", true, &stderr)
+	ln, loopback, err = listenFor("0.0.0.0:0", true, false, &stderr)
 	if err != nil {
 		t.Fatal(err)
 	}

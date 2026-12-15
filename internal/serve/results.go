@@ -120,7 +120,9 @@ func readResults(id, out string) (Results, error) {
 		name string
 		into any
 	}{{"build.json", &r.Build}, {"verify.json", &r.Verify}} {
-		data, err := os.ReadFile(filepath.Join(out, f.name))
+		// A sandboxed job wrote the folder: read through an os.Root, so a
+		// link there reaches nothing outside it.
+		data, err := readOut(out, f.name, maxReport)
 		if os.IsNotExist(err) {
 			continue
 		}

@@ -14,6 +14,7 @@
     <dt>Source</dt><dd>{{if $j.Path}}{{$j.Path}}{{else}}upload{{end}}</dd>
     {{if $j.Spec.Exclude}}<dt>Exclude</dt><dd><code>{{$j.Spec.Exclude}}</code></dd>{{end}}
     {{if $j.Spec.Godot}}<dt>Godot</dt><dd>{{$j.Spec.Godot}}</dd>{{end}}
+    {{with $j.Sandbox}}<dt>Sandbox</dt><dd>{{.}}</dd>{{end}}
     <dt>Submitted</dt><dd>{{when $j.Created}}</dd>
     {{if not $j.Started.IsZero}}<dt>Took</dt><dd>{{took $j}}</dd>{{end}}
   </dl>

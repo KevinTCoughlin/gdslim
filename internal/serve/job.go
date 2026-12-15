@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/kevintcoughlin/gdslim/internal/sandbox"
 )
 
 // State is where a job is in its life.
@@ -75,11 +77,35 @@ type Job struct {
 	Stage Stage `json:"stage,omitempty"`
 	// Error says why a job failed or was interrupted.
 	Error string `json:"error,omitempty"`
+	// Sandbox is how the job ran: in which sandbox, under which limits.
+	Sandbox *Isolation `json:"sandbox,omitempty"`
 	// Verdict is verify's: accepted or refused, once verify ran.
 	Verdict  string    `json:"verdict,omitempty"`
 	Created  time.Time `json:"created"`
 	Started  time.Time `json:"started,omitzero"`
 	Finished time.Time `json:"finished,omitzero"`
+}
+
+// Isolation is how jobs run: in which sandbox, under which limits.
+type Isolation struct {
+	// Mode is bwrap or none.
+	Mode string `json:"mode"`
+	// Enforced: a systemd scope enforced the memory, CPU and task limits.
+	// The disk limit is gdslim serve's own, enforced whenever set.
+	Enforced bool `json:"limits_enforced"`
+	sandbox.Limits
+}
+
+// String says, for a person, how the job ran.
+func (i Isolation) String() string {
+	var r sandbox.Runner
+	if i.Mode == sandbox.Bwrap {
+		r.Bwrap = "bwrap"
+	}
+	if i.Enforced {
+		r.SystemdRun = "systemd-run"
+	}
+	return r.Describe(i.Limits)
 }
 
 // Verdicts.
