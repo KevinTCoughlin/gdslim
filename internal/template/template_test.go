@@ -374,6 +374,9 @@ func noOverlaps(t *testing.T, tc Toolchain) {
 }
 
 func TestWaitingForTheTreeHonoursTheTimeout(t *testing.T) {
+	old := lockPoll
+	lockPoll = 50 * time.Millisecond
+	t.Cleanup(func() { lockPoll = old })
 	tc, args := fakeToolchain(t)
 	progress := &bytes.Buffer{}
 	tc.Progress = progress

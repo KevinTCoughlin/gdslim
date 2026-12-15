@@ -13,8 +13,9 @@ import (
 // LockName is the file in a Godot source tree that a template build holds
 // locked for as long as SCons runs there. SCons writes its objects,
 // generated headers and output into the tree, so two builds at once would
-// mix their files.
-const LockName = ".gdslim.lock"
+// mix their files. It is in bin/, beside the output, which Godot's
+// .gitignore leaves out.
+const LockName = "bin/.gdslim.lock"
 
 // lockPoll is how often a waiting build tries the lock again.
 var lockPoll = 500 * time.Millisecond
@@ -23,17 +24,21 @@ var lockPoll = 500 * time.Millisecond
 // so on progress) while another build holds it, until ctx is done. The lock
 // is released by unlock, or by the system when the process exits.
 func lockTree(ctx context.Context, src string, progress io.Writer, note string) (unlock func(), err error) {
-	path := filepath.Join(src, LockName)
+	path := filepath.Join(src, filepath.FromSlash(LockName))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("locking the source tree: %w", err)
+	}
 	waiting := false
 	var f *os.File
-	for {
+	for tries := 0; ; tries++ {
 		if f, err = tryLock(path); err != nil {
 			return nil, fmt.Errorf("locking the source tree: %w", err)
 		}
 		if f != nil {
 			break
 		}
-		if !waiting {
+		// Say so after the first wait, when the holder has written who it is.
+		if tries == 1 {
 			waiting = true
 			_, _ = fmt.Fprintf(progress, "Template: waiting for another build in %s to finish%s...\n", src, holder(path))
 		}

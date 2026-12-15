@@ -97,7 +97,7 @@ files.
 Builds may run at once, so:
 
 - SCons writes objects, generated headers and the template into the source
-  tree, so a build holds a lock on the tree (`.gdslim.lock`) for as long as
+  tree, so a build holds a lock on the tree (`bin/.gdslim.lock`) for as long as
   SCons runs there. A second build in that tree waits, says so, and gives up
   at its timeout. Builds in different trees run in parallel.
 - A build compiles into a folder of its own and renames it into the cache
