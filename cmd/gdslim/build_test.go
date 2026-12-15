@@ -476,6 +476,14 @@ func TestBuildVariants(t *testing.T) {
 				t.Errorf("%s: %s exported with %s", tt.official, name, html)
 			}
 		}
+		// A folder of templates: the variant's file in it.
+		stdout.Reset()
+		stderr.Reset()
+		if code := run(append(append([]string{"build"}, args...), "-official-template", installed, "-o", out, dir), &stdout, &stderr); code != 0 {
+			t.Errorf("%s with -official-template %s: exit %d: %s", tt.official, installed, code, stderr.String())
+		} else if err := json.Unmarshal(stdout.Bytes(), &r); err != nil || r.Official.Template != filepath.Join(installed, tt.official) {
+			t.Errorf("%s with -official-template a folder: official %s, %v", tt.official, r.Official.Template, err)
+		}
 		// Another variant's official template is refused by name.
 		wrong := filepath.Join(installed, "web_nothreads_release.zip")
 		if tt.official == "web_nothreads_release.zip" {
@@ -486,6 +494,18 @@ func TestBuildVariants(t *testing.T) {
 			!strings.Contains(stderr.String(), "pass "+tt.official) {
 			t.Errorf("%s with -official-template %s: exit %d: %s", tt.official, filepath.Base(wrong), code, stderr.String())
 		}
+	}
+}
+
+// A folder of templates without the variant's is refused, naming it.
+func TestBuildOfficialFolder(t *testing.T) {
+	folder := t.TempDir()
+	dir := writeProject(t, smallProject)
+	args := append(withoutOfficial(fakeTools(t, "4.8.stable.official")), "-official-template", folder, "-o", filepath.Join(t.TempDir(), "web"), dir)
+	var stderr bytes.Buffer
+	if code := run(append([]string{"build"}, args...), &bytes.Buffer{}, &stderr); code != 1 ||
+		!strings.Contains(stderr.String(), "no web_nothreads_release.zip") {
+		t.Errorf("exit %d: %s", code, stderr.String())
 	}
 }
 

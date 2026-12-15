@@ -165,7 +165,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	version := flags.String("godot", "", godotVersionUsage)
 	godot := flags.String("editor", envOr("GODOT", "godot"), "the Godot editor (env GODOT)")
 	debug := flags.Bool("debug", false, "export with debug templates (official, baseline and slim) and --export-debug")
-	official := flags.String("official-template", "", "the official template of the variant, such as web_nothreads_release.zip,\nor web_release.zip for a preset with thread support, or web_nothreads_debug.zip with -debug\n(default: the one installed for the editor's version)")
+	official := flags.String("official-template", "", "the official template of the variant, such as web_nothreads_release.zip,\nor web_release.zip for a preset with thread support, or web_nothreads_debug.zip with -debug;\nor a folder of Godot's export templates, to take the variant's from\n(default: the one installed for the editor's version)")
 	tc := template.Toolchain{}
 	flags.StringVar(&tc.GodotSrc, "godot-src", os.Getenv("GODOT_SRC"), "the Godot source tree at the editor's version (env GODOT_SRC)")
 	flags.StringVar(&tc.Emsdk, "emsdk", os.Getenv("EMSDK"), "the emsdk folder; empty if emcc is on PATH (env EMSDK)")
@@ -337,8 +337,15 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 		if official, err = export.OfficialTemplate(godotVersion, variant.TemplateName()); err != nil {
 			return buildReport{}, err
 		}
-	} else if _, err := os.Stat(official); err != nil {
+	} else if fi, err := os.Stat(official); err != nil {
 		return buildReport{}, fmt.Errorf("-official-template: %w", err)
+	} else if fi.IsDir() {
+		// A folder of Godot's export templates: the variant's file in it.
+		folder := official
+		official = filepath.Join(folder, variant.TemplateName())
+		if _, err := os.Stat(official); err != nil {
+			return buildReport{}, fmt.Errorf("-official-template %s: no %s, the official template of this build's variant (%s)", folder, variant.TemplateName(), variant)
+		}
 	} else if err := checkOfficialName(official, variant); err != nil {
 		return buildReport{}, err
 	}

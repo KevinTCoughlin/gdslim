@@ -141,6 +141,9 @@ no-threads ones (`web_nothreads_release.zip`). `-debug` exports all three
 with debug templates (`target=template_debug`, `web_debug.zip` or
 `web_nothreads_debug.zip`). Each variant, and each variant's baseline, is a
 cache entry of its own, and `build.json`'s `variant` says which was built.
+The official template is the one installed for the editor's version;
+`-official-template` names the file, or a folder of Godot's export
+templates to take the variant's from.
 A preset with GDExtension support is refused: it needs a dynamically linked
 (dlink) template, and an extension can call any engine class, which
 analyzing the project can't see.
