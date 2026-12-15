@@ -203,7 +203,8 @@ func (b builder) run(ctx context.Context, project, profilePath string, preset te
 			return buildReport{}, err
 		}
 	}
-	if err := export.CopyProject(project, work); err != nil {
+	// Not the output folder itself, when it is inside the project.
+	if err := export.CopyProject(project, work, out); err != nil {
 		return buildReport{}, fmt.Errorf("copying the project: %w", err)
 	}
 	presets := filepath.Join(work, "export_presets.cfg")

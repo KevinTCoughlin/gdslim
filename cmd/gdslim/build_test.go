@@ -156,3 +156,25 @@ func TestVerifyErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestBuildIntoTheProject builds with the output folder inside the project,
+// as gdslim build . does from the project's folder: the copy the editor
+// exports must not hold the output folder, nor copy itself.
+func TestBuildIntoTheProject(t *testing.T) {
+	dir := writeProject(t, smallProject)
+	profile := filepath.Join(t.TempDir(), "p.gdbuild")
+	if code := run([]string{"analyze", "-o", profile, dir}, &bytes.Buffer{}, &bytes.Buffer{}); code != 0 {
+		t.Fatal("analyze failed")
+	}
+	out := filepath.Join(dir, "gdslim-web")
+	args := append(fakeTools(t, "4.8.stable.official.6b1d9928d"), "-profile", profile, "-o", out, dir)
+	for i := range 2 {
+		var stderr bytes.Buffer
+		if code := run(append([]string{"build"}, args...), &bytes.Buffer{}, &stderr); code != 0 {
+			t.Fatalf("build %d: exit %d: %s", i+1, code, stderr.String())
+		}
+		if _, err := os.Stat(filepath.Join(out, "project", "gdslim-web")); err == nil {
+			t.Fatalf("build %d: the project's copy holds the output folder", i+1)
+		}
+	}
+}
