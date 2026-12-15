@@ -53,7 +53,7 @@ func TestAnalyzeWritesProfileAndReport(t *testing.T) {
 	dir := writeProject(t, smallProject)
 	out := filepath.Join(t.TempDir(), "slim.gdbuild")
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"analyze", "-exclude", "tests/.*", "-o", out, dir}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"analyze", "-exclude", "tests/*", "-o", out, dir}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 
@@ -131,7 +131,7 @@ func TestAnalyzeErrors(t *testing.T) {
 	}{
 		{"no project", []string{"analyze"}, 2, "usage: gdslim analyze"},
 		{"two projects", []string{"analyze", project, project}, 2, "usage: gdslim analyze"},
-		{"bad exclude", []string{"analyze", "-exclude", "(", project}, 2, "-exclude"},
+		{"bad exclude", []string{"analyze", "-exclude", "tests/.*", project}, 2, "-exclude: \"tests/.*\" looks like a regular expression"},
 		{"unknown flag", []string{"analyze", "-nope", project}, 2, "-nope"},
 		{"not a project", []string{"analyze", "-o", out, notProject}, 1, "no project.godot"},
 		{"missing directory", []string{"analyze", "-o", out, filepath.Join(notProject, "gone")}, 1, "no project.godot"},
@@ -338,5 +338,40 @@ func TestAnalyzeImportsACopyWithNoImportFiles(t *testing.T) {
 	dir = writeProject(t, smallProject)
 	if _, stderr, code := analyzeImporting(t, dir, filepath.Join(t.TempDir(), "none")); code != 0 || strings.Contains(stderr, "import") {
 		t.Errorf("nothing to import: exit %d, %s", code, stderr)
+	}
+}
+
+// The files the project's Web export preset leaves out are left out of
+// the scan, as -exclude's are.
+func TestAnalyzeTakesThePresetsExcludeFilter(t *testing.T) {
+	files := maps.Clone(smallProject)
+	files["export_presets.cfg"] = "[preset.0]\nname=\"Web\"\nplatform=\"Web\"\nexclude_filter=\"tests/*\"\n"
+	dir := writeProject(t, files)
+	for _, tt := range []struct {
+		args   []string
+		filter string
+		camera bool
+	}{
+		{nil, "tests/*", false},
+		{[]string{"-exclude", "*.md, tests/*"}, "tests/*, *.md", false},
+		{[]string{"-export-preset", "none"}, "", true},
+		{[]string{"-export-preset", "Web"}, "tests/*", false},
+	} {
+		var stdout, stderr bytes.Buffer
+		args := append(append([]string{"analyze", "-o", filepath.Join(t.TempDir(), "p.gdbuild")}, tt.args...), dir)
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("%q: exit %d: %s", tt.args, code, stderr.String())
+		}
+		var r analyzeReport
+		if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.ExcludeFilter != tt.filter || slices.Contains(r.UsedClasses, "Camera3D") != tt.camera {
+			t.Errorf("%q: exclude_filter %q, used %q", tt.args, r.ExcludeFilter, r.UsedClasses)
+		}
+	}
+	var stderr bytes.Buffer
+	if code := run([]string{"analyze", "-export-preset", "Phone", dir}, &bytes.Buffer{}, &stderr); code != 1 || !strings.Contains(stderr.String(), `no Web export preset named "Phone" (it has "Web")`) {
+		t.Errorf("exit %d: %s", code, stderr.String())
 	}
 }

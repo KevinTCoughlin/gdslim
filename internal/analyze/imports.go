@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"regexp"
 	"strings"
 
 	"github.com/kevintcoughlin/gdslim/internal/godotdata"
@@ -26,7 +25,7 @@ type Unimported struct {
 // before an export, because their imported files are missing or out of date.
 // Their classes may be named only in what that import writes, so a profile
 // made without it can miss them.
-func StaleImports(project fs.FS, version string, excluded []*regexp.Regexp) ([]Unimported, error) {
+func StaleImports(project fs.FS, version string, excluded Excludes) ([]Unimported, error) {
 	data, err := godotdata.ImportExtensions(version)
 	if err != nil {
 		return nil, err
@@ -58,7 +57,7 @@ func StaleImports(project fs.FS, version string, excluded []*regexp.Regexp) ([]U
 // trusts the md5 sums. What the editor checks in its importers (their
 // version and settings) is left out. Hidden files are skipped: the editor
 // does not import them on Linux or macOS.
-func staleImports(project fs.FS, importable map[string]bool, excluded []*regexp.Regexp) ([]Unimported, error) {
+func staleImports(project fs.FS, importable map[string]bool, excluded Excludes) ([]Unimported, error) {
 	dataDir := projectDataDir(project)
 	var stale []Unimported
 	err := walkProject(project, dataDir, excluded, func(p string) error {

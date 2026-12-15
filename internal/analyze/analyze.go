@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -53,7 +52,7 @@ type Result struct {
 // Analyze scans a project and computes its build profile with the given Godot
 // version's data. excluded are the paths the export leaves out (see
 // CompileExcludes).
-func Analyze(project fs.FS, version string, excluded []*regexp.Regexp) (Result, error) {
+func Analyze(project fs.FS, version string, excluded Excludes) (Result, error) {
 	db, deps, err := loadVersion(version)
 	if err != nil {
 		return Result{}, err

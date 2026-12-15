@@ -24,7 +24,7 @@ func importedFixture(t *testing.T) string {
 
 func staleIn(t *testing.T, dir string, excluded ...string) []Unimported {
 	t.Helper()
-	ex, err := CompileExcludes(excluded)
+	ex, err := ParseExcludes(excluded...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestStaleImports(t *testing.T) {
 		{"as Godot left it", func(*testing.T, string) {}, nil, nil},
 		{"a new file", func(t *testing.T, dir string) { write(t, dir, "art/green.PNG", string(png)) }, nil,
 			[]Unimported{{"art/green.PNG", "never imported: no .import file"}}},
-		{"a new file the export leaves out", func(t *testing.T, dir string) { write(t, dir, "art/green.png", string(png)) }, []string{`art/.*`}, nil},
+		{"a new file the export leaves out", func(t *testing.T, dir string) { write(t, dir, "art/green.png", string(png)) }, []string{`art/*`}, nil},
 		{"a new file the editor skips", func(t *testing.T, dir string) {
 			write(t, dir, "docs/.gdignore", "")
 			write(t, dir, "docs/shot.png", string(png))

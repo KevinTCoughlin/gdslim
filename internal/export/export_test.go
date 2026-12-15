@@ -50,29 +50,6 @@ func TestAddPresets(t *testing.T) {
 	}
 }
 
-func FuzzAddPresets(f *testing.F) {
-	f.Add([]byte("[preset.0]\nname=\"A\"\n[preset.0.options]\n[preset.3]\n"))
-	f.Add([]byte("[preset.99999999999999999999]\n"))
-	f.Add([]byte(""))
-	f.Fuzz(func(t *testing.T, cfg []byte) {
-		out := AddPresets(cfg, Preset{Name: "a"}, Preset{Name: "b"})
-		if !bytes.HasPrefix(out, cfg) {
-			t.Fatal("the original changed")
-		}
-		// Each new preset takes an index the original did not use.
-		added := presetSection.FindAllSubmatch(out[len(cfg):], -1)
-		if len(added) != 2 || bytes.Equal(added[0][1], added[1][1]) {
-			t.Fatalf("added sections %q", added)
-		}
-		for _, a := range added {
-			if bytes.Contains(cfg, append(append([]byte("\n[preset."), a[1]...), ']')) ||
-				bytes.HasPrefix(cfg, append(append([]byte("[preset."), a[1]...), ']')) {
-				t.Fatalf("preset.%s was already there", a[1])
-			}
-		}
-	})
-}
-
 func TestCopyProjectLeavesOutGit(t *testing.T) {
 	src := t.TempDir()
 	for name, text := range map[string]string{

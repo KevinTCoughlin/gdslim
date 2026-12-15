@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"maps"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -122,7 +121,7 @@ var rawSettings = []string{"application/config/icon", "application/boot_splash/i
 
 // ProjectModuleFacts reads what the module rules need from a project: the
 // files the editor would (see walkProject), less the excluded ones.
-func ProjectModuleFacts(project fs.FS, excluded []*regexp.Regexp) (ModuleFacts, error) {
+func ProjectModuleFacts(project fs.FS, excluded Excludes) (ModuleFacts, error) {
 	facts := ModuleFacts{Files: map[string]string{}, RawFiles: map[string][]string{}, Words: map[string]string{}}
 	dataDir := projectDataDir(project)
 	var files []string

@@ -97,7 +97,7 @@ func TestUsedClasses(t *testing.T) {
 		"addons/gut/gut.tscn":    {Data: []byte(`[node type="Tree"]`)},
 		"notes/.gd":              {Data: []byte("extends Tween")},
 	}
-	excluded, err := CompileExcludes([]string{`addons/gut/.*`})
+	excluded, err := ParseExcludes(`addons/gut/*`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestUsedClassesReadsOnlyImportedFilesOfExportedSources(t *testing.T) {
 		// Not imported yet, or a path outside imported/.
 		"sound.wav.import": imp(".godot/imported/sound.wav-5.sample", ".godot/imported/../exported/1/export-3-GutLogo.scn", "addons/gut/GutLogo.tscn"),
 	}
-	excluded, err := CompileExcludes([]string{`addons/gut/.*`})
+	excluded, err := ParseExcludes(`addons/gut/*`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,26 +243,6 @@ func TestClassSources(t *testing.T) {
 	}
 }
 
-func TestCompileExcludesMatchesWholePath(t *testing.T) {
-	// \Q quotes to the end: `\Qx.gd` is the path x.gd. (?U) makes b+ lazy,
-	// but a whole path still matches.
-	excluded, err := CompileExcludes([]string{`a|ab`, `\Qx.gd`, `(?U)b+`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for p, want := range map[string]bool{"a": true, "ab": true, "abc": false, "xab": false, "x.gd": true, "xxgd": false, "bbb": true} {
-		if got := isExcluded(p, excluded); got != want {
-			t.Errorf("isExcluded(%q) = %v, want %v", p, got, want)
-		}
-	}
-	// Each is invalid alone, though `^(?:p)$` would compile for the last two.
-	for _, p := range []string{`(`, `a)|(b`, `tests/.*)|(.*`} {
-		if _, err := CompileExcludes([]string{p}); err == nil {
-			t.Errorf("CompileExcludes accepted the invalid pattern %q", p)
-		}
-	}
-}
-
 func sortedKeys(m map[string]struct{}) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -343,31 +323,6 @@ func FuzzRSRCTokens(f *testing.F) {
 	})
 }
 
-func FuzzCompileExcludes(f *testing.F) {
-	for _, s := range [][2]string{{`tests/.*`, "tests/a.gd"}, {`a|ab`, "ab"}, {`a)|(b`, "abc"}, {`(?i)X`, "x"}, {`a$|^b`, "b"}, {`\Q`, ""}, {`(?U)a+`, "aa"}} {
-		f.Add(s[0], s[1])
-	}
-	f.Fuzz(func(t *testing.T, pattern, p string) {
-		_, err := regexp.Compile(pattern)
-		excluded, err2 := CompileExcludes([]string{pattern})
-		if (err == nil) != (err2 == nil) {
-			t.Fatalf("CompileExcludes(%q): %v; regexp.Compile: %v", pattern, err2, err)
-		}
-		if err != nil {
-			return
-		}
-		// A valid pattern wrapped as ^(?:p)$ matches whole paths, unless \Q
-		// quotes the wrapping.
-		whole, err := regexp.Compile(`^(?:` + pattern + `)$`)
-		if err != nil || strings.Contains(pattern, `\Q`) {
-			return
-		}
-		if got, want := isExcluded(p, excluded), whole.MatchString(p); got != want {
-			t.Fatalf("%q excludes %q: %v, want %v", pattern, p, got, want)
-		}
-	})
-}
-
 func FuzzClassSources(f *testing.F) {
 	f.Add("main.tscn\nicon.svg.import\n.godot/imported/icon.ctex",
 		[]byte("[gd_scene]\n[node name=\"A\" type=\"Control\"]\n"),
@@ -377,7 +332,7 @@ func FuzzClassSources(f *testing.F) {
 	f.Add("old.tscn\nb.gd\nc.tres", []byte("[node type=\"Spatial\"]\n[node type=\"Viewport\"]\n"), []byte(`var v: Viewport = ClassDB.instantiate("Viewport")`),
 		[]byte("script/source = \"extends Node\n\\u0041bc\n\\\"Viewport\\\"\"\n"))
 	f.Add("x.png.import\nx.png.import\n.godot/imported/x", []byte("path.s3tc=\"res://.godot/imported/x\" ; \"res://.godot/imported/y\"\n"), []byte{}, []byte("RSRCImage"))
-	excluded, err := CompileExcludes([]string{`ex/.*`})
+	excluded, err := ParseExcludes(`ex/*`)
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -399,7 +354,7 @@ func FuzzClassSources(f *testing.F) {
 	f.Fuzz(func(t *testing.T, paths string, a, b, c []byte) {
 		project := fstest.MapFS{}
 		for i, p := range strings.SplitN(paths, "\n", 3) {
-			// `.` in an -exclude pattern doesn't match a newline.
+			// No newlines or backslashes in paths.
 			if !fs.ValidPath(p) || p == "." || strings.ContainsAny(p, "\\\n") {
 				return
 			}
@@ -493,7 +448,7 @@ func TestClassSourcesCSVTranslationNeverImported(t *testing.T) {
 				"excluded/other.csv.import":        csv("1"),
 				"translations/not_csv.json.import": {Data: []byte("[remap]\nimporter=\"keep\"\n[params]\ncompress=1\n")},
 			}
-			excluded, err := CompileExcludes([]string{`excluded/.*`})
+			excluded, err := ParseExcludes(`excluded/*`)
 			if err != nil {
 				t.Fatal(err)
 			}

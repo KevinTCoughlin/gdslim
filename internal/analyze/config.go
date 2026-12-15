@@ -289,3 +289,10 @@ func settingValue(text string) any {
 	}
 	return rawValue(text)
 }
+
+// ConfigString reads a value's text, as ConfigValues returns it, as a
+// string: "..." or a &"..." StringName, with Godot's escapes.
+func ConfigString(text string) (string, bool) {
+	v, ok := settingValue(text).(string)
+	return v, ok
+}

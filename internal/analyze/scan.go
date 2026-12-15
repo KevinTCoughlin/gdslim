@@ -198,7 +198,7 @@ type Classes struct {
 // UsedClasses returns the classes a project names. Declared types are kept as
 // written, and with the class an old name stands for (see ClassSources).
 // excluded holds the paths the export leaves out, from CompileExcludes.
-func UsedClasses(project fs.FS, classes Classes, excluded []*regexp.Regexp) (map[string]struct{}, error) {
+func UsedClasses(project fs.FS, classes Classes, excluded Excludes) (map[string]struct{}, error) {
 	sources, err := ClassSources(project, classes, excluded)
 	used := make(map[string]struct{}, len(sources))
 	for name := range sources {
@@ -244,7 +244,7 @@ func (s Source) rank(dataDir string) int {
 // checked only when the name is no longer a class: Viewport and Light2D are
 // still (abstract) classes, so only "Viewport" in quotes stands for
 // SubViewport.
-func ClassSources(project fs.FS, classes Classes, excluded []*regexp.Regexp) (map[string]Source, error) {
+func ClassSources(project fs.FS, classes Classes, excluded Excludes) (map[string]Source, error) {
 	dataDir := projectDataDir(project)
 	sources := map[string]Source{}
 	add1 := func(name string, at Source) {
@@ -426,7 +426,7 @@ func projectDataDir(project fs.FS) string {
 // so it ships none of them. Hidden files are kept: the editor lists them on
 // Windows, and over-detecting is safe. It also skips the paths the export
 // leaves out (excluded); an .import file goes with its source.
-func walkProject(project fs.FS, dataDir string, excluded []*regexp.Regexp, visit func(p string) error) error {
+func walkProject(project fs.FS, dataDir string, excluded Excludes, visit func(p string) error) error {
 	return fs.WalkDir(project, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -451,36 +451,6 @@ func walkProject(project fs.FS, dataDir string, excluded []*regexp.Regexp, visit
 func hasFile(project fs.FS, dir, name string) bool {
 	_, err := fs.Stat(project, dir+"/"+name)
 	return err == nil
-}
-
-// CompileExcludes compiles patterns for slash-separated paths relative to the
-// project. Each must match a whole path, like Python's re.fullmatch (see
-// isExcluded).
-func CompileExcludes(patterns []string) ([]*regexp.Regexp, error) {
-	out := make([]*regexp.Regexp, len(patterns))
-	for i, p := range patterns {
-		// Not wrapped in ^(?:...)$: an unbalanced pattern such as `a)|(b`
-		// compiles once wrapped and then matches where it shouldn't, and
-		// `\Q` quotes the closing text.
-		re, err := regexp.Compile(p)
-		if err != nil {
-			return nil, err
-		}
-		re.Longest()
-		out[i] = re
-	}
-	return out, nil
-}
-
-// isExcluded reports whether a pattern matches all of p. Some match does
-// exactly when the leftmost-longest one starts at 0 and ends at len(p).
-func isExcluded(p string, excluded []*regexp.Regexp) bool {
-	for _, re := range excluded {
-		if loc := re.FindStringIndex(p); loc != nil && loc[0] == 0 && loc[1] == len(p) {
-			return true
-		}
-	}
-	return false
 }
 
 // suffix is a file's extension as Python's PurePath.suffix gives it: a name

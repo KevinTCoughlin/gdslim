@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kevintcoughlin/gdslim/internal/export"
 )
 
 // fakeTools writes a Godot source tree, an emsdk whose emcc and scons are
@@ -58,7 +62,7 @@ func TestBuildExportsOfficialAndSlim(t *testing.T) {
 	}
 	out := filepath.Join(t.TempDir(), "web")
 	args := append(fakeTools(t, "4.8.stable.official.6b1d9928d"),
-		"-profile", profile, "-exclude-filter", "tests/*", "-o", out, dir)
+		"-profile", profile, "-exclude", "tests/*", "-o", out, dir)
 	var stdout, stderr bytes.Buffer
 	if code := run(append([]string{"build"}, args...), &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
@@ -117,7 +121,7 @@ func TestBuildErrors(t *testing.T) {
 		{"android", []string{"build", "-platform", "android", dir}, 2, "only web"},
 		{"bad preset", []string{"build", "-preset", "tiny", dir}, 2, "want one of safe, smallest"},
 		{"not a project", append(append([]string{"build"}, fakeTools(t, "4.8.stable.official")...), "-profile", profile, t.TempDir()), 1, "no project.godot"},
-		{"no profile", append(append([]string{"build"}, fakeTools(t, "4.8.stable.official")...), "-profile", "/no/such.gdbuild", dir), 1, "gdslim analyze first"},
+		{"no profile", append(append([]string{"build"}, fakeTools(t, "4.8.stable.official")...), "-profile", "/no/such.gdbuild", dir), 1, "leave out -profile"},
 		{"other editor", append(append([]string{"build"}, fakeTools(t, "4.7.2.stable.fedora")...), "-profile", profile, "-o", out, dir), 1, "use the same version for both"},
 	}
 	for _, tt := range tests {
@@ -217,5 +221,151 @@ func TestVerifyFailureDropsOldVerdict(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, verifyFile)); err == nil {
 		t.Error("the earlier verify.json is still there")
+	}
+}
+
+// TestBuildAnalyzesTheProject: with no -profile, build analyzes the project
+// itself, with the same -exclude, and gets the profile gdslim analyze
+// writes, so the template is the one a separate analyze would have built.
+func TestBuildAnalyzesTheProject(t *testing.T) {
+	dir := writeProject(t, smallProject)
+	profile := filepath.Join(t.TempDir(), "p.gdbuild")
+	if code := run([]string{"analyze", "-exclude", "tests/*", "-o", profile, dir}, &bytes.Buffer{}, &bytes.Buffer{}); code != 0 {
+		t.Fatal("analyze failed")
+	}
+	tools := fakeTools(t, "4.8.stable.official.6b1d9928d")
+	out := filepath.Join(t.TempDir(), "web")
+	var stdout, stderr bytes.Buffer
+	if code := run(append(append([]string{"build"}, tools...), "-exclude", "tests/*", "-o", out, dir), &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	var r buildReport
+	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Profile != filepath.Join(out, profileFile) || r.Analysis != filepath.Join(out, analysisFile) || r.Template.Cached ||
+		!r.ExportPreset.Stock || r.ExcludeFilter != "tests/*" {
+		t.Errorf("report = %+v", r)
+	}
+	if !strings.Contains(stderr.String(), "no Web export preset; exporting with gdslim's stock preset") {
+		t.Errorf("stderr: %s", stderr.String())
+	}
+	want, _ := os.ReadFile(profile)
+	if got, err := os.ReadFile(r.Profile); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("build's profile differs from analyze's:\n%s\nwant\n%s", got, want)
+	}
+	var a report
+	data, _ := os.ReadFile(r.Analysis)
+	if err := json.Unmarshal(data, &a); err != nil || a.Profile != r.Profile || slices.Contains(a.UsedClasses, "Camera3D") {
+		t.Errorf("analysis %v: %s", err, data)
+	}
+
+	// The separate analyze's profile hits the same cache entry.
+	stdout.Reset()
+	if code := run(append(append([]string{"build"}, tools...), "-profile", profile, "-exclude", "tests/*", "-o", t.TempDir(), dir), &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	var again buildReport
+	if err := json.Unmarshal(stdout.Bytes(), &again); err != nil || !again.Template.Cached || again.Template.Hash != r.Template.Hash || again.Analysis != "" {
+		t.Errorf("with -profile: %+v, %v", again.Template, err)
+	}
+}
+
+// webPresetCfg is a project's own Web preset with options other than the
+// defaults, and encryption on.
+const webPresetCfg = `[preset.0]
+
+name="itch.io"
+platform="Web"
+runnable=true
+export_filter="all_resources"
+include_filter=""
+exclude_filter="*.md"
+export_path="build/index.html"
+encrypt_pck=true
+
+[preset.0.options]
+
+custom_template/release="/somewhere/else.zip"
+variant/thread_support=false
+vram_texture_compression/for_mobile=true
+html/custom_html_shell="res://shell.html"
+html/head_include="<meta name=\"x\" content=\"y\">"
+html/canvas_resize_policy=0
+progressive_web_app/enabled=true
+`
+
+func TestBuildWithTheProjectsWebPreset(t *testing.T) {
+	files := maps.Clone(smallProject)
+	files["export_presets.cfg"] = webPresetCfg
+	dir := writeProject(t, files)
+	out := filepath.Join(t.TempDir(), "web")
+	var stdout, stderr bytes.Buffer
+	if code := run(append(append([]string{"build"}, fakeTools(t, "4.8.stable.official")...), "-exclude", "tests/*", "-o", out, dir), &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	var r buildReport
+	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	p := r.ExportPreset
+	if p.Stock || p.Name != "itch.io" || p.ExcludeFilter != "*.md" || r.ExcludeFilter != "*.md, tests/*" ||
+		p.Options["html/canvas_resize_policy"] != "0" || len(p.Notes) != 2 {
+		t.Errorf("report = %+v", r)
+	}
+	if _, ok := p.Options["custom_template/release"]; ok {
+		t.Error("the report shows the preset's template, which neither export used")
+	}
+	if !strings.Contains(stderr.String(), `the project's Web export preset "itch.io"`) {
+		t.Errorf("stderr: %s", stderr.String())
+	}
+	cfg, err := os.ReadFile(filepath.Join(out, "project", "export_presets.cfg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, exclude := range map[string]string{"gdslim official": "*.md", "gdslim slim": "*.md, tests/*"} {
+		got, ok, err := export.ProjectWebPreset(cfg, name)
+		if !ok || err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for k, v := range map[string]string{
+			"html/custom_html_shell": `"res://shell.html"`, "html/head_include": `"<meta name=\"x\" content=\"y\">"`,
+			"html/canvas_resize_policy": "0", "progressive_web_app/enabled": "true", "vram_texture_compression/for_mobile": "true",
+		} {
+			if got.Options[k] != v {
+				t.Errorf("%s: %s = %s, want %s", name, k, got.Options[k], v)
+			}
+		}
+		if got.Setting("exclude_filter") != exclude || got.Settings["encrypt_pck"] != "false" {
+			t.Errorf("%s: %v", name, got.Settings)
+		}
+	}
+	// The analysis left out what the preset leaves out, too.
+	var a report
+	data, _ := os.ReadFile(r.Analysis)
+	if err := json.Unmarshal(data, &a); err != nil || !strings.Contains(string(data), `"exclude_filter": "*.md, tests/*"`) {
+		t.Errorf("analysis %v: %s", err, data)
+	}
+}
+
+func TestBuildRefusesThreads(t *testing.T) {
+	for option, want := range map[string]string{"variant/thread_support": "thread support", "variant/extensions_support": "GDExtension"} {
+		files := maps.Clone(smallProject)
+		files["export_presets.cfg"] = strings.Replace(webPresetCfg, "variant/thread_support=false", option+"=true", 1)
+		dir := writeProject(t, files)
+		out := filepath.Join(t.TempDir(), "web")
+		var stderr bytes.Buffer
+		if code := run(append(append([]string{"build"}, fakeTools(t, "4.8.stable.official")...), "-o", out, dir), &bytes.Buffer{}, &stderr); code != 1 ||
+			!strings.Contains(stderr.String(), want) || !strings.Contains(stderr.String(), "-export-preset none") {
+			t.Errorf("%s: exit %d: %s", option, code, stderr.String())
+		}
+		if _, err := os.Stat(out); err == nil {
+			t.Errorf("%s: refused, but only after starting the build", option)
+		}
+		// -export-preset none exports with the stock preset instead.
+		stderr.Reset()
+		if code := run(append(append([]string{"build"}, fakeTools(t, "4.8.stable.official")...), "-export-preset", "none", "-o", out, dir), &bytes.Buffer{}, &stderr); code != 0 {
+			t.Errorf("%s with -export-preset none: %s", option, stderr.String())
+		}
 	}
 }
