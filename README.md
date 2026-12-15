@@ -84,8 +84,16 @@ export template from the profile, or
 takes it from the cache (`~/.cache/gdslim`, keyed by the Godot version, the
 Emscripten version, the profile, the build flags, the source tree's local
 changes and `custom.py`, and the environment SCons reads, such as
-`SCONSFLAGS`), then exports the project twice with the headless editor: with the official template
-(`out/official`) and with the custom one and `-exclude` (`out/slim`).
+`SCONSFLAGS`), then exports the project three times with the headless editor: with the official template
+(`out/official`), with the baseline (`out/baseline`), and with the custom one and `-exclude` (`out/slim`).
+The baseline is a template built from the same source tree, with the same
+Emscripten and flags as the custom one but no profile (every class and
+module in), cached once for every project; its export has the official
+export's files. So the official build is what you ship today, and the
+baseline tells the toolchain's effect apart from the profile's:
+`build.json`'s `sizes` splits what slim saves into toolchain and flags
+(official to baseline), the profile (baseline to slim, engine files) and
+`-exclude` (the `.pck`).
 Builds can run at once: builds in one source tree take turns (the second
 waits, and says so), and the cache only ever holds complete templates, each
 checked against its manifest before it is used.
@@ -119,15 +127,18 @@ is everything under `tests/`, `*.md` every Markdown file, and `LICENSE`
 only the root's. The project Web preset's own exclude filter is added
 (unless `-export-preset none`); the official export leaves out only that one.
 
-`gdslim verify` loads both exports in headless Chrome or Chromium, plays a
+`gdslim verify` loads the slim export and the baseline's in headless Chrome
+or Chromium (`-against official`: the official export's instead), plays a
 scenario (`wait`, `click`, `key`, `press`, `release`, `type`, `sound`,
 `screenshot`; see [benchmarks/scenarios](benchmarks/scenarios/)) and
 compares the screenshots. The game runs on verify's own clock, a frame at a
 time at 60 frames a second of game time, so a scenario plays the same on a
 busy machine. It refuses the preset, with exit status 3, if the slim build
 doesn't start, fails a step (such as playing no sound), logs an error the
-official one doesn't, or looks different: safe allows no differing pixel,
-smallest 2 %.
+other one doesn't, or looks different: safe allows no differing pixel,
+smallest 2 %. Against the baseline, built by the same compiler with the
+same flags, a difference can only come from the profile; against the
+official build, what the toolchain changes counts too.
 
 ## Planned
 
