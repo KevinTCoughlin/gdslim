@@ -178,3 +178,44 @@ func TestBuildIntoTheProject(t *testing.T) {
 		}
 	}
 }
+
+// TestBuildFailureDropsOldReport: a build that fails leaves no build.json
+// or verify.json from an earlier build, which gdslim verify would judge or
+// a script would read as this build's verdict.
+func TestBuildFailureDropsOldReport(t *testing.T) {
+	dir := writeProject(t, smallProject)
+	profile := filepath.Join(t.TempDir(), "p.gdbuild")
+	if err := os.WriteFile(profile, []byte(`{"type":"build_profile"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	for _, f := range []string{buildFile, verifyFile} {
+		if err := os.WriteFile(filepath.Join(out, f), []byte(`{"verdict":{"accepted":true}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := append(fakeTools(t, "4.8.stable.official"), "-scons", "false", "-profile", profile, "-o", out, dir)
+	if code := run(append([]string{"build"}, args...), &bytes.Buffer{}, &bytes.Buffer{}); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	for _, f := range []string{buildFile, verifyFile} {
+		if _, err := os.Stat(filepath.Join(out, f)); err == nil {
+			t.Errorf("%s from the earlier build is still there", f)
+		}
+	}
+}
+
+// TestVerifyFailureDropsOldVerdict: a verify run that fails leaves no
+// verify.json from an earlier run.
+func TestVerifyFailureDropsOldVerdict(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, verifyFile), []byte(`{"verdict":{"accepted":true}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"verify", dir}, &bytes.Buffer{}, &bytes.Buffer{}); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, verifyFile)); err == nil {
+		t.Error("the earlier verify.json is still there")
+	}
+}
