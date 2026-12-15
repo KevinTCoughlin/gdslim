@@ -352,7 +352,22 @@ func (l *lastLine) Write(p []byte) (int, error) {
 		}
 		l.partial = l.partial[i+1:]
 	}
+	l.partial = clipLine(l.partial)
 	return l.w.Write(p)
+}
+
+// maxLine is the most of a line the log's watchers keep while it is
+// written: a stage writes what it likes, and a line with no end must not
+// grow the server's memory. What is past it is dropped.
+const maxLine = 64 << 10
+
+// clipLine returns the partial line b, cut to maxLine bytes in a buffer of
+// its own if it is longer.
+func clipLine(b []byte) []byte {
+	if len(b) <= maxLine {
+		return b
+	}
+	return append(make([]byte, 0, maxLine), b[:maxLine]...)
 }
 
 // stageWriter passes gdslim build's progress to w, and calls stage when
@@ -389,6 +404,7 @@ func (s *stageWriter) Write(p []byte) (int, error) {
 			s.stage(next)
 		}
 	}
+	s.partial = clipLine(s.partial)
 	s.mu.Unlock()
 	return s.w.Write(p)
 }

@@ -2,6 +2,7 @@ package serve
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -418,8 +419,7 @@ func (s *Server) job(w http.ResponseWriter, r *http.Request) {
 	p := jobPage{Job: j, Stages: Stages}
 	if j.State.Finished() {
 		// A live job's log comes over the event stream.
-		data, _ := os.ReadFile(filepath.Join(s.M.JobDir(j.ID), logFile))
-		p.Log = string(data)
+		p.Log = logTail(filepath.Join(s.M.JobDir(j.ID), logFile), maxPageLog)
 	}
 	var err error
 	if p.Results, err = readResults(j.ID, filepath.Join(s.M.JobDir(j.ID), outDir)); err != nil {
@@ -427,6 +427,32 @@ func (s *Server) job(w http.ResponseWriter, r *http.Request) {
 	}
 	p.SlimFiles = p.Results.Build != nil && len(p.Results.Build.Slim.Sizes.Files) > 0
 	s.render(w, http.StatusOK, "job.html", p)
+}
+
+// maxPageLog is the most of a log a job's page shows: its end.
+const maxPageLog = 1 << 20
+
+// logTail returns the log's last limit bytes at most, from the start of a
+// line, saying how much is left out.
+func logTail(logPath string, limit int64) string {
+	f, err := os.Open(logPath)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	skip := max(fi.Size()-limit, 0)
+	data, _ := io.ReadAll(io.NewSectionReader(f, skip, limit))
+	if skip == 0 {
+		return string(data)
+	}
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		data, skip = data[i+1:], skip+int64(i+1)
+	}
+	return fmt.Sprintf("[the log's first %s are left out]\n%s", Bytes(skip), data)
 }
 
 func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
@@ -520,47 +546,70 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 }
 
 // sendLog sends the log's whole lines from offset on (and the last partial
-// one too, if final) and returns the offset after them.
+// one too, if final) and returns the offset after them. It reads the log
+// maxLogRead bytes at a time, so a long log, or a line still being
+// written, is never in memory whole: a line longer than that is sent in
+// pieces of that size.
 func sendLog(w io.Writer, logPath string, offset int64, final bool) (int64, error) {
 	f, err := os.Open(logPath)
 	if err != nil {
 		return offset, nil // no log yet
 	}
 	defer func() { _ = f.Close() }()
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return offset, nil
-	}
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return offset, err
-	}
-	for len(data) > 0 {
-		i := strings.IndexByte(string(data), '\n')
-		if i < 0 && !final {
-			break
-		}
-		line := data
-		if i >= 0 {
-			line, data = data[:i], data[i+1:]
-			offset += int64(i + 1)
-		} else {
-			data = nil
-			offset += int64(len(line))
-		}
-		// A line's carriage returns redraw it in a terminal; here each
-		// piece is a line. Data lines can't hold either.
-		text := strings.ReplaceAll(string(line), "\r", "\n")
-		var b strings.Builder
-		b.WriteString("event: log\nid: " + strconv.FormatInt(offset, 10) + "\n")
-		for l := range strings.SplitSeq(text, "\n") {
-			b.WriteString("data: " + l + "\n")
-		}
-		b.WriteString("\n")
-		if _, err := io.WriteString(w, b.String()); err != nil {
+	buf := make([]byte, maxLogRead)
+	for {
+		n, err := f.ReadAt(buf, offset)
+		if err != nil && err != io.EOF {
 			return offset, err
 		}
+		// eof: what was read is all there is for now.
+		data, eof := buf[:n], n < len(buf)
+		if n == 0 {
+			return offset, nil
+		}
+		for len(data) > 0 {
+			i := bytes.IndexByte(data, '\n')
+			var line []byte
+			switch {
+			case i >= 0:
+				line, data = data[:i], data[i+1:]
+				offset += int64(i + 1)
+			case final && eof, len(data) == len(buf):
+				// The last line, or a piece of one that fills the buffer.
+				line, data = data, nil
+				offset += int64(len(line))
+			case eof:
+				return offset, nil // a partial line: the rest comes later
+			default:
+				data = nil // the line goes on past the buffer: read it again
+				continue
+			}
+			if err := writeLogEvent(w, line, offset); err != nil {
+				return offset, err
+			}
+		}
+		if eof {
+			return offset, nil
+		}
 	}
-	return offset, nil
+}
+
+// maxLogRead is the most of the log sendLog reads at once.
+const maxLogRead = 1 << 20
+
+// writeLogEvent sends one log line as a "log" event whose id is offset.
+func writeLogEvent(w io.Writer, line []byte, offset int64) error {
+	// A line's carriage returns redraw it in a terminal; here each
+	// piece is a line. Data lines can't hold either.
+	text := strings.ReplaceAll(string(line), "\r", "\n")
+	var b strings.Builder
+	b.WriteString("event: log\nid: " + strconv.FormatInt(offset, 10) + "\n")
+	for l := range strings.SplitSeq(text, "\n") {
+		b.WriteString("data: " + l + "\n")
+	}
+	b.WriteString("\n")
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 // file serves one file from a job's output folder: the exports, the
