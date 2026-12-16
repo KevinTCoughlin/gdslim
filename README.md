@@ -41,8 +41,8 @@ off the build options it does not need, such as 3D, physics or XR, by the
 editor's own rules. It also turns off the engine modules the project does not
 need, such as networking, audio codecs or image formats; the report says why
 it keeps each one it keeps. Godot 4.8 is supported. `-exclude` takes the files your
-export leaves out (see [Excluding files](#excluding-files)); the JSON report lists the classes used and disabled and the
-build options set. Like the editor, the scan skips hidden folders, folders
+export leaves out (see [Excluding files](#excluding-files)); the JSON report lists the classes used and disabled, the
+build options set and the tips (below). Like the editor, the scan skips hidden folders, folders
 with a `.gdignore` file and nested projects, and reads only the
 imported files in `.godot` (compressed ones, such as imported 3D scenes,
 decompressed), so the profile is the same whether or not the
@@ -64,6 +64,33 @@ member, such as `"World3D": "Node3D.get_world_3d"`. `-all-members` follows
 every member of every kept class instead, whether scripts name it or not;
 that keeps 3D, image loaders and networking in every project of the
 benchmark corpus, so it is a fallback, not the default.
+
+The report's `tips` say, for each build option the build keeps (3D, 2D
+physics, a renderer, the advanced text server, ...), what in the project
+keeps it, so you can decide whether that feature is worth its bytes:
+
+- a kept class the option asks for, with the chain back to a class the
+  project names and the file and line that name it (`level.tscn:3` uses
+  `MeshInstance3D`, which inherits from ... `Node3D`), or `gdslim.keep`'s
+  line, or the editor's always-kept classes;
+- a `project.godot` setting, marked `default` when the file leaves it out;
+- an `.import` file, such as a font imported as a multichannel signed
+  distance field;
+- for an option no rule of its own decides, such as FreeType, the kept
+  option it goes with (the advanced text server).
+
+`-tips` also prints them on stderr, a line for each:
+
+```
+disable_3d:
+  level.tscn:3 uses MeshInstance3D, which inherits from GeometryInstance3D, which inherits from VisualInstance3D, which inherits from Node3D
+opengl3:
+  project.godot sets rendering/renderer/rendering_method to "gl_compatibility"
+```
+
+Options the profile turns off get no tip, and neither do those no rule
+decides, such as the platform's audio drivers. What dropping a feature
+would save is not in the tips yet.
 
 What the game makes from a name it builds at run time, such as
 `ClassDB.instantiate(kind)` with `kind` read from level data, no scan can

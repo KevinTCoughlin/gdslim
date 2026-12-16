@@ -44,6 +44,15 @@ keeps the classes its members use, for the members the project's scripts
 name, until nothing new is added; -all-members follows every member
 instead. The report lists these classes under reached.
 
+The report's tips say, for each build option the build keeps (3D, 2D
+physics, the advanced text server, ...), what in the project keeps it: the
+kept classes that ask for it, each with the chain of classes back to one the
+project names and the file and line that name it; the project settings that
+ask for it (marked default when project.godot leaves them out); the
+imported file that asks for it; and, for an option no rule of its own
+decides (FreeType, say), the kept option it goes with. -tips also prints
+them on stderr, one line for each thing that keeps an option.
+
 Old class names Godot 4 still loads (Spatial, OpenSimplexNoise) keep the
 class they stand for. Classes the game makes from names it builds at run
 time, which no scan can see, go in a gdslim.keep file at the project root:
@@ -119,7 +128,10 @@ type analyzeReport struct {
 	// "Node3D.get_world_3d".
 	Reached      map[string]string `json:"reached"`
 	BuildOptions map[string]bool   `json:"build_options"`
-	Modules      modulesReport     `json:"modules"`
+	// Tips say, for each build option the build keeps, what in the project
+	// keeps it.
+	Tips    []analyze.Tip `json:"tips"`
+	Modules modulesReport `json:"modules"`
 	// NotImported are the files the editor would import before an export
 	// that were read without that import, so classes named only in what it
 	// writes may be missing from the profile.
@@ -163,6 +175,7 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 	editor := flags.String("editor", os.Getenv("GODOT"), "the Godot editor, at the project's version, to import a never-imported project with, on a copy (env GODOT)")
 	var opts analyze.Options
 	flags.BoolVar(&opts.AllMembers, "all-members", false, allMembersUsage)
+	tips := flags.Bool("tips", false, "also print the report's tips on stderr: what in the project keeps each build option the build keeps")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -179,14 +192,14 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "gdslim analyze: %v\n", err)
 		return 2
 	}
-	if err := analyzeProject(flags.Arg(0), *version, *editor, *presetName, extra, opts, *out, stdout, stderr); err != nil {
+	if err := analyzeProject(flags.Arg(0), *version, *editor, *presetName, extra, opts, *out, *tips, stdout, stderr); err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim analyze: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func analyzeProject(dir, version, editor, presetName string, extra analyze.Excludes, opts analyze.Options, out string, stdout, stderr io.Writer) error {
+func analyzeProject(dir, version, editor, presetName string, extra analyze.Excludes, opts analyze.Options, out string, tips bool, stdout, stderr io.Writer) error {
 	projectGodot, err := os.ReadFile(filepath.Join(dir, "project.godot"))
 	if err != nil {
 		return fmt.Errorf("%s: no project.godot, so not a Godot project", dir)
@@ -239,6 +252,9 @@ func analyzeProject(dir, version, editor, presetName string, extra analyze.Exclu
 	if err := writeAnalysis(&report, profile, out, stderr); err != nil {
 		return err
 	}
+	if tips {
+		writeTips(stderr, report.Tips)
+	}
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err
@@ -270,6 +286,7 @@ func profileProject(dir, version string, preset export.WebPreset, excluded analy
 		DisabledClasses: result.DisabledClasses,
 		Reached:         result.Reached,
 		BuildOptions:    result.BuildOptions,
+		Tips:            result.Tips,
 		Modules:         newModulesReport(result.Modules),
 		NotImported:     notImported,
 	}, profile, nil
@@ -285,6 +302,73 @@ func writeAnalysis(report *analyzeReport, profile []byte, out string, stderr io.
 	_, _ = fmt.Fprintf(stderr, "Godot %s: %d engine classes used, %d reached through members, %d disabled, %d modules disabled, %d build options set; wrote %s\n",
 		report.GodotVersion, len(report.UsedClasses), len(report.Reached), len(report.DisabledClasses), len(report.Modules.Disabled), len(report.BuildOptions), out)
 	return nil
+}
+
+// writeTips prints tips for people: each option the build keeps, then a
+// line for each thing in the project that keeps it.
+func writeTips(w io.Writer, tips []analyze.Tip) {
+	if len(tips) == 0 {
+		_, _ = fmt.Fprintln(w, "Tips: the project keeps no build option the profile could turn off")
+		return
+	}
+	_, _ = fmt.Fprintln(w, "Tips: what in the project keeps each build option the build keeps")
+	for _, tip := range tips {
+		_, _ = fmt.Fprintf(w, "%s:\n", tip.Option)
+		for _, k := range tip.KeptBy {
+			_, _ = fmt.Fprintf(w, "  %s\n", describeKeeper(k))
+		}
+	}
+}
+
+// describeKeeper says in a line what keeps an option, from the project
+// outwards: "level.tscn:3 uses MeshInstance3D, which inherits from Node3D".
+func describeKeeper(k analyze.Keeper) string {
+	switch {
+	case k.Class != "":
+		if len(k.Chain) == 0 {
+			return "the build keeps " + k.Class
+		}
+		last := k.Chain[len(k.Chain)-1]
+		var b strings.Builder
+		switch {
+		case last.How == "always":
+			b.WriteString("the editor always keeps " + last.Class)
+		case k.Source != nil && k.Source.Line > 0:
+			fmt.Fprintf(&b, "%s:%d uses %s", k.Source.Path, k.Source.Line, last.Class)
+		case k.Source != nil:
+			fmt.Fprintf(&b, "%s uses %s", k.Source.Path, last.Class)
+		default:
+			b.WriteString("the project uses " + last.Class)
+		}
+		for i := len(k.Chain) - 2; i >= 0; i-- {
+			l := k.Chain[i]
+			switch l.How {
+			case "ancestor":
+				b.WriteString(", which inherits from " + l.Class)
+			case "dependency":
+				b.WriteString(", which depends on " + l.Class)
+			case "member":
+				fmt.Fprintf(&b, ", whose %s uses %s", l.Member, l.Class)
+			default:
+				fmt.Fprintf(&b, ", which keeps %s", l.Class)
+			}
+		}
+		return b.String()
+	case k.Setting != "":
+		value, err := json.Marshal(k.Value)
+		if err != nil {
+			value = []byte(fmt.Sprint(k.Value))
+		}
+		if k.Default {
+			return fmt.Sprintf("%s is %s by default (project.godot leaves it out)", k.Setting, value)
+		}
+		return fmt.Sprintf("project.godot sets %s to %s", k.Setting, value)
+	case k.Import != "":
+		return k.Import + " asks for it"
+	case k.Option != "":
+		return "it goes with " + k.Option + ", which the build keeps"
+	}
+	return "unknown"
 }
 
 // plural counts n things: "1 file", "2 files"; "1 file is", "2 files are".

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kevintcoughlin/gdslim/internal/analyze"
 )
 
 // writeProject creates a small Godot 4.8 project and returns its directory.
@@ -373,5 +375,170 @@ func TestAnalyzeTakesThePresetsExcludeFilter(t *testing.T) {
 	var stderr bytes.Buffer
 	if code := run([]string{"analyze", "-export-preset", "Phone", dir}, &bytes.Buffer{}, &stderr); code != 1 || !strings.Contains(stderr.String(), `no Web export preset named "Phone" (it has "Web")`) {
 		t.Errorf("exit %d: %s", code, stderr.String())
+	}
+}
+
+func TestAnalyzeReportsWhatKeepsEachOption(t *testing.T) {
+	files := maps.Clone(smallProject)
+	files["level.tscn"] = "[gd_scene format=3]\n\n[node name=\"Mesh\" type=\"MeshInstance3D\"]\n"
+	files["fonts/title.ttf.import"] = "[remap]\n\nimporter=\"font_data_dynamic\"\n\n[params]\n\nmultichannel_signed_distance_field=true\n"
+	dir := writeProject(t, files)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"analyze", "-exclude", "tests/*", "-o", filepath.Join(t.TempDir(), "x.gdbuild"), dir}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	type link struct {
+		Class string `json:"class"`
+		How   string `json:"how"`
+	}
+	type source struct {
+		Path string `json:"path"`
+		Line int    `json:"line"`
+	}
+	type keeper struct {
+		Class   string  `json:"class"`
+		Chain   []link  `json:"chain"`
+		Source  *source `json:"source"`
+		Setting string  `json:"setting"`
+		Value   any     `json:"value"`
+		Default bool    `json:"default"`
+		Import  string  `json:"import"`
+		Option  string  `json:"option"`
+	}
+	var r struct {
+		Tips []struct {
+			Option string   `json:"option"`
+			KeptBy []keeper `json:"kept_by"`
+		} `json:"tips"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	tips := map[string][]keeper{}
+	for _, tip := range r.Tips {
+		tips[tip.Option] = tip.KeptBy
+	}
+
+	// 3D stays for Node3D, which MeshInstance3D inherits from; level.tscn
+	// declares it on line 3.
+	if k := tips["disable_3d"]; len(k) != 1 || k[0].Class != "Node3D" || k[0].Source == nil ||
+		*k[0].Source != (source{"level.tscn", 3}) ||
+		k[0].Chain[0] != (link{"Node3D", "ancestor"}) || k[0].Chain[len(k[0].Chain)-1] != (link{"MeshInstance3D", "used"}) {
+		t.Errorf("disable_3d kept by %+v", k)
+	}
+	// The advanced text server stays for CanvasItem, which Control inherits
+	// from; main.gd extends Control on line 1, and main.tscn declares one on
+	// line 3: a script line ranks with a scene line, and main.gd comes first.
+	if k := tips["module_text_server_adv_enabled"]; len(k) != 1 || k[0].Class != "CanvasItem" ||
+		k[0].Source == nil || *k[0].Source != (source{"main.gd", 1}) ||
+		!slices.Equal(k[0].Chain, []link{{"CanvasItem", "ancestor"}, {"Control", "used"}}) {
+		t.Errorf("module_text_server_adv_enabled kept by %+v", k)
+	}
+	// FreeType goes with the advanced text server.
+	if k := tips["module_freetype_enabled"]; len(k) != 1 || k[0].Option != "module_text_server_adv_enabled" {
+		t.Errorf("module_freetype_enabled kept by %+v", k)
+	}
+	// OpenGL stays for the project's renderer setting, and MSDF for the font.
+	if k := tips["opengl3"]; len(k) == 0 || k[0].Setting != "rendering/renderer/rendering_method" ||
+		k[0].Value != "gl_compatibility" || k[0].Default {
+		t.Errorf("opengl3 kept by %+v", k)
+	}
+	if k := tips["module_msdfgen_enabled"]; len(k) != 1 || k[0].Import != "fonts/title.ttf.import" {
+		t.Errorf("module_msdfgen_enabled kept by %+v", k)
+	}
+	// What the profile turns off, or what no rule decides, gets no tip.
+	for _, option := range []string{"rendering_device", "disable_physics_3d", "pulseaudio", "module_text_server_fb_enabled"} {
+		if k, ok := tips[option]; ok {
+			t.Errorf("%s has a tip: %+v", option, k)
+		}
+	}
+}
+
+func TestAnalyzePrintsTipsWithTheFlag(t *testing.T) {
+	files := maps.Clone(smallProject)
+	files["level.tscn"] = "[gd_scene format=3]\n\n[node name=\"Mesh\" type=\"MeshInstance3D\"]\n"
+	files["fonts/title.ttf.import"] = "[remap]\n\nimporter=\"font_data_dynamic\"\n\n[params]\n\nmultichannel_signed_distance_field=true\n"
+	dir := writeProject(t, files)
+	analyzeWith := func(flags ...string) (stdout, stderr string) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		args := append([]string{"analyze", "-exclude", "tests/*", "-o", filepath.Join(t.TempDir(), "x.gdbuild")}, flags...)
+		if code := run(append(args, dir), &out, &errOut); code != 0 {
+			t.Fatalf("exit %d: %s", code, errOut.String())
+		}
+		return out.String(), errOut.String()
+	}
+
+	plainOut, plain := analyzeWith()
+	if strings.Contains(plain, "Tips:") {
+		t.Errorf("tips without -tips:\n%s", plain)
+	}
+	tipsOut, withTips := analyzeWith("-tips")
+	// The JSON report on stdout is the same either way, -o aside.
+	var a, b map[string]any
+	if err := json.Unmarshal([]byte(plainOut), &a); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(tipsOut), &b); err != nil {
+		t.Fatal(err)
+	}
+	delete(a, "profile")
+	delete(b, "profile")
+	if ja, jb := mustJSON(t, a), mustJSON(t, b); ja != jb {
+		t.Errorf("-tips changed the report:\n%s\n%s", ja, jb)
+	}
+	for _, want := range []string{
+		"Tips: what in the project keeps each build option the build keeps\n",
+		"disable_3d:\n  level.tscn:3 uses MeshInstance3D, which inherits from GeometryInstance3D, which inherits from VisualInstance3D, which inherits from Node3D\n",
+		"module_text_server_adv_enabled:\n  main.gd:1 uses Control, which inherits from CanvasItem\n",
+		"module_freetype_enabled:\n  it goes with module_text_server_adv_enabled, which the build keeps\n",
+		"opengl3:\n  project.godot sets rendering/renderer/rendering_method to \"gl_compatibility\"\n",
+		"module_msdfgen_enabled:\n  fonts/title.ttf.import asks for it\n",
+	} {
+		if !strings.Contains(withTips, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, withTips)
+		}
+	}
+	if strings.Contains(withTips, "\ndisable_physics_3d:") {
+		t.Errorf("a tip for an option the profile turns off:\n%s", withTips)
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestDescribeKeeper(t *testing.T) {
+	for _, tc := range []struct {
+		keeper analyze.Keeper
+		want   string
+	}{
+		{analyze.Keeper{Class: "Node3D", Source: &analyze.Source{Path: "level.tscn", Line: 3}, Chain: []analyze.Link{
+			{Class: "Node3D", How: "ancestor"}, {Class: "MeshInstance3D", How: "used"}}},
+			"level.tscn:3 uses MeshInstance3D, which inherits from Node3D"},
+		{analyze.Keeper{Class: "Node3D", Chain: []analyze.Link{{Class: "Node3D", How: "used"}}, Source: &analyze.Source{Path: "scene.scn"}},
+			"scene.scn uses Node3D"},
+		{analyze.Keeper{Class: "Node3D", Chain: []analyze.Link{{Class: "Node3D", How: "used"}}},
+			"the project uses Node3D"},
+		{analyze.Keeper{Class: "CanvasItem", Chain: []analyze.Link{{Class: "CanvasItem", How: "always"}}},
+			"the editor always keeps CanvasItem"},
+		{analyze.Keeper{Class: "CollisionObject3D", Source: &analyze.Source{Path: "gdslim.keep", Line: 2}, Chain: []analyze.Link{
+			{Class: "CollisionObject3D", How: "member", Member: "get_body"}, {Class: "Node3D", How: "dependency"}, {Class: "Sprite3D", How: "used"}}},
+			"gdslim.keep:2 uses Sprite3D, which depends on Node3D, whose get_body uses CollisionObject3D"},
+		{analyze.Keeper{Setting: "rendering/renderer/rendering_method", Value: "forward_plus", Default: true},
+			`rendering/renderer/rendering_method is "forward_plus" by default (project.godot leaves it out)`},
+		{analyze.Keeper{Setting: "xr/openxr/enabled", Value: true},
+			"project.godot sets xr/openxr/enabled to true"},
+		{analyze.Keeper{Import: "fonts/title.ttf.import"}, "fonts/title.ttf.import asks for it"},
+		{analyze.Keeper{Option: "module_text_server_adv_enabled"}, "it goes with module_text_server_adv_enabled, which the build keeps"},
+	} {
+		if got := describeKeeper(tc.keeper); got != tc.want {
+			t.Errorf("describeKeeper(%+v) = %q, want %q", tc.keeper, got, tc.want)
+		}
 	}
 }

@@ -34,7 +34,7 @@ func TestDisabledBuildOptions(t *testing.T) {
 		name      string
 		kept      []string
 		settings  string
-		buildDeps map[string]bool
+		buildDeps map[string]string
 		want      map[string]bool
 	}{
 		{"UI only: 3D, physics and MSDF off; the advanced text server stays",
@@ -56,7 +56,7 @@ func TestDisabledBuildOptions(t *testing.T) {
 			map[string]bool{"disable_3d": true, "disable_physics_3d": true,
 				"module_jolt_physics_enabled": false, "module_msdfgen_enabled": false}},
 		{"an explicit-use option stays when an imported file asks for it",
-			[]string{"CanvasItem"}, "", map[string]bool{"module_msdfgen_enabled": true},
+			[]string{"CanvasItem"}, "", map[string]string{"module_msdfgen_enabled": "font.ttf.import"},
 			map[string]bool{"disable_3d": true, "disable_physics_3d": true, "module_jolt_physics_enabled": false, "opengl3": false}},
 		{"an explicit-use option stays when a setting asks for it",
 			[]string{"CanvasItem"}, "[gui]\ntheme/default_font_multichannel_signed_distance_field=true\n", nil,
@@ -85,16 +85,19 @@ func TestBuildDependencies(t *testing.T) {
 		name    string
 		project fstest.MapFS
 		exclude []string
-		want    map[string]bool
+		want    map[string]string
 	}{
-		{"no fonts", fstest.MapFS{"icon.svg.import": {Data: []byte("[remap]\nimporter=\"texture\"\n")}}, nil, map[string]bool{}},
-		{"plain font", fstest.MapFS{"ui/font.ttf.import": {Data: []byte(plain)}}, nil, map[string]bool{}},
+		{"no fonts", fstest.MapFS{"icon.svg.import": {Data: []byte("[remap]\nimporter=\"texture\"\n")}}, nil, map[string]string{}},
+		{"plain font", fstest.MapFS{"ui/font.ttf.import": {Data: []byte(plain)}}, nil, map[string]string{}},
 		{"MSDF font", fstest.MapFS{"ui/font.ttf.import": {Data: []byte(msdf)}}, nil,
-			map[string]bool{"module_msdfgen_enabled": true}},
+			map[string]string{"module_msdfgen_enabled": "ui/font.ttf.import"}},
+		{"the first MSDF font in path order is named", fstest.MapFS{
+			"ui/b.ttf.import": {Data: []byte(msdf)}, "ui/a.ttf.import": {Data: []byte(msdf)}, "z.ttf.import": {Data: []byte(msdf)}}, nil,
+			map[string]string{"module_msdfgen_enabled": "ui/a.ttf.import"}},
 		{"MSDF setting under another importer", fstest.MapFS{"a.png.import": {Data: []byte(
-			"[remap]\nimporter=\"texture\"\n[params]\nmultichannel_signed_distance_field=true\n")}}, nil, map[string]bool{}},
-		{"excluded font", fstest.MapFS{"tests/font.ttf.import": {Data: []byte(msdf)}}, []string{"tests/*"}, map[string]bool{}},
-		{"hidden folder", fstest.MapFS{".godot/font.ttf.import": {Data: []byte(msdf)}}, nil, map[string]bool{}},
+			"[remap]\nimporter=\"texture\"\n[params]\nmultichannel_signed_distance_field=true\n")}}, nil, map[string]string{}},
+		{"excluded font", fstest.MapFS{"tests/font.ttf.import": {Data: []byte(msdf)}}, []string{"tests/*"}, map[string]string{}},
+		{"hidden folder", fstest.MapFS{".godot/font.ttf.import": {Data: []byte(msdf)}}, nil, map[string]string{}},
 	} {
 		excluded, err := ParseExcludes(tc.exclude...)
 		if err != nil {
@@ -115,7 +118,7 @@ func FuzzBuildDependencies(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	deps := func(t *testing.T, project fstest.MapFS) map[string]bool {
+	deps := func(t *testing.T, project fstest.MapFS) map[string]string {
 		got, err := BuildDependencies(project, excluded)
 		if err != nil {
 			t.Fatalf("BuildDependencies: %v", err)
@@ -132,14 +135,14 @@ func FuzzBuildDependencies(f *testing.F) {
 		v := ConfigValues(a)
 		msdf := settingValue(v["remap/importer"]) == "font_data_dynamic" &&
 			settingValue(v["params/multichannel_signed_distance_field"]) == true
-		if want := map[string]bool{"module_msdfgen_enabled": true}; msdf && !maps.Equal(gotA, want) || !msdf && len(gotA) != 0 {
+		if want := map[string]string{"module_msdfgen_enabled": "a.ttf.import"}; msdf && !maps.Equal(gotA, want) || !msdf && len(gotA) != 0 {
 			t.Fatalf("%q asks for %v", a, gotA)
 		}
 		// Each file counts on its own: one that fails to parse doesn't hide
-		// another's dependency.
+		// another's dependency. When both ask, the first in path order is named.
 		both := deps(t, fstest.MapFS{"a.ttf.import": {Data: a}, "b.ttf.import": {Data: b}})
-		union := maps.Clone(gotA)
-		maps.Copy(union, gotB)
+		union := maps.Clone(gotB)
+		maps.Copy(union, gotA)
 		if !maps.Equal(both, union) {
 			t.Fatalf("together %v, apart %v and %v", both, gotA, gotB)
 		}
