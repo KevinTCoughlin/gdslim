@@ -210,3 +210,23 @@ func TestRunnerEnforced(t *testing.T) {
 		}
 	}
 }
+
+// Every size the flags take is in range, and FormatBytes writes it as
+// ParseBytes reads it.
+func FuzzParseBytes(f *testing.F) {
+	for _, s := range []string{"8G", "16g", "0", "64M", "4611686018427387904", "4194304T", "-1", " 1K ", "1KK", "+5"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		n, err := ParseBytes(s)
+		if err != nil {
+			return
+		}
+		if n < 0 || n > 1<<62 {
+			t.Fatalf("ParseBytes(%q) = %d, out of range", s, n)
+		}
+		if back, err := ParseBytes(FormatBytes(n)); err != nil || back != n {
+			t.Fatalf("ParseBytes(FormatBytes(%d)) = %d, %v", n, back, err)
+		}
+	})
+}

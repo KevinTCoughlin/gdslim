@@ -2,6 +2,7 @@ package serve
 
 import (
 	"archive/zip"
+	"compress/flate"
 	"errors"
 	"fmt"
 	"io"
@@ -80,6 +81,9 @@ func extractZip(zr *zip.Reader, dst string, l Limits) error {
 	// the folders their names imply, which are made too. They count
 	// toward l.Files, or one entry named a/a/a/... would make thousands.
 	paths := map[string]bool{}
+	// kinds says, for each path in paths, case-folded, whether it is a
+	// folder.
+	kinds := map[string]bool{}
 	var declared uint64
 	for _, f := range zr.File {
 		name, err := entryName(f.Name)
@@ -96,6 +100,19 @@ func extractZip(zr *zip.Reader, dst string, l Limits) error {
 		}
 		mode := f.Mode()
 		dir := mode.IsDir() || strings.HasSuffix(f.Name, "/")
+		// A file whose path another entry's name makes a folder (a, and
+		// a/b) can't be extracted: refused here, as the archive's fault,
+		// not halfway through writing it. Case-folded, as seen is.
+		for p := name; p != "."; p = path.Dir(p) {
+			isDir, k := dir || p != name, strings.ToLower(p)
+			was, ok := kinds[k]
+			if ok && was != isDir {
+				return unsafeArchive("%q is both a file and a folder", p)
+			}
+			if kinds[k] = isDir; ok && p != name {
+				break // its folders are recorded already
+			}
+		}
 		switch {
 		case mode&fs.ModeSymlink != 0:
 			return unsafeArchive("%q is a symbolic link", f.Name)
@@ -171,7 +188,10 @@ func extractFile(root *os.Root, name string, f *zip.File, limit int64) (int64, e
 	switch {
 	case n > limit:
 		return n, unsafeArchive("%q holds more than it declares, past the size limit", f.Name)
-	case errors.Is(err, zip.ErrChecksum), errors.Is(err, zip.ErrFormat), errors.Is(err, zip.ErrAlgorithm):
+	case errors.Is(err, zip.ErrChecksum), errors.Is(err, zip.ErrFormat), errors.Is(err, zip.ErrAlgorithm),
+		// Reading the entry, never writing it: fewer bytes than it
+		// declares, or a deflate stream that isn't one.
+		errors.Is(err, io.ErrUnexpectedEOF), errors.As(err, new(flate.CorruptInputError)):
 		return n, unsafeArchive("%q: %v", f.Name, err)
 	case err != nil:
 		return n, err

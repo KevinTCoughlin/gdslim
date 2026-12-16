@@ -893,3 +893,31 @@ func TestKeyedEnv(t *testing.T) {
 		t.Errorf("KeyedEnv = %q, want %q", got, want)
 	}
 }
+
+// serve checks a job's profile (analyze.CheckProfile) and builds the
+// template from what EffectiveProfile makes of it: whatever passes the
+// check must mean, to EffectiveProfile, a profile that passes it too, so
+// the template never gets a class or option the check didn't see.
+func FuzzCheckedProfileStaysChecked(f *testing.F) {
+	good, err := analyze.NewBuildProfile([]string{"Node3D"}, map[string]bool{"disable_3d": true}).Marshal()
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(good)
+	f.Add([]byte(`{"type":"build_profile","disabled_classes":[],"disabled_build_options":{"module_gdscript_enabled":false}}`))
+	f.Add([]byte(`{"type":"build_profile","disabled_build_options":{"custom_modules":true},"DISABLED_BUILD_OPTIONS":null}`))
+	f.Add([]byte(`{"TYPE":"build_profile","type":"x","Disabled_Classes":["Node3D"]}`))
+	f.Add([]byte(`{"type":"build_profile","disabled_build_options":{"disable_3d":true},"disabled_build_options":{"custom_modules":true}}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if analyze.CheckProfile("4.8", data) != nil {
+			return
+		}
+		effective, err := EffectiveProfile(data, Preset{})
+		if err != nil {
+			t.Fatalf("checked, but EffectiveProfile refuses it: %v", err)
+		}
+		if err := analyze.CheckProfile("4.8", effective); err != nil {
+			t.Fatalf("checked, but what the template gets is not: %v\n%s", err, effective)
+		}
+	})
+}

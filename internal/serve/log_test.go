@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -108,4 +109,56 @@ func TestJobPageShowsTheEndOfALongLog(t *testing.T) {
 	if len(page) > 4<<20 || !strings.Contains(page, "the last line") {
 		t.Errorf("the page is %d bytes; has the last line: %v", len(page), strings.Contains(page, "the last line"))
 	}
+}
+
+// Whatever a job writes to its log, the event stream carries it whole, as
+// log events only: a line can't end its event or start another, and the
+// last id is the log's length.
+func FuzzSendLog(f *testing.F) {
+	f.Add([]byte("Analyzing\nTemplate: building\n"))
+	f.Add([]byte("progress 1%\rprogress 2%\r\nevent: end\ndata: done\n\nid: 9"))
+	f.Add([]byte("\xff\xfe\n\n\r"))
+	f.Fuzz(func(t *testing.T, log []byte) {
+		logPath := filepath.Join(t.TempDir(), logFile)
+		if err := os.WriteFile(logPath, log, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		offset, err := sendLog(&out, logPath, 0, true)
+		if err != nil || offset != int64(len(log)) {
+			t.Fatalf("offset %d, %v; want %d", offset, err, len(log))
+		}
+		var pieces []string
+		lastID := "0"
+		for ev := range strings.SplitSeq(strings.TrimSuffix(out.String(), "\n\n"), "\n\n") {
+			if ev == "" {
+				continue
+			}
+			lines := strings.Split(ev, "\n")
+			if lines[0] != "event: log" || !strings.HasPrefix(lines[1], "id: ") {
+				t.Fatalf("not a log event: %q", ev)
+			}
+			lastID = strings.TrimPrefix(lines[1], "id: ")
+			var data []string
+			for _, l := range lines[2:] {
+				d, ok := strings.CutPrefix(l, "data: ")
+				if !ok {
+					t.Fatalf("a line that isn't data in %q", ev)
+				}
+				data = append(data, d)
+			}
+			pieces = append(pieces, strings.Join(data, "\n"))
+		}
+		if len(log) > 0 && lastID != strconv.Itoa(len(log)) {
+			t.Errorf("last id %s, want %d", lastID, len(log))
+		}
+		got := strings.Join(pieces, "\n")
+		want := strings.ReplaceAll(string(log), "\r", "\n")
+		if strings.HasSuffix(string(log), "\n") {
+			want = want[:len(want)-1]
+		}
+		if got != want {
+			t.Errorf("sent %q, want %q", got, want)
+		}
+	})
 }

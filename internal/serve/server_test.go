@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 type testServer struct {
@@ -497,5 +498,119 @@ func TestEvents(t *testing.T) {
 	}
 	if len(resumed) != len(logs)-2 {
 		t.Errorf("resumed %d lines, want %d: %v", len(resumed), len(logs)-2, resumed)
+	}
+}
+
+// A form cut short or malformed is the client's fault: 400, not 500.
+func TestSubmitMalformedForm(t *testing.T) {
+	ts := newServer(t, nil)
+	ctype, full := form(t, map[string]string{"project": string(makeZip(t, project)), "preset": "safe"})
+	for name, body := range map[string]string{
+		"cut short":           full.String()[:full.Len()/2],
+		"no closing boundary": "--B\r\nContent-Disposition: form-data; name=\"preset\"\r\n\r\nsafe\r\n--C",
+		"bad part header":     "--B\r\nContent-Disposition form-data\r\n\r\nsafe\r\n--B--\r\n",
+	} {
+		ct := ctype
+		if name != "cut short" {
+			ct = "multipart/form-data; boundary=B"
+		}
+		req, _ := http.NewRequest("POST", ts.URL+"/jobs", strings.NewReader(body))
+		req.Header.Set("Content-Type", ct)
+		req.Header.Set("Origin", ts.URL)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		msg, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %s %s", name, resp.Status, msg)
+		}
+	}
+	if jobs := ts.m.List(); len(jobs) != 0 {
+		t.Errorf("malformed forms made jobs: %v", jobs)
+	}
+}
+
+// Whatever a client posts to /jobs, the answer is never 500: every
+// failure is its request's, and the server's folder is fine.
+func FuzzSubmit(f *testing.F) {
+	zipped := string(makeZip(f, project))
+	add := func(fields map[string]string) {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		_ = mw.SetBoundary("B")
+		for k, v := range fields {
+			if k == "project" {
+				w, _ := mw.CreateFormFile("project", "my-game.zip")
+				_, _ = w.Write([]byte(v))
+				continue
+			}
+			_ = mw.WriteField(k, v)
+		}
+		_ = mw.Close()
+		f.Add(body.Bytes())
+	}
+	add(map[string]string{"project": zipped})
+	add(map[string]string{"project": zipped, "preset": "safe", "godot": "4.8", "exclude": "addons/*"})
+	add(map[string]string{"project": zipped, "scenario": "wait 1"})
+	add(map[string]string{"preset": "safe"})
+	add(map[string]string{"project": string(makeZip(f, entry{name: "a", body: "x"}, entry{name: "a/b", body: "y"}))})
+	f.Add([]byte("--B\r\nContent-Disposition: form-data; name=\"preset\"\r\n\r\nsafe\r\n--C"))
+	f.Fuzz(func(t *testing.T, body []byte) {
+		m, err := Open(t.TempDir(), newFake())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		s := &Server{M: m, MaxUpload: 1 << 16, Limits: Limits{Files: 64, Bytes: 1 << 16, File: 1 << 14}, Log: log.New(io.Discard, "", 0)}
+		h := s.Handler()
+		req := httptest.NewRequest("POST", "/jobs", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=B")
+		req.Header.Set("Accept", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		switch rec.Code {
+		case http.StatusCreated, http.StatusOK:
+			if len(m.List()) != 1 {
+				t.Fatalf("%d, with %d jobs", rec.Code, len(m.List()))
+			}
+		case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+			if len(m.List()) != 0 {
+				t.Fatalf("%d, but a job was made", rec.Code)
+			}
+		default:
+			t.Fatalf("%d: %s", rec.Code, rec.Body)
+		}
+	})
+}
+
+// A job's name comes from the archive's file name, which the client
+// chooses: kept to a file name's length, since every job, and the list of
+// them on each page, holds it for good.
+func TestSubmitLongFileName(t *testing.T) {
+	ts := newServer(t, func(s *Server) { s.MaxUpload = 4 << 20 })
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	name := strings.Repeat("é", 1<<20) + ".zip"
+	w, _ := mw.CreateFormFile("project", name)
+	_, _ = w.Write(makeZip(t, project))
+	_ = mw.Close()
+	req, _ := http.NewRequest("POST", ts.URL+"/jobs", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Origin", ts.URL)
+	req.Header.Set("Accept", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("%s: %s", resp.Status, msg)
+	}
+	jobs := ts.m.List()
+	if len(jobs) != 1 || len(jobs[0].Name) > maxJobName || !utf8.ValidString(jobs[0].Name) || !strings.HasPrefix(jobs[0].Name, "éé") {
+		t.Errorf("job name of %d bytes", len(jobs[0].Name))
 	}
 }

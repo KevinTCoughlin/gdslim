@@ -289,3 +289,76 @@ func TestExtractZipCountsImpliedFolders(t *testing.T) {
 		t.Error("50 files in 3 folders, with at most 52 entries: extracted")
 	}
 }
+
+// rawZip writes one entry as given, its sizes and checksum included, so
+// they can disagree with its data.
+func rawZip(t testing.TB, name string, method uint16, data []byte, crc uint32, size uint64) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.CreateRaw(&zip.FileHeader{Name: name, Method: method, CRC32: crc, CompressedSize64: uint64(len(data)), UncompressedSize64: size})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// An archive that can't be extracted is the submitter's fault, so it is
+// refused (400), not an I/O error (500), whatever is wrong with it.
+func TestExtractZipRefusesWhatCannotBeExtracted(t *testing.T) {
+	body := []byte("hello")
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"fewer bytes than declared", rawZip(t, "a", zip.Store, body, crc32.ChecksumIEEE(body), 50)},
+		{"more bytes than declared", rawZip(t, "a", zip.Store, body, crc32.ChecksumIEEE(body), 2)},
+		{"bad checksum", rawZip(t, "a", zip.Store, body, 1, 5)},
+		{"not deflate", rawZip(t, "a", zip.Deflate, []byte{0xff, 0xff, 0xff}, 0, 5)},
+		{"a file, then a file in it", makeZip(t, entry{name: "a", body: "x"}, entry{name: "a/b", body: "y"})},
+		{"a file in a folder, then the folder as a file", makeZip(t, entry{name: "a/b", body: "y"}, entry{name: "a", body: "x"})},
+		{"a file, then a file in a folder of it", makeZip(t, entry{name: "a/b", body: "x"}, entry{name: "a/b/c/d", body: "y"})},
+		{"a folder, then a file of its name", makeZip(t, entry{name: "a/"}, entry{name: "A", body: "x"})},
+	} {
+		src := filepath.Join(t.TempDir(), "upload.zip")
+		if err := os.WriteFile(src, tc.data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := ExtractZip(src, filepath.Join(t.TempDir(), "out"), testLimits); !errors.Is(err, errUnsafe) {
+			t.Errorf("%s: %v, want refused", tc.name, err)
+		}
+	}
+	// A folder named both by an entry and by the names in it is fine.
+	data := makeZip(t, entry{name: "a/"}, entry{name: "a/b", body: "x"}, entry{name: "a/c/d", body: "y"}, entry{name: "a/c/"})
+	if err := extractBytes(t, data, filepath.Join(t.TempDir(), "out"), testLimits); err != nil {
+		t.Errorf("folders named twice: %v", err)
+	}
+}
+
+// Whatever the bytes uploaded, extracting them into a new folder fails
+// only by refusing them: the folder is writable, so any other error is
+// one the submitter caused but the server would answer 500 for.
+func FuzzExtractZipRefusals(f *testing.F) {
+	body := []byte("hello")
+	f.Add(makeZip(f, entry{name: "g/project.godot", body: "x"}))
+	f.Add(makeZip(f, entry{name: "a", body: "x"}, entry{name: "a/b", body: "y"}))
+	f.Add(rawZip(f, "a", zip.Store, body, crc32.ChecksumIEEE(body), 50))
+	f.Add(rawZip(f, "a", zip.Deflate, []byte{0xff, 0xff, 0xff}, 0, 5))
+	f.Add([]byte("PK\x05\x06" + strings.Repeat("\x00", 18)))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		src := filepath.Join(t.TempDir(), "upload.zip")
+		if err := os.WriteFile(src, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := ExtractZip(src, filepath.Join(t.TempDir(), "out"), Limits{Files: 64, Bytes: 1 << 16, File: 1 << 14})
+		if err != nil && !errors.Is(err, errUnsafe) {
+			t.Fatalf("an error not refusing the archive: %v", err)
+		}
+	})
+}
