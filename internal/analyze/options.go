@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 
 	"github.com/kevintcoughlin/gdslim/internal/godotdata"
@@ -61,12 +62,26 @@ const (
 //
 // The fallback text server comes in when the advanced one goes. Only options
 // that differ from their defaults are returned. settings are project.godot's
-// values (ConfigValues); a setting it leaves out has its default.
+// values (ConfigValues); a setting it leaves out has its default. buildDeps
+// are from BuildDependencies.
 //
 // The editor reads settings with its own platform's overrides: on macOS
 // rendering/rendering_device/driver reads driver.macos if the project sets
 // it. This reads each name as written, so the answer is the same everywhere.
-func (b BuildOptions) Disabled(kept map[string]bool, settings map[string]string, buildDeps map[string]bool) map[string]bool {
+func (b BuildOptions) Disabled(kept map[string]bool, settings map[string]string, buildDeps map[string]string) map[string]bool {
+	off := b.off(kept, settings, buildDeps)
+	values := map[string]bool{}
+	for _, o := range b.Options {
+		if off[o.ID] != o.DisabledByDefault {
+			values[o.ID] = o.DisableValue == off[o.ID]
+		}
+	}
+	return values
+}
+
+// off says, for each option, whether the build goes without its feature, by
+// Disabled's rules.
+func (b BuildOptions) off(kept map[string]bool, settings map[string]string, buildDeps map[string]string) map[string]bool {
 	off := map[string]bool{}
 	for _, o := range b.Options {
 		off[o.ID] = o.DisabledByDefault
@@ -77,37 +92,41 @@ func (b BuildOptions) Disabled(kept map[string]bool, settings map[string]string,
 			continue
 		}
 		if slices.ContainsFunc(o.Classes, func(c string) bool { return kept[c] }) ||
-			b.settingWants(o, settings) || buildDeps[o.ID] {
+			len(b.wantingSettings(o, settings)) > 0 || buildDeps[o.ID] != "" {
 			continue
 		}
-		if len(o.Classes) > 0 || len(o.Settings) > 0 || o.ExplicitUse {
+		if o.decided() {
 			off[o.ID] = true
 		}
 	}
 	if off[textServerAdvanced] {
 		off[textServerFallback] = false
 	}
-
-	values := map[string]bool{}
-	for _, o := range b.Options {
-		if off[o.ID] != o.DisabledByDefault {
-			values[o.ID] = o.DisableValue == off[o.ID]
-		}
-	}
-	return values
+	return off
 }
 
-func (b BuildOptions) settingWants(o BuildOption, settings map[string]string) bool {
-	for name, wants := range o.Settings {
-		have := b.SettingDefaults[name]
-		if text, ok := settings[name]; ok {
-			have = settingValue(text)
+// decided reports whether a rule of o's own decides it: it has classes or
+// settings to check, or is explicit-use. An option without one keeps its
+// default, unless the options it requires are all off.
+func (o BuildOption) decided() bool {
+	return len(o.Classes) > 0 || len(o.Settings) > 0 || o.ExplicitUse
+}
+
+// wantingSettings returns the settings that ask for o's feature, sorted by
+// name, each with its value; Default marks a value project.godot leaves out.
+func (b BuildOptions) wantingSettings(o BuildOption, settings map[string]string) []Keeper {
+	var found []Keeper
+	for _, name := range slices.Sorted(maps.Keys(o.Settings)) {
+		text, set := settings[name]
+		value := b.SettingDefaults[name]
+		if set {
+			value = settingValue(text)
 		}
-		if slices.Contains(wants, have) {
-			return true
+		if slices.Contains(o.Settings[name], value) {
+			found = append(found, Keeper{Setting: name, Value: value, Default: !set})
 		}
 	}
-	return false
+	return found
 }
 
 func loadBuildOptions(version string) (BuildOptions, error) {
@@ -123,12 +142,13 @@ func loadBuildOptions(version string) (BuildOptions, error) {
 }
 
 // BuildDependencies returns the build options the project's imported files
-// ask for, as Godot's importers' get_build_dependencies do. In Godot 4.8 only
-// fonts do: one imported as a multichannel signed distance field needs
+// ask for, as Godot's importers' get_build_dependencies do, each with the
+// first .import file in path order that asks. In Godot 4.8 only fonts do: one
+// imported as a multichannel signed distance field needs
 // module_msdfgen_enabled. It reads the .import files the editor would (see
 // walkProject), skipping excluded sources.
-func BuildDependencies(project fs.FS, excluded Excludes) (map[string]bool, error) {
-	deps := map[string]bool{}
+func BuildDependencies(project fs.FS, excluded Excludes) (map[string]string, error) {
+	deps := map[string]string{}
 	err := walkProject(project, projectDataDir(project), excluded, func(p string) error {
 		if suffix(p) != ".import" {
 			return nil
@@ -140,7 +160,9 @@ func BuildDependencies(project fs.FS, excluded Excludes) (map[string]bool, error
 		v := ConfigValues(text)
 		if settingValue(v["remap/importer"]) == "font_data_dynamic" &&
 			settingValue(v["params/multichannel_signed_distance_field"]) == true {
-			deps["module_msdfgen_enabled"] = true
+			if deps["module_msdfgen_enabled"] == "" {
+				deps["module_msdfgen_enabled"] = p
+			}
 		}
 		return nil
 	})
