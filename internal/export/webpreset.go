@@ -55,8 +55,16 @@ func (p WebPreset) Stock() bool { return p.Index < 0 }
 // or else the first. Like the editor, it reads preset.0, preset.1, ... up to
 // the first missing index. ok is false when there is none (an error if a
 // name was asked for).
+//
+// A file Godot cannot parse is an error: the editor then loads none of its
+// presets, so no export with any of them, or with one gdslim adds, would
+// run.
 func ProjectWebPreset(cfg []byte, name string) (p WebPreset, ok bool, err error) {
-	values := analyze.ConfigValues(cfg)
+	values, err := analyze.ParseConfig(cfg)
+	if err != nil {
+		return WebPreset{}, false, fmt.Errorf("export_presets.cfg does not parse at %w, so the Godot editor loads none of its export presets: "+
+			"fix it, or pass -export-preset none to export with gdslim's stock preset", err)
+	}
 	runnable, _ := analyze.ConfigString(values["runnable_presets/Web"])
 	var web []WebPreset
 	var legacy = -1

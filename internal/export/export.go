@@ -170,7 +170,12 @@ func (e Editor) run(ctx context.Context, args ...string) error {
 
 // Version returns the editor's --version output.
 func (e Editor) Version(ctx context.Context) (string, error) {
-	out, err := proc.Command(ctx, e.Path, "--headless", "--version").Output()
+	probe, cancel, timedOut := proc.Probe(ctx)
+	defer cancel()
+	out, err := proc.Command(probe, e.Path, "--headless", "--version").Output()
+	if timedOut() {
+		return "", fmt.Errorf("the Godot editor %s did not answer --version in %v: pass -editor or set GODOT to a Godot editor", e.Path, proc.ProbeTimeout)
+	}
 	if err != nil {
 		return "", fmt.Errorf("cannot run the Godot editor %s (%v): pass -editor or set GODOT", e.Path, err)
 	}

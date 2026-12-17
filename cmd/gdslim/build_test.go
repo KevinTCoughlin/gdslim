@@ -11,8 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/kevintcoughlin/gdslim/internal/analyze"
 	"github.com/kevintcoughlin/gdslim/internal/export"
+	"github.com/kevintcoughlin/gdslim/internal/proc"
 	"github.com/kevintcoughlin/gdslim/internal/template"
 )
 
@@ -598,5 +601,129 @@ func TestBuildGodotOverride(t *testing.T) {
 				t.Errorf("exit %d, want %d; stderr %q, want %q", code, tt.code, stderr.String(), tt.want)
 			}
 		})
+	}
+}
+
+// TestBuildRefusesAPresetsFileGodotCannotParse: the editor loads no preset
+// from an export_presets.cfg it cannot parse, such as one with a merge
+// conflict, so the build is refused before the template is compiled; with
+// -export-preset none, the copy exports with gdslim's presets alone.
+func TestBuildRefusesAPresetsFileGodotCannotParse(t *testing.T) {
+	files := maps.Clone(smallProject)
+	files["export_presets.cfg"] = webPresetCfg + "\n<<<<<<< HEAD\nx=1\n=======\nx=2\n>>>>>>> other\n"
+	dir := writeProject(t, files)
+	out := filepath.Join(t.TempDir(), "web")
+	var stderr bytes.Buffer
+	if code := run(append(append([]string{"build"}, fakeTools(t, "4.8.stable.official")...), "-o", out, dir), &bytes.Buffer{}, &stderr); code != 1 ||
+		!strings.Contains(stderr.String(), "does not parse at line") || !strings.Contains(stderr.String(), "-export-preset none") {
+		t.Errorf("exit %d: %s", code, stderr.String())
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Error("refused, but only after starting the build")
+	}
+	stderr.Reset()
+	if code := run(append(append([]string{"build"}, fakeTools(t, "4.8.stable.official")...), "-export-preset", "none", "-o", out, dir), &bytes.Buffer{}, &stderr); code != 0 {
+		t.Fatalf("-export-preset none: exit %d: %s", code, stderr.String())
+	}
+	cfg, _ := os.ReadFile(filepath.Join(out, "project", "export_presets.cfg"))
+	if _, err := analyze.ParseConfig(cfg); err != nil {
+		t.Errorf("the copy's presets don't parse: %v\n%s", err, cfg)
+	}
+	for _, name := range []string{"gdslim official", "gdslim baseline", "gdslim slim"} {
+		if _, ok, err := export.ProjectWebPreset(cfg, name); !ok || err != nil {
+			t.Errorf("%s: %v, %v", name, ok, err)
+		}
+	}
+}
+
+// TestBuildClearsTheBaselineExport: files an earlier build exported into
+// baseline/, such as a service worker the preset no longer asks for, are
+// not counted in this build's sizes.
+func TestBuildClearsTheBaselineExport(t *testing.T) {
+	dir := writeProject(t, smallProject)
+	out := filepath.Join(t.TempDir(), "web")
+	args := append(append([]string{"build"}, fakeTools(t, "4.8.stable.official")...), "-o", out, dir)
+	if code := run(args, &bytes.Buffer{}, &bytes.Buffer{}); code != 0 {
+		t.Fatal("first build failed")
+	}
+	for _, d := range []string{"official", "baseline", "slim"} {
+		if err := os.WriteFile(filepath.Join(out, d, "index.service.worker.js"), []byte("stale"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run(args, &stdout, &stderr); code != 0 {
+		t.Fatalf("second build: %s", stderr.String())
+	}
+	var r buildReport
+	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]export.Sizes{"official": r.Official.Sizes, "baseline": r.Baseline.Sizes, "slim": r.Slim.Sizes} {
+		if len(s.Files) != 3 {
+			t.Errorf("%s: %+v", name, s.Files)
+		}
+	}
+}
+
+// TestBuildRefusesAnOutputFolderOverTheProject: build replaces folders in
+// its output folder, so an output folder that is the project, or that
+// holds it in one of those folders, would remove the project.
+func TestBuildRefusesAnOutputFolderOverTheProject(t *testing.T) {
+	parent := t.TempDir()
+	for _, tc := range []struct{ name, project, out, want string }{
+		{"the project itself", "game", "game", "is the project folder"},
+		{"a project named project", "project", ".", "which build replaces"},
+		{"a project named slim", "slim", ".", "which build replaces"},
+		{"a project inside baseline", "baseline/game", ".", "which build replaces"},
+	} {
+		project := filepath.Join(parent, tc.name, tc.project)
+		for name, text := range smallProject {
+			p := filepath.Join(project, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out := filepath.Join(parent, tc.name, tc.out)
+		var stderr bytes.Buffer
+		if code := run(append(append([]string{"build"}, fakeTools(t, "4.8.stable.official")...), "-o", out, project), &bytes.Buffer{}, &stderr); code != 1 ||
+			!strings.Contains(stderr.String(), tc.want) {
+			t.Errorf("%s: exit %d: %s", tc.name, code, stderr.String())
+		}
+		if _, err := os.Stat(filepath.Join(project, "project.godot")); err != nil {
+			t.Errorf("%s: the project is gone: %v", tc.name, err)
+		}
+	}
+}
+
+// TestBuildGivesUpOnAToolThatHangs: a tool that never answers --version,
+// such as a wrong -editor, fails the build with a clear error, instead of
+// holding it until -timeout.
+func TestBuildGivesUpOnAToolThatHangs(t *testing.T) {
+	defer func(d time.Duration) { proc.ProbeTimeout = d }(proc.ProbeTimeout)
+	proc.ProbeTimeout = time.Second
+	dir := writeProject(t, smallProject)
+	for _, tc := range []struct{ tool, want string }{
+		{"godot", "did not answer --version"},
+		{"emsdk/bin/emcc", "emcc --version did not finish"},
+		{"emsdk/bin/scons", "scons --version did not finish"},
+	} {
+		tools := fakeTools(t, "4.8.stable.official")
+		root := filepath.Dir(tools[1]) // -editor's folder
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(tc.tool)), []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		var stderr bytes.Buffer
+		code := run(append(append([]string{"build"}, tools...), "-o", filepath.Join(t.TempDir(), "web"), dir), &bytes.Buffer{}, &stderr)
+		if code != 1 || !strings.Contains(stderr.String(), tc.want) {
+			t.Errorf("%s: exit %d: %s", tc.tool, code, stderr.String())
+		}
+		if d := time.Since(start); d > 30*time.Second {
+			t.Errorf("%s: took %v", tc.tool, d)
+		}
 	}
 }

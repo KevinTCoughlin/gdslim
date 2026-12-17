@@ -324,6 +324,9 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	if out, err = filepath.Abs(out); err != nil {
 		return buildReport{}, err
 	}
+	if err := checkOutput(project, out); err != nil {
+		return buildReport{}, err
+	}
 	logs := filepath.Join(out, "logs")
 	if err := os.MkdirAll(logs, 0o755); err != nil {
 		return buildReport{}, err
@@ -387,7 +390,7 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	// It is imported before anything else: the analysis reads what the
 	// import writes, as gdslim analyze does on its own copy.
 	work := filepath.Join(out, "project")
-	for _, d := range []string{work, filepath.Join(out, "official"), filepath.Join(out, "slim")} {
+	for _, d := range []string{work, filepath.Join(out, "official"), filepath.Join(out, "baseline"), filepath.Join(out, "slim")} {
 		if err := os.RemoveAll(d); err != nil {
 			return buildReport{}, err
 		}
@@ -429,6 +432,13 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return buildReport{}, err
 	}
+	if _, err := analyze.ParseConfig(cfg); err != nil {
+		// Only with -export-preset none: the project's preset is refused
+		// above. The editor would load none of the presets added to a file
+		// it cannot parse, so the copy gets gdslim's alone.
+		_, _ = fmt.Fprintf(b.stderr, "Note: export_presets.cfg does not parse at %v, so the editor loads none of its presets; the copy exports with gdslim's alone\n", err)
+		cfg = nil
+	}
 	const officialName, baselineName, slimName = "gdslim official", "gdslim baseline", "gdslim slim"
 	cfg = export.AddPresets(cfg,
 		export.Preset{Name: officialName, Base: webPreset, ExcludeFilter: report.ExportPreset.ExcludeFilter, Template: official, Debug: variant.Debug},
@@ -463,6 +473,44 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	}
 	_, _ = fmt.Fprintf(b.stderr, "Wrote %s\n", filepath.Join(out, buildFile))
 	return report, nil
+}
+
+// outputFolders are the folders gdslim build replaces or writes into in
+// its output folder.
+var outputFolders = []string{"project", "official", "baseline", "slim", "logs"}
+
+// checkOutput refuses an output folder that would remove or overwrite the
+// project: the project folder itself, or a folder holding the project in
+// one of the folders build replaces, such as -o .. for a project folder
+// named project or slim.
+func checkOutput(project, out string) error {
+	abs, err := filepath.Abs(project)
+	if err != nil {
+		return err
+	}
+	real := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return p
+	}
+	abs, outReal := real(abs), real(out)
+	within := func(p, dir string) bool {
+		rel, err := filepath.Rel(dir, p)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	if abs == outReal || abs == out {
+		return fmt.Errorf("-o %s is the project folder: build replaces folders in its output folder (%s), so pass another, such as %s",
+			out, strings.Join(outputFolders, ", "), filepath.Join(out, "gdslim-web"))
+	}
+	for _, d := range outputFolders {
+		for _, o := range []string{out, outReal} {
+			if within(abs, filepath.Join(o, d)) {
+				return fmt.Errorf("-o %s holds the project in %s, which build replaces: pass another output folder", out, filepath.Join(out, d))
+			}
+		}
+	}
+	return nil
 }
 
 // templates builds the profile's template and the baseline, or takes them

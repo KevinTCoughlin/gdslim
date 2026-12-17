@@ -159,7 +159,10 @@ templates are the official and the slim one. With more than one Web preset,
 it takes the one the editor runs, or the first; `-export-preset <name>`
 picks another, and `-export-preset none` takes gdslim's stock preset (the
 editor's defaults, every file), as does a project without a Web preset.
-`build.json` says which.
+`build.json` says which. An `export_presets.cfg` the editor cannot parse, such
+as one with a merge conflict, makes it load none of its presets, so build
+refuses it up front, saying where it stops; with `-export-preset none`, the
+copy exports with gdslim's presets alone.
 
 The template variant follows the preset too. With thread support on
 (`variant/thread_support`), all three templates are the threaded ones

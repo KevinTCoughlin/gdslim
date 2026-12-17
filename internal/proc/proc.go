@@ -13,6 +13,19 @@ import (
 // polite signal before they are killed.
 var Grace = 10 * time.Second
 
+// ProbeTimeout is how long a tool has to answer a quick question, such as
+// --version, before gdslim gives up on it: a wrong or broken tool must not
+// hang a build until its overall timeout.
+var ProbeTimeout = 2 * time.Minute
+
+// Probe returns a context for a quick question to a tool: ctx, bounded by
+// ProbeTimeout. timedOut reports, after the tool has run, whether it was
+// stopped for taking too long.
+func Probe(ctx context.Context) (probe context.Context, cancel context.CancelFunc, timedOut func() bool) {
+	probe, cancel = context.WithTimeout(ctx, ProbeTimeout)
+	return probe, cancel, func() bool { return ctx.Err() == nil && probe.Err() != nil }
+}
+
 // Command is exec.CommandContext, except that when ctx is done, every
 // process the command started is stopped with it. exec.CommandContext stops
 // only the command itself, so the compilers SCons started would go on
