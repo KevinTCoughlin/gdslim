@@ -282,9 +282,12 @@ func FuzzAddPresetsValues(f *testing.F) {
 	f.Add("a\"b", "x\"\n[preset.9]\nplatform=\"Web\"\n", `C:\t\s.zip"`, true)
 	f.Add("\\", "\\\"", "\\u0041;x", false)
 	f.Add("é中😀", "\r\n=;[]{}", "\x01\x7f", true)
+	f.Add("0", "0000000\xc4", "\xab0", true) // valid only together
 	f.Fuzz(func(t *testing.T, name, exclude, template string, debug bool) {
-		if strings.ContainsRune(name+exclude+template, 0) || !utf8.ValidString(name+exclude+template) {
-			return // never given: ParseExcludes refuses NUL, paths have none
+		for _, v := range []string{name, exclude, template} {
+			if strings.ContainsRune(v, 0) || !utf8.ValidString(v) {
+				return // never given: ParseExcludes refuses both
+			}
 		}
 		base, _, _ := ProjectWebPreset([]byte(presetsCfg), "")
 		out := AddPresets([]byte(presetsCfg), Preset{Name: name, Base: base, ExcludeFilter: exclude, Template: template, Debug: debug})

@@ -59,6 +59,9 @@ func TestParseExcludes(t *testing.T) {
 	if _, err := ParseExcludes("tests/\x00*"); err == nil || !strings.Contains(err.Error(), "NUL") {
 		t.Errorf("ParseExcludes with a NUL = %v", err)
 	}
+	if _, err := ParseExcludes("tests/\xc4*"); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Errorf("ParseExcludes with invalid UTF-8 = %v", err)
+	}
 	// A filter in a project's preset is the editor's to judge: taken as is.
 	if got := SplitFilter("tests/.*"); !slices.Equal(got, Excludes{"tests/.*"}) {
 		t.Errorf("SplitFilter = %q", got)

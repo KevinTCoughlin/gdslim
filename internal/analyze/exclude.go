@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Excludes are the files an export leaves out, in the editor's own syntax:
@@ -39,6 +40,11 @@ func ParseExcludes(filters ...string) (Excludes, error) {
 				// Neither a command line nor a Godot config string can
 				// carry one: the editor would read no preset at all.
 				return nil, fmt.Errorf("%q has a NUL character", p)
+			}
+			if !utf8.ValidString(p) {
+				// The editor would read U+FFFD where the analysis reads
+				// the bytes: they would leave out different files.
+				return nil, fmt.Errorf("%q is not UTF-8", p)
 			}
 			if strings.HasPrefix(p, "^") || strings.HasPrefix(p, ".*") || strings.Contains(p, "/.*") {
 				return nil, fmt.Errorf("%q looks like a regular expression: patterns are the editor's export filter globs, where * matches any text, slashes included ('tests/*', '*.md'), not 'tests/.*'", p)
