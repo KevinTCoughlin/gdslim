@@ -89,14 +89,25 @@ func (t Toolchain) Versions(ctx context.Context) (godot, emscripten string, err 
 			return "", "", fmt.Errorf("%s has no emsdk_env.sh, so is not an emsdk folder", t.Emsdk)
 		}
 	}
-	out, err := t.command(ctx, "emcc", "--version").Output()
+	probe, cancel, timedOut := proc.Probe(ctx)
+	defer cancel()
+	out, err := t.command(probe, "emcc", "--version").Output()
+	if timedOut() {
+		return "", "", fmt.Errorf("emcc --version did not finish in %v: check the Emscripten install (-emsdk, EMSDK or PATH)", proc.ProbeTimeout)
+	}
 	if err != nil {
 		return "", "", fmt.Errorf("cannot run emcc (%v): pass -emsdk or set EMSDK to an emsdk folder with Emscripten installed and activated, or put emcc on PATH", err)
 	}
 	if emscripten, err = EmscriptenVersion(out); err != nil {
 		return "", "", err
 	}
-	if err := t.command(ctx, t.scons(), "--version").Run(); err != nil {
+	probe, cancel, timedOut = proc.Probe(ctx)
+	defer cancel()
+	err = t.command(probe, t.scons(), "--version").Run()
+	if timedOut() {
+		return "", "", fmt.Errorf("%s --version did not finish in %v: check the SCons install, or pass -scons", t.scons(), proc.ProbeTimeout)
+	}
+	if err != nil {
 		return "", "", fmt.Errorf("cannot run %s (%v): install SCons (pip install scons) or pass -scons", t.scons(), err)
 	}
 	return godot, emscripten, nil

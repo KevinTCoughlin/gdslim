@@ -2,9 +2,11 @@ package export
 
 import (
 	"bytes"
+	"errors"
 	"maps"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/kevintcoughlin/gdslim/internal/analyze"
 )
@@ -260,6 +262,75 @@ func TestStockPresetIsTheEditorsDefault(t *testing.T) {
 	}
 }
 
+// The editor loads no preset at all from an export_presets.cfg it cannot
+// parse, such as one with a merge conflict, so exporting with the project's
+// preset, or one gdslim adds, would fail only after the template build.
+func TestProjectWebPresetRefusesAFileGodotCannotParse(t *testing.T) {
+	cfg := presetsCfg + "\n<<<<<<< HEAD\nx=1\n=======\nx=2\n>>>>>>> other\n"
+	for _, name := range []string{"", "Web"} {
+		if _, ok, err := ProjectWebPreset([]byte(cfg), name); ok || err == nil || !strings.Contains(err.Error(), "-export-preset none") {
+			t.Errorf("%q: %v, %v", name, ok, err)
+		}
+	}
+}
+
+// AddPresets writes any name, exclude filter and template path so that the
+// editor reads each back exactly, and adds nothing else: no value can end a
+// string early and start a key or a section of its own.
+func FuzzAddPresetsValues(f *testing.F) {
+	f.Add("gdslim slim", "tests/*, *.md", "/t/slim.zip", false)
+	f.Add("a\"b", "x\"\n[preset.9]\nplatform=\"Web\"\n", `C:\t\s.zip"`, true)
+	f.Add("\\", "\\\"", "\\u0041;x", false)
+	f.Add("é中😀", "\r\n=;[]{}", "\x01\x7f", true)
+	f.Fuzz(func(t *testing.T, name, exclude, template string, debug bool) {
+		if strings.ContainsRune(name+exclude+template, 0) || !utf8.ValidString(name+exclude+template) {
+			return // never given: ParseExcludes refuses NUL, paths have none
+		}
+		base, _, _ := ProjectWebPreset([]byte(presetsCfg), "")
+		out := AddPresets([]byte(presetsCfg), Preset{Name: name, Base: base, ExcludeFilter: exclude, Template: template, Debug: debug})
+		values, err := analyze.ParseConfig(out)
+		if err != nil {
+			t.Fatalf("%v in\n%s", err, out)
+		}
+		before := analyze.ConfigValues([]byte(presetsCfg))
+		for k, v := range before {
+			if values[k] != v {
+				t.Fatalf("%s changed: %q, was %q", k, values[k], v)
+			}
+		}
+		var added []string
+		for k := range values {
+			if _, ok := before[k]; !ok && !strings.HasPrefix(k, "preset.3/") && !strings.HasPrefix(k, "preset.3.options/") {
+				added = append(added, k)
+			}
+		}
+		if len(added) > 0 {
+			t.Fatalf("added outside preset.3: %q\n%s", added, out)
+		}
+		got := WebPreset{Index: 3, Settings: sectionValuesOf(values, "preset.3"), Options: sectionValuesOf(values, "preset.3.options")}
+		which := "custom_template/release"
+		if debug {
+			which = "custom_template/debug"
+		}
+		if n, _ := analyze.ConfigString(got.Settings["name"]); n != name || got.Setting("exclude_filter") != exclude || got.Option(which) != template {
+			t.Fatalf("read back %q, %q, %q from\n%s", got.Settings["name"], got.Settings["exclude_filter"], got.Options[which], out)
+		}
+		if !debug {
+			checkCarried(t, base, got, name)
+		}
+	})
+}
+
+func sectionValuesOf(values map[string]string, section string) map[string]string {
+	out := map[string]string{}
+	for k, v := range values {
+		if key, ok := strings.CutPrefix(k, section+"/"); ok {
+			out[key] = v
+		}
+	}
+	return out
+}
+
 func FuzzWebPreset(f *testing.F) {
 	f.Add([]byte(presetsCfg), "")
 	f.Add([]byte(presetsCfg), "Web (staging)")
@@ -268,8 +339,12 @@ func FuzzWebPreset(f *testing.F) {
 	f.Add([]byte("[preset.0]\n"), "")
 	f.Fuzz(func(t *testing.T, cfg []byte, name string) {
 		base, ok, err := ProjectWebPreset(cfg, name)
+		_, parseErr := analyze.ParseConfig(cfg)
+		if (parseErr != nil) != (err != nil && errors.As(err, new(*analyze.ConfigError))) {
+			t.Fatalf("ParseConfig: %v, ProjectWebPreset: %v", parseErr, err)
+		}
 		if err != nil || !ok {
-			if name == "" && err != nil {
+			if name == "" && err != nil && parseErr == nil {
 				t.Fatalf("no name asked for, but %v", err)
 			}
 			base = WebPreset{}

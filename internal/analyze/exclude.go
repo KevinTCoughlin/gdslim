@@ -35,6 +35,11 @@ func ParseExcludes(filters ...string) (Excludes, error) {
 	var out Excludes
 	for _, f := range filters {
 		for _, p := range SplitFilter(f) {
+			if strings.ContainsRune(p, 0) {
+				// Neither a command line nor a Godot config string can
+				// carry one: the editor would read no preset at all.
+				return nil, fmt.Errorf("%q has a NUL character", p)
+			}
 			if strings.HasPrefix(p, "^") || strings.HasPrefix(p, ".*") || strings.Contains(p, "/.*") {
 				return nil, fmt.Errorf("%q looks like a regular expression: patterns are the editor's export filter globs, where * matches any text, slashes included ('tests/*', '*.md'), not 'tests/.*'", p)
 			}

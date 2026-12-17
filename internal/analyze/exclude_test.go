@@ -54,6 +54,11 @@ func TestParseExcludes(t *testing.T) {
 			t.Errorf("ParseExcludes(%q) = %v, want a regular expression refused", p, err)
 		}
 	}
+	// gdslim serve's form can send a NUL, which no command line carries
+	// and which ends a Godot config string: refused, as a 400.
+	if _, err := ParseExcludes("tests/\x00*"); err == nil || !strings.Contains(err.Error(), "NUL") {
+		t.Errorf("ParseExcludes with a NUL = %v", err)
+	}
 	// A filter in a project's preset is the editor's to judge: taken as is.
 	if got := SplitFilter("tests/.*"); !slices.Equal(got, Excludes{"tests/.*"}) {
 		t.Errorf("SplitFilter = %q", got)
