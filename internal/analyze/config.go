@@ -1,8 +1,10 @@
 package analyze
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ConfigValues reads a file in Godot's config format (project.godot, *.import)
@@ -23,6 +25,16 @@ import (
 // file Godot rejects it can read further than Godot. Names with non-ASCII
 // characters keep their UTF-8, where Godot 4.8 reads key bytes as Latin-1.
 func ConfigValues(text []byte) map[string]string {
+	values, _ := ParseConfig(text)
+	return values
+}
+
+// ParseConfig is ConfigValues that also says where reading stopped: a
+// *ConfigError if Godot's parser would fail there, nil if it reads the whole
+// file. Where Godot fails, ConfigFile.load fails as a whole: the editor
+// loads no export preset at all from an export_presets.cfg it cannot parse,
+// though project settings keep what came before.
+func ParseConfig(text []byte) (map[string]string, error) {
 	s := decodeLossy(text)
 	values := map[string]string{}
 	section := ""
@@ -34,16 +46,19 @@ func ConfigValues(text []byte) map[string]string {
 		case c == '[' && key.Len() == 0:
 			end := tagEnd(s, i+1)
 			if end < 0 {
-				return values
+				return values, configError(s, i, "a section tag with no ']'")
 			}
-			if name := s[i+1 : end-1]; name != "" {
-				section = name
+			// As ConfigFile reads a tag: trimmed, with \] for ], and an
+			// empty one leaves the section as it was.
+			name := strings.TrimFunc(s[i+1:end-1], func(r rune) bool { return r <= ' ' })
+			if name != "" {
+				section = strings.ReplaceAll(name, `\]`, "]")
 			}
 			i = end
 		case c == '"':
 			k, end, ok := unquote(s, i)
 			if !ok {
-				return values
+				return values, configError(s, i, "a key with an unterminated string")
 			}
 			key.Reset()
 			key.WriteString(k)
@@ -52,7 +67,7 @@ func ConfigValues(text []byte) map[string]string {
 			start := skipSpace(s, i+1)
 			end := valueEnd(s, start)
 			if end < 0 {
-				return values
+				return values, configError(s, start, "a value Godot cannot read")
 			}
 			if name := key.String(); name != "" {
 				if section != "" {
@@ -73,7 +88,19 @@ func ConfigValues(text []byte) map[string]string {
 			i++
 		}
 	}
-	return values
+	return values, nil
+}
+
+// ConfigError is where ParseConfig stopped, as Godot's parser would.
+type ConfigError struct {
+	Line int // from 1
+	Why  string
+}
+
+func (e *ConfigError) Error() string { return fmt.Sprintf("line %d: %s", e.Line, e.Why) }
+
+func configError(s string, i int, why string) error {
+	return &ConfigError{Line: 1 + strings.Count(s[:min(i, len(s))], "\n"), Why: why}
 }
 
 // skipComment returns the index after the comment at s[i]: past its newline.
@@ -219,49 +246,112 @@ func unquote(s string, i int) (value string, end int, ok bool) {
 
 // unquoteAt is unquote that also appends, to at when it is not nil, the
 // index in s of the character each byte of value comes from.
+//
+// Godot reads a file's bytes as Latin-1 characters, adds each escape's code
+// point, and decodes the result as UTF-8 (VariantParser::get_token). So an
+// escape up to \u00ff adds that byte (\u00c3\u00a9 is "é", \u00e9 alone is
+// not UTF-8 and reads as U+FFFD), and any larger code point, a surrogate
+// pair included, reads as a space. A surrogate escape without its pair is an
+// error.
 func unquoteAt(s string, i int, at *[]int) (value string, end int, ok bool) {
-	var b strings.Builder
-	mark := func(from int) {
-		if at != nil {
-			for len(*at) < b.Len() {
-				*at = append(*at, from)
-			}
-		}
+	var b []byte
+	var from []int
+	put := func(c byte, src int) {
+		b = append(b, c)
+		from = append(from, src)
 	}
+	var lead uint64 // a UTF-16 lead surrogate escape, waiting for its trail
 	for i++; i < len(s); i++ {
 		c := s[i]
-		from := i
+		src := i
 		switch {
 		case c == 0:
 			return "", len(s), false
 		case c == '"':
-			return b.String(), i + 1, true
+			if lead != 0 {
+				return "", len(s), false
+			}
+			value, from = godotUTF8(b, from)
+			if at != nil {
+				*at = append(*at, from...)
+			}
+			return value, i + 1, true
 		case c == '\\' && i+1 < len(s):
 			i++
+			var r uint64
 			n := strings.IndexByte("btnfr", s[i])
 			switch {
 			case n >= 0:
-				b.WriteByte("\b\t\n\f\r"[n])
+				r = uint64("\b\t\n\f\r"[n])
 			case s[i] == 'u' || s[i] == 'U':
 				digits := 4
 				if s[i] == 'U' {
 					digits = 6
 				}
-				r, err := strconv.ParseUint(s[i+1:min(i+1+digits, len(s))], 16, 32)
-				if err != nil || i+digits >= len(s) {
+				if i+digits >= len(s) {
 					return "", len(s), false
 				}
-				b.WriteRune(rune(r))
+				var err error
+				if r, err = strconv.ParseUint(s[i+1:i+1+digits], 16, 32); err != nil {
+					return "", len(s), false
+				}
 				i += digits
 			default:
-				b.WriteByte(s[i])
+				r = uint64(s[i])
 			}
+			switch {
+			case r&^0x3ff == 0xd800:
+				if lead != 0 {
+					return "", len(s), false
+				}
+				lead = r
+				continue
+			case r&^0x3ff == 0xdc00:
+				if lead == 0 {
+					return "", len(s), false
+				}
+				r, lead = (lead-0xd800)<<10+(r-0xdc00)+0x10000, 0
+			case lead != 0:
+				return "", len(s), false
+			}
+			if r > 0xff {
+				r = ' '
+			}
+			put(byte(r), src)
 		default:
-			b.WriteByte(c)
+			if lead != 0 {
+				return "", len(s), false
+			}
+			put(c, src)
 		}
-		mark(from)
 	}
 	return "", len(s), false
+}
+
+// godotUTF8 decodes b as Godot decodes a string's bytes: each byte that
+// starts no valid UTF-8 sequence becomes U+FFFD. from, the source index of
+// each byte, is mapped along.
+func godotUTF8(b []byte, from []int) (string, []int) {
+	if utf8.Valid(b) {
+		return string(b), from
+	}
+	var out []byte
+	var at []int
+	for i := 0; i < len(b); {
+		r, n := utf8.DecodeRune(b[i:])
+		if r == utf8.RuneError && n <= 1 {
+			out = utf8.AppendRune(out, utf8.RuneError)
+			for range utf8.RuneLen(utf8.RuneError) {
+				at = append(at, from[i])
+			}
+			i++
+			continue
+		}
+		out = append(out, b[i:i+n]...)
+		at = append(at, from[i:i+n]...)
+		i += n
+	}
+	return string(out), at
 }
 
 func isDigit(c byte) bool  { return '0' <= c && c <= '9' }

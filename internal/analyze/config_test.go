@@ -1,9 +1,11 @@
 package analyze
 
 import (
+	"errors"
 	"maps"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // Each case's answer is what Godot 4.8's ConfigFile reads from the same text.
@@ -31,6 +33,12 @@ func TestConfigValues(t *testing.T) {
 		{"CRLF", "[a]\r\nb=true\r\n", map[string]string{"a/b": "true"}},
 		{"stops at an unterminated string", "[a]\nb=1\nc=\"x\nd=1\n", map[string]string{"a/b": "1"}},
 		{"stops at an unknown bare word", "[a]\nb=1\nc=hello\nd=2\n", map[string]string{"a/b": "1"}},
+		{"section tags are trimmed", "[ a b ]\nk=1\n[\tc\x01]\nk=2\n", map[string]string{"a b/k": "1", "c/k": "2"}},
+		{"\\] in a section tag is ]", "[a\\]b]\nk=1\n[c\\\\]d]\nk=2\n", map[string]string{"a]b/k": "1", `c\]d/k`: "2"}},
+		{"an empty tag keeps the section", "[s]\n[]\nk=1\n", map[string]string{"s/k": "1"}},
+		{"stops at a lone surrogate escape", "[a]\nb=1\nc=\"\\uD83D\"\nd=1\n", map[string]string{"a/b": "1"}},
+		{"stops at a lone trail surrogate", "[a]\nb=1\nc=\"\\uDE00x\"\nd=1\n", map[string]string{"a/b": "1"}},
+		{"stops at a lead surrogate before a character", "[a]\nb=1\nc=\"\\uD83Dx\"\nd=1\n", map[string]string{"a/b": "1"}},
 	} {
 		if got := ConfigValues([]byte(tc.text)); !maps.Equal(got, tc.want) {
 			t.Errorf("%s: ConfigValues = %q, want %q", tc.name, got, tc.want)
@@ -54,9 +62,48 @@ func TestSettingValue(t *testing.T) {
 		{`"Jolt Physics"`, "Jolt Physics"},
 		{"1", rawValue("1")},
 		{`"unterminated`, rawValue(`"unterminated`)},
+		// Godot adds an escape's code point to the file's bytes read as
+		// Latin-1, then decodes them as UTF-8: an escape above \u00ff is a
+		// space, a byte that is not UTF-8 is U+FFFD (Godot 4.8 ConfigFile).
+		{`"\u00c3\u00a9"`, "é"},
+		{`"\u00e9"`, "\ufffd"},
+		{`"\u0041\u00e9"`, "A\ufffd"},
+		{`"\u4e2d"`, " "},
+		{`"\uD83D\uDE00"`, " "},
+		{`"\U01F600"`, " "},
+		{`"\U110000"`, " "},
+		{`"é中"`, "é中"},
+		{`"\uD83D"`, rawValue(`"\uD83D"`)},
+		{`"\uDE00"`, rawValue(`"\uDE00"`)},
 	} {
 		if got := settingValue(tc.text); got != tc.want {
 			t.Errorf("settingValue(%q) = %#v, want %#v", tc.text, got, tc.want)
+		}
+	}
+}
+
+func TestParseConfigSaysWhereItStopped(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		line int // 0: no error
+	}{
+		{"[a]\nb=1\n", 0},
+		{"", 0},
+		// A merge conflict: Godot 4.8's ConfigFile fails at "=======", so
+		// the editor loads no export preset at all.
+		{"[preset.0]\nname=\"Web\"\n<<<<<<< HEAD\nexport_path=\"a\"\n=======\nexport_path=\"b\"\n>>>>>>> x\n", 5},
+		{"[a]\nb=\"open\n", 2},
+		{"[a]\nb=1\n[c\n", 3},
+		{"[a]\nb=\"\\uD83D\"\n", 2},
+		{"[a]\nb=hello\n", 2},
+	} {
+		_, err := ParseConfig([]byte(tc.text))
+		var ce *ConfigError
+		switch {
+		case tc.line == 0 && err != nil:
+			t.Errorf("%q: %v", tc.text, err)
+		case tc.line != 0 && (!errors.As(err, &ce) || ce.Line != tc.line):
+			t.Errorf("%q: %v, want an error at line %d", tc.text, err, tc.line)
 		}
 	}
 }
@@ -77,7 +124,13 @@ func FuzzConfigValues(f *testing.F) {
 			if value == "null" || name == "" {
 				t.Fatalf("name %q = %q", name, value)
 			}
-			_ = settingValue(value)
+			// Godot's strings are always UTF-8.
+			if v, ok := ConfigString(value); ok && !utf8.ValidString(v) {
+				t.Fatalf("%q reads as %q, not UTF-8", value, v)
+			}
+		}
+		if again, err := ParseConfig(text); !maps.Equal(again, values) || err != nil && !errors.As(err, new(*ConfigError)) {
+			t.Fatalf("ParseConfig = %q, %v", again, err)
 		}
 	})
 }

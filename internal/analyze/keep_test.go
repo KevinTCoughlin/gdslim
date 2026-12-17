@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"unicode/utf8"
 )
 
 func TestParseKeepList(t *testing.T) {
@@ -168,8 +169,9 @@ func FuzzBuiltinScripts(f *testing.F) {
 				if at < 0 || at >= len(text) || i > 0 && at < b.at[i-1] {
 					t.Fatalf("offset %d of %v", i, b.at)
 				}
-				// A byte that isn't escaped is the byte of the file.
-				if text[at] != '\\' && text[at] != b.source[i] {
+				// A byte that isn't escaped is the byte of the file, but
+				// in invalid UTF-8, which Godot reads as U+FFFD.
+				if text[at] != '\\' && text[at] != b.source[i] && (utf8.ValidString(text) || text[at] < utf8.RuneSelf) {
 					t.Fatalf("byte %d is %q, the file's %q", i, b.source[i], text[at])
 				}
 			}
