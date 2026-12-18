@@ -15,6 +15,10 @@
 //     <godot source> -version <version>);
 //   - <version>/module_rules.json: what a project needs each module for, by
 //     hand, in analyze.ModuleRules' format;
+//   - <version>/platform_modules.json: the modules a release template of
+//     each platform builds (web; android, arm64), as SCons lists them for
+//     gdslim's build flags with no profile (each module's can_build),
+//     written by genmodules -platform-modules;
 //   - <version>/compat_classes.json: the old class names the runtime still
 //     resolves (ClassDB::add_compatibility_class), old name to new, written
 //     from that version's source by genmodules;
@@ -75,6 +79,12 @@ func Modules(version string) ([]byte, error) { return read(version, "modules.jso
 
 // ModuleRules returns the rules that say which modules a project needs.
 func ModuleRules(version string) ([]byte, error) { return read(version, "module_rules.json") }
+
+// PlatformModules returns the modules each platform's release template
+// builds, for a Godot version.
+func PlatformModules(version string) ([]byte, error) {
+	return read(version, "platform_modules.json")
+}
 
 // CompatClasses returns the compatibility class names for a Godot version.
 func CompatClasses(version string) ([]byte, error) { return read(version, "compat_classes.json") }

@@ -124,23 +124,54 @@ scratch application id, and writes one row per project, as in
 [android-results.tsv](android-results.tsv). The APKs hold one ABI,
 arm64-v8a, and are signed with a debug key.
 
-Measured on 2026-12-17 with Godot 4.8-stable, NDK 29.0.14206865, preset
+Measured on 2026-12-18 with Godot 4.8-stable, NDK 29.0.14206865, preset
 `safe`. Sizes in MB (10^6 bytes) of the APK, raw and compressed with brotli
 (a Gradle export stores the native libraries uncompressed in the APK, so
 brotli is the better guide to a download):
 
 | Project  | Official raw | brotli | Baseline raw | brotli | Slim raw | brotli | Slim against official (brotli) |
 |----------|-------------:|-------:|-------------:|-------:|---------:|-------:|-------------------------------:|
-| saltline | 84.98 | 24.70 | 68.77 | 21.85 | 48.46 | 16.93 | 31.5 % smaller |
-| racer    | 74.72 | 18.89 | 58.51 | 16.05 | 38.26 | 11.12 | 41.1 % smaller |
+| saltline | 85.02 | 24.72 | 68.82 | 21.88 | 47.42 | 16.70 | 32.5 % smaller |
+| racer    | 74.76 | 18.91 | 58.56 | 16.08 | 37.24 | 10.88 | 42.5 % smaller |
 
 The engine library alone (`lib/arm64-v8a/libgodot_android.so`, as the APK
 holds it) and how `build.json` splits each saving (brotli):
 
 | Project  | Official engine | Baseline engine | Slim engine | Saved | Toolchain and flags | Profile | Rest |
 |----------|----------------:|----------------:|------------:|------:|--------------------:|--------:|-----:|
-| saltline | 65.17 | 48.96 | 28.65 | 7.77 | 2.84 | 4.93 | -0.01 |
-| racer    | 65.17 | 48.96 | 28.72 | 7.77 | 2.84 | 4.92 | 0.01 |
+| saltline | 65.17 | 48.96 | 27.57 | 8.03 | 2.84 | 5.21 | -0.02 |
+| racer    | 65.17 | 48.96 | 27.64 | 8.04 | 2.84 | 5.19 | 0.01 |
+
+Two things changed since the rows of 2026-12-17 (84.98 / 24.70, 68.77 /
+21.85 and 48.46 / 16.93 for saltline; 74.72 / 18.89, 58.51 / 16.05 and
+38.26 / 11.12 for racer):
+
+- **The whole project is exported.** `android.sh` used to copy each project
+  by hand, with only the two libraries of cargo's `target` folder, because
+  `gdslim build` copied all of it. Build now leaves cargo's compiler output
+  out of its own copy (#50), so the script passes the project as it is, and
+  every APK grew by 0.045 MB (saltline) and 0.044 MB (racer): cargo 1.100
+  keeps its fingerprints in `target/<profile>/build/<crate>/<hash>/fingerprint/*.json`,
+  no longer in a hidden folder, both presets export all resources, and so
+  69 and 67 of those JSON files (39 and 38 KB) are in the games' real APKs.
+  The hand-made copy had hidden them. That is for the games' presets to
+  exclude, not for gdslim to drop.
+- **Android module rules.** Which modules a platform builds is now a
+  generated table, and for Android analyze also decides the two that only
+  Android templates build and no build option covers: both games' profiles
+  now set `module_camera_enabled=false` (neither names `CameraServer`,
+  `CameraFeed` or `CameraTexture`) and `module_raycast_enabled=false` (3D
+  occlusion culling with the Embree library, unused with `disable_3d`).
+  Slim, before and after, on the whole project:
+
+  | Project  | Slim APK raw | gzip | brotli | Slim engine |
+  |----------|-------------:|-----:|-------:|------------:|
+  | saltline | 48.50 → 47.42 | 23.11 → 22.65 | 16.96 → 16.70 | 28.65 → 27.57 |
+  | racer    | 38.31 → 37.24 | 15.82 → 15.36 | 11.15 → 10.88 | 28.72 → 27.64 |
+
+  That is 1.08 MB less engine in each, 0.27 MB of download (brotli). The
+  official and baseline APKs are the same to the byte count with and
+  without the change.
 
 The official template holds everything; the baseline is the same engine
 built with gdslim's flags (`production=yes lto=full optimize=size_extra`,
@@ -155,7 +186,7 @@ loaded code and data. For racer that is 49 classes and for saltline
 `disable_3d`, `disable_physics_2d`, `disable_physics_3d`,
 `disable_navigation_2d`, `disable_navigation_3d` and `disable_xr`.
 
-`disable_3d` is new in these rows. Until #46 each game kept one 3D class
+`disable_3d` came with #49, before the camera and raycast modules went. Until #46 each game kept one 3D class
 for a word in a documentation comment of an addon ("Light throttling" kept
 `Light3D` in racer, "Portal-specific" kept `Node3D` in saltline: both are
 Godot 3 names the engine still loads), and one kept 3D class keeps the
@@ -190,6 +221,17 @@ What has been checked, and what has not:
   (3D), `Loaded system CA certificates` (the mbedTLS module) and three `XR:`
   lines at exit. saltline warns of two objects leaked at exit in about five
   runs of six, on either engine.
+- The same check for the profiles without the camera and raycast modules
+  (2026-12-18; both modules are in a Linux engine too, so a Linux build
+  with the profile really lacks them): each game's pack, 900 frames
+  headless, on a Linux engine built with its profile and on one built
+  without. The logs are the same line for line (9 lines for saltline, 5
+  for racer). With `--verbose`, the slim engine's log lacks the same five
+  lines as before and no other; in saltline's, the two leaked objects have
+  other instance ids and the leak warning lands in another place between
+  the same lines (two output streams in one file). Neither module prints
+  anything, so no line of theirs is in either log: what this run shows is
+  that both games start, load everything and run 900 frames without them.
 
 `android-check.sh` never installs over another app (the application id must
 end in `.gdslim` and must not be installed), changes no setting, reads the
@@ -257,4 +299,4 @@ days earlier from the same key with no build profile. Whether that is the
 missing profile or a build that doesn't reproduce was not looked into.
 
 Next: `gdslim verify -platform android` (#44), and on #17 the other
-ABIs, AAB exports and the Android-only engine modules.
+ABIs and AAB exports.

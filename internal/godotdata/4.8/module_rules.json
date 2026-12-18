@@ -10,17 +10,8 @@
 		"navigation_2d": "a build option decides it (2D navigation)",
 		"navigation_3d": "a build option decides it (3D navigation)",
 		"openxr": "a build option decides it (XR)",
-		"camera": "not in Web templates",
-		"glslang": "not in Web templates",
-		"betsy": "not in Web templates",
-		"cvtt": "not in Web templates",
-		"lightmapper_rd": "not in Web templates",
-		"xatlas_unwrap": "not in Web templates",
-		"texture_streaming": "not in Web templates",
-		"raycast": "not in Web templates",
-		"visionos_xr": "not in Web templates",
-		"objectdb_profiler": "not in release templates",
-		"mono": "not in Web templates"
+		"glslang": "a build option decides it (the RenderingDevice drivers: vulkan, d3d12, metal)",
+		"texture_streaming": "a build option decides it (rendering_device)"
 	},
 	"modules": {
 		"svg": {"always": "the text servers draw a font's SVG glyphs with it, and the export loads an SVG project icon with it", "ignore_uses": {"jpg": "an SVG drawn at run time embeds a JPEG only in the project icon or a font, which jpg's own rule checks"}},
@@ -35,6 +26,8 @@
 		"gltf": {"built_unless": "disable_3d"},
 		"fbx": {"built_unless": "disable_3d"},
 		"tilemap": {"built_unless": "disable_2d"},
+		"camera": {"classes": ["CameraServer", "CameraFeed", "CameraTexture"]},
+		"raycast": {"always": "3D occlusion culling uses it at run time", "unused_with": "disable_3d"},
 		"noise": {},
 		"visual_shader": {},
 		"interactive_music": {},

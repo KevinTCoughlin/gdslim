@@ -285,7 +285,7 @@ func TestModulesForMagicSquare(t *testing.T) {
 	}
 	kept := KeptClasses(used, db, deps, Reach{})
 	buildOptions := options.Disabled(kept, ConfigValues([]byte(magicSquareRendering)), nil)
-	table, rules, err := loadModules("4.8")
+	table, rules, err := loadModules("4.8", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,5 +336,121 @@ func TestModuleRulesFilesAreStrict(t *testing.T) {
 		if err := dec.Decode(&r); err != nil {
 			t.Errorf("Godot %s module rules: %v", v, err)
 		}
+	}
+}
+
+// TestDeriveModulesPlatform: a module the platform's templates don't build
+// is left alone, whatever its rule; one they do build follows its rule.
+func TestDeriveModulesPlatform(t *testing.T) {
+	table := map[string]Module{"camera": {}, "rays": {}, "webp": {}, "editoronly": {}}
+	rules := ModuleRules{Modules: map[string]ModuleRule{
+		"camera": {Classes: []string{"CameraServer"}},
+		"rays":   {Always: "3D uses it", UnusedWith: "disable_3d"},
+		"webp":   {Always: "textures"},
+	}}
+	choose := func(platform string, built []string, options map[string]bool, kept ...string) map[string]ModuleChoice {
+		r := rules
+		r.Platform, r.Built = platform, map[string]bool{}
+		for _, m := range built {
+			r.Built[m] = true
+		}
+		k := map[string]bool{}
+		for _, c := range kept {
+			k[c] = true
+		}
+		return DeriveModules(table, r, options, k, ModuleFacts{}, fstest.MapFS{})
+	}
+	web := choose(PlatformWeb, []string{"webp"}, map[string]bool{"disable_3d": true})
+	for _, name := range []string{"camera", "rays", "editoronly"} {
+		if c := web[name]; !c.Leave || c.Keep || c.Why != "not in Web templates" {
+			t.Errorf("web: %s = %+v, want left alone", name, c)
+		}
+	}
+	if len(DisabledModules(web)) != 0 {
+		t.Errorf("web disables %v", DisabledModules(web))
+	}
+	android := choose(PlatformAndroid, []string{"webp", "camera", "rays"}, map[string]bool{"disable_3d": true})
+	if c := android["editoronly"]; !c.Leave || c.Why != "not in Android templates" {
+		t.Errorf("android: editoronly = %+v", c)
+	}
+	if off, want := DisabledModules(android), map[string]bool{"module_camera_enabled": false, "module_rays_enabled": false}; !maps.Equal(off, want) {
+		t.Errorf("android, 2D, no camera class: disables %v, want %v", off, want)
+	}
+	// 3D on keeps rays; a kept camera class keeps camera.
+	android = choose(PlatformAndroid, []string{"webp", "camera", "rays"}, nil, "CameraServer")
+	if !android["rays"].Keep || !android["camera"].Keep || len(DisabledModules(android)) != 0 {
+		t.Errorf("android, 3D, camera class kept: %v", android)
+	}
+}
+
+// TestPlatformModulesRealData: on the real 4.8 tables, the modules Web
+// templates don't build are the ones the rules once listed by hand, a 2D
+// project's Web profile is what it was, and its Android profile also turns
+// off the camera and raycast modules, which only Android templates build.
+func TestPlatformModulesRealData(t *testing.T) {
+	table, web, err := loadModules("4.8", PlatformWeb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notWeb []string
+	for name := range table {
+		if why := web.notBuilt(name); why != "" {
+			notWeb = append(notWeb, name)
+			if _, ruled := web.Modules[name]; !ruled && web.Leave[name] == "" && why != "not in Web templates" {
+				t.Errorf("%s: %q", name, why)
+			}
+		}
+	}
+	slices.Sort(notWeb)
+	// text_server_fb is off by default: the smallest preset turns it on.
+	wantNotWeb := []string{"betsy", "camera", "cvtt", "glslang", "lightmapper_rd", "mono", "objectdb_profiler", "openxr",
+		"raycast", "text_server_fb", "texture_streaming", "visionos_xr", "xatlas_unwrap"}
+	if !slices.Equal(notWeb, wantNotWeb) {
+		t.Errorf("not in Web templates: %q\nwant %q", notWeb, wantNotWeb)
+	}
+	_, android, err := loadModules("4.8", PlatformAndroid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := map[string]bool{"disable_3d": true, "disable_xr": true}
+	kept := map[string]bool{"Node2D": true, "GDScript": true}
+	off := func(rules ModuleRules, kept map[string]bool, options map[string]bool) []string {
+		return slices.Sorted(maps.Keys(DisabledModules(DeriveModules(table, rules, options, kept, ModuleFacts{}, fstest.MapFS{}))))
+	}
+	webOff, androidOff := off(web, kept, options), off(android, kept, options)
+	var only []string
+	for _, o := range androidOff {
+		if !slices.Contains(webOff, o) {
+			only = append(only, o)
+		}
+	}
+	if want := []string{"module_camera_enabled", "module_raycast_enabled"}; !slices.Equal(only, want) {
+		t.Errorf("Android alone disables %q, want %q", only, want)
+	}
+	for _, o := range webOff {
+		if !slices.Contains(androidOff, o) {
+			t.Errorf("Web disables %s, Android doesn't", o)
+		}
+	}
+	// A 3D project keeps raycast; one that names CameraFeed keeps camera.
+	if got := off(android, map[string]bool{"Node3D": true, "CameraFeed": true}, nil); slices.Contains(got, "module_raycast_enabled") || slices.Contains(got, "module_camera_enabled") {
+		t.Errorf("a 3D project with a camera feed disables %q", got)
+	}
+	if _, _, err := loadModules("4.8", "ios"); err == nil {
+		t.Error("no error for a platform without a table")
+	}
+}
+
+func TestMarshalPlatformModules(t *testing.T) {
+	data, err := MarshalPlatformModules(map[string][]string{"web": {"webp", "gdscript"}, "android": {"camera"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "{\n \"android\": [\"camera\"],\n \"web\": [\"gdscript\", \"webp\"]\n}\n"; string(data) != want {
+		t.Errorf("got %q, want %q", data, want)
+	}
+	back, err := LoadPlatformModules(data)
+	if err != nil || !slices.Equal(back["web"], []string{"gdscript", "webp"}) {
+		t.Errorf("read back %v, %v", back, err)
 	}
 }

@@ -390,3 +390,54 @@ func TestBuildAndroidRefuses(t *testing.T) {
 		}
 	})
 }
+
+// TestAnalyzeAndroidModules: for Android the profile also decides the
+// modules only Android templates build (camera, raycast); for Web it never
+// names them.
+func TestAnalyzeAndroidModules(t *testing.T) {
+	options := func(t *testing.T, files map[string]string, platform string) map[string]bool {
+		t.Helper()
+		profile := filepath.Join(t.TempDir(), "p.gdbuild")
+		var stderr bytes.Buffer
+		if code := run([]string{"analyze", "-editor", "", "-exclude", "tests/*", "-platform", platform, "-o", profile, writeProject(t, files)}, &bytes.Buffer{}, &stderr); code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr.String())
+		}
+		data, err := os.ReadFile(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p struct {
+			Options map[string]bool `json:"disabled_build_options"`
+		}
+		if err := json.Unmarshal(data, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p.Options
+	}
+	has := func(o map[string]bool, id string) bool { _, ok := o[id]; return ok }
+	threeD := androidProject(false) // its library names a 3D class
+	twoD := androidProject(false)
+	twoD["bin/libgame.so"] = "\x00Node2D\x00set_position\x00"
+	camera := androidProject(false)
+	camera["bin/libgame.so"] = "\x00CameraServer\x00feeds\x00"
+	for _, tt := range []struct {
+		name            string
+		files           map[string]string
+		platform        string
+		camera, raycast bool // turned off?
+	}{
+		{"android, 2D", twoD, "android", true, true},
+		{"android, 3D", threeD, "android", true, false},
+		{"android, 2D, the library names CameraServer", camera, "android", false, true},
+		{"web, 2D", smallProject, "web", false, false},
+	} {
+		o := options(t, tt.files, tt.platform)
+		if has(o, "module_camera_enabled") != tt.camera || has(o, "module_raycast_enabled") != tt.raycast {
+			t.Errorf("%s: camera off %v, raycast off %v; want %v, %v", tt.name,
+				has(o, "module_camera_enabled"), has(o, "module_raycast_enabled"), tt.camera, tt.raycast)
+		}
+		if tt.raycast && !o["disable_3d"] {
+			t.Errorf("%s: raycast off without disable_3d", tt.name)
+		}
+	}
+}

@@ -46,7 +46,7 @@ func CheckProfile(version string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	modules, _, err := loadModules(version)
+	modules, _, err := loadModules(version, "")
 	if err != nil {
 		return err
 	}
