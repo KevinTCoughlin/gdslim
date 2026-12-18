@@ -1,0 +1,7 @@
+# One Android benchmark project per line, tab-separated: name, repository,
+# commit, the cargo package of its GDExtension, the library that builds, the
+# Android export preset, the application id the benchmark builds under and
+# what it exercises. android.sh checks the repository's own license file at
+# the commit is MIT.
+saltline	https://github.com/cascadiacollections/saltline	6438d1658bf2a0e3196ffe006adddd76be61ed0a	salt-line-godot	libsalt_line_godot.so	Android	com.cascadiacollections.saltline.gdslim	2D artillery game, Rust GDExtension, Kotlin plugin, Gradle export
+racer	https://github.com/cascadiacollections/racer	e4546d807138211931202d305ae7acf5cf06ea31	racer-godot	libracer_godot.so	Android	com.cascadiacollections.racer.gdslim	software-rastered racer, Rust GDExtension, Kotlin plugin, Gradle export
