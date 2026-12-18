@@ -19,8 +19,9 @@ Builds the Web export template for a build profile (-profile) and the
 baseline (the same toolchain and flags, no profile), or takes them from the
 cache, as gdslim build does, but without a project. Prints both as JSON.
 Without -profile, only the baseline. With -platform android, they are the
-Android release engine library for arm64-v8a (libgodot_android.so), built
-with the NDK the source tree names, from -android-sdk.
+Android release engine library (libgodot_android.so) of one ABI, arm64-v8a
+unless -android-abi names another, built with the NDK the source tree
+names, from -android-sdk.
 
 gdslim serve runs it, outside a job's sandbox, when the job's build needs a
 template the cache doesn't have: a sandboxed build only takes templates
@@ -58,7 +59,8 @@ func runTemplate(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&tc.GodotSrc, "godot-src", os.Getenv("GODOT_SRC"), "the Godot source tree (env GODOT_SRC)")
 	flags.StringVar(&tc.Emsdk, "emsdk", os.Getenv("EMSDK"), "the emsdk folder; empty if emcc is on PATH (env EMSDK)")
 	flags.StringVar(&tc.AndroidSDK, "android-sdk", envOr("ANDROID_HOME", os.Getenv("ANDROID_SDK_ROOT")), "android: the Android SDK folder (env ANDROID_HOME)")
-	platform := flags.String("platform", platformWeb, platformUsage+": for android, the release engine\nlibrary for arm64-v8a")
+	platform := flags.String("platform", platformWeb, platformUsage+": for android, the release engine\nlibrary of -android-abi")
+	abi := flags.String("android-abi", template.AndroidABI, "android: the ABI to build the engine for: "+strings.Join(template.AndroidABIs(), ", "))
 	flags.StringVar(&tc.SCons, "scons", envOr("SCONS", "scons"), "the scons command (env SCONS)")
 	flags.IntVar(&tc.Jobs, "j", 0, "compile jobs at once (default: one per CPU)")
 	cache := flags.String("cache", envOr("GDSLIM_CACHE", defaultCache()), "where templates are kept (env GDSLIM_CACHE)")
@@ -83,7 +85,11 @@ func runTemplate(args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintln(stderr, "gdslim template: -threads and -debug are Web variants: gdslim builds the Android release engine only so far")
 			return 2
 		}
-		tc.Platform, variant = template.Android, template.AndroidVariant()
+		if template.AndroidArch(*abi) == "" {
+			_, _ = fmt.Fprintf(stderr, "gdslim template: -android-abi %q: want one of %s\n", *abi, strings.Join(template.AndroidABIs(), ", "))
+			return 2
+		}
+		tc.Platform, variant = template.Android, template.AndroidVariantFor(*abi)
 	default:
 		_, _ = fmt.Fprintf(stderr, "gdslim template: -platform %q: want web or android\n", *platform)
 		return 2

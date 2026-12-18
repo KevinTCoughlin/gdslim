@@ -81,7 +81,7 @@ func TestAndroidTemplateReplacesOnlyTheEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(dir, "out.apk")
-	if err := AndroidTemplate(official, engine, "arm64-v8a", "libgodot_android.so", dst); err != nil {
+	if err := AndroidTemplate(official, map[string]string{"arm64-v8a": engine}, "libgodot_android.so", dst); err != nil {
 		t.Fatal(err)
 	}
 	got := readZip(t, dst)
@@ -103,8 +103,22 @@ func TestAndroidTemplateReplacesOnlyTheEngine(t *testing.T) {
 		t.Error("the official template was changed")
 	}
 
+	// Two ABIs: each gets its engine, and every other ABI still goes.
+	engine32 := filepath.Join(dir, "engine32.so")
+	if err := os.WriteFile(engine32, []byte("slim 32"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := AndroidTemplate(official, map[string]string{"arm64-v8a": engine, "armeabi-v7a": engine32}, "libgodot_android.so", dst); err != nil {
+		t.Fatal(err)
+	}
+	got = readZip(t, dst)
+	if got["lib/arm64-v8a/libgodot_android.so"] != "slim engine" || got["lib/armeabi-v7a/libgodot_android.so"] != "slim 32" ||
+		got["lib/arm64-v8a/libc++_shared.so"] != "stl" || len(got) != 5 {
+		t.Errorf("two ABIs: entries = %v", got)
+	}
+
 	// A template without the ABI's engine is refused, and leaves no file.
-	if err := AndroidTemplate(official, engine, "x86", "libgodot_android.so", dst+".2"); err == nil || !strings.Contains(err.Error(), "holds no lib/x86/libgodot_android.so") {
+	if err := AndroidTemplate(official, map[string]string{"x86": engine}, "libgodot_android.so", dst+".2"); err == nil || !strings.Contains(err.Error(), "holds no lib/x86/libgodot_android.so") {
 		t.Errorf("err = %v", err)
 	}
 	if _, err := os.Stat(dst + ".2"); err == nil {
@@ -158,7 +172,7 @@ func TestGradleTemplateInstallAndEngine(t *testing.T) {
 	if err := os.WriteFile(engine, []byte("slim engine"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetGradleEngine(build, engine, "arm64-v8a", "libgodot_android.so"); err != nil {
+	if err := SetGradleEngine(build, map[string]string{"arm64-v8a": engine}, "libgodot_android.so"); err != nil {
 		t.Fatal(err)
 	}
 	got := readZip(t, filepath.Join(build, filepath.FromSlash(GradleEngineAAR)))
@@ -187,7 +201,7 @@ func TestInspectAPK(t *testing.T) {
 		"lib/arm64-v8a/libgame.so", "extension",
 		"lib/arm64-v8a/libc++_shared.so", "stl",
 		"lib/x86_64/libgodot_android.so", "other")
-	info, err := InspectAPK(context.Background(), apk, "arm64-v8a", "libgodot_android.so", "", t.TempDir())
+	info, err := InspectAPK(context.Background(), apk, FormatAPK, "arm64-v8a", "libgodot_android.so", "", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +210,7 @@ func TestInspectAPK(t *testing.T) {
 		!slices.Equal(info.Libraries, []string{"libc++_shared.so", "libgame.so"}) {
 		t.Errorf("info = %+v", info)
 	}
-	if _, err := InspectAPK(context.Background(), apk, "armeabi-v7a", "libgodot_android.so", "", t.TempDir()); err == nil || !strings.Contains(err.Error(), "no engine for armeabi-v7a") {
+	if _, err := InspectAPK(context.Background(), apk, FormatAPK, "armeabi-v7a", "libgodot_android.so", "", t.TempDir()); err == nil || !strings.Contains(err.Error(), "no engine for armeabi-v7a") {
 		t.Errorf("err = %v", err)
 	}
 	// A deflated entry, as the prebuilt template holds the engine: its
@@ -216,12 +230,48 @@ func TestInspectAPK(t *testing.T) {
 	if err := os.WriteFile(apk, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	info, err = InspectAPK(context.Background(), apk, "arm64-v8a", "libgodot_android.so", "", t.TempDir())
+	info, err = InspectAPK(context.Background(), apk, FormatAPK, "arm64-v8a", "libgodot_android.so", "", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info.EngineSize != int64(len(engine)) || info.Engine.Raw >= info.EngineSize || info.Engine.Raw == 0 || info.Engine.Gzip != info.Engine.Raw || info.Engine.Brotli != 0 {
 		t.Errorf("deflated: info = %+v", info)
+	}
+
+	// An Android App Bundle holds the libraries in its base module, and
+	// deflated; an APK's paths are not looked at.
+	aab := filepath.Join(dir, "game.aab")
+	buf.Reset()
+	w = zip.NewWriter(&buf)
+	for _, entry := range [][2]string{{"base/lib/arm64-v8a/libgodot_android.so", engine}, {"base/lib/arm64-v8a/libgame.so", "extension"},
+		{"base/lib/armeabi-v7a/libgodot_android.so", "engine 32"}, {"lib/arm64-v8a/libgodot_android.so", "not the bundle's"}, {"BundleConfig.pb", "config"}} {
+		e, err := w.CreateHeader(&zip.FileHeader{Name: entry[0], Method: zip.Deflate})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.Write([]byte(entry[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(aab, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err = InspectAPK(context.Background(), aab, FormatAAB, "arm64-v8a", "libgodot_android.so", "", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.EngineSize != int64(len(engine)) || info.Engine.Name != "base/lib/arm64-v8a/libgodot_android.so" || info.Engine.Raw >= info.EngineSize ||
+		info.Engine.Gzip != info.Engine.Raw || !slices.Equal(info.Libraries, []string{"libgame.so"}) {
+		t.Errorf("AAB: info = %+v", info)
+	}
+	if info, err = InspectAPK(context.Background(), aab, FormatAAB, "armeabi-v7a", "libgodot_android.so", "", t.TempDir()); err != nil || info.EngineSize != int64(len("engine 32")) {
+		t.Errorf("AAB, armeabi-v7a: %+v, %v", info, err)
+	}
+	if _, err := InspectAPK(context.Background(), aab, FormatAAB, "x86_64", "libgodot_android.so", "", t.TempDir()); err == nil {
+		t.Error("an AAB without the ABI passes")
 	}
 }
 
@@ -281,20 +331,50 @@ func TestAndroidPreset(t *testing.T) {
 		t.Errorf("web = %+v", web)
 	}
 
-	notes := strings.Join(p.AndroidNotes("arm64-v8a", "com.example.game.gdslim"), "\n")
-	for _, want := range []string{"only arm64-v8a is exported", "armeabi-v7a", "an APK, not the preset's AAB", "com.example.game.gdslim (-android-package), not the preset's com.example.game"} {
+	// What the preset itself exports: two ABIs, as an AAB.
+	if abis := p.AndroidABIs(); !slices.Equal(abis, []string{"armeabi-v7a", "arm64-v8a"}) {
+		t.Errorf("ABIs = %v", abis)
+	}
+	if format, err := p.AndroidFormat(); err != nil || format != FormatAAB {
+		t.Errorf("format = %q, %v", format, err)
+	}
+	if format, err := store.AndroidFormat(); err != nil || format != FormatAPK || !slices.Equal(store.AndroidABIs(), []string{"arm64-v8a"}) {
+		t.Errorf("Store: format %q, %v, ABIs %v", format, err, store.AndroidABIs())
+	}
+	aar := p
+	aar.Options = map[string]string{"gradle_build/export_format": "2"}
+	if _, err := aar.AndroidFormat(); err == nil || !strings.Contains(err.Error(), "AAR") {
+		t.Errorf("an AAR preset: %v", err)
+	}
+
+	notes := strings.Join(p.AndroidNotes([]string{"arm64-v8a"}, FormatAPK, "com.example.game.gdslim"), "\n")
+	for _, want := range []string{"the export is for arm64-v8a, not the preset's architectures (armeabi-v7a, arm64-v8a)", "an APK, not the preset's AAB",
+		"com.example.game.gdslim (-android-package), not the preset's com.example.game"} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("notes lack %q:\n%s", want, notes)
 		}
 	}
-	if notes := store.AndroidNotes("arm64-v8a", ""); len(notes) != 0 {
+	// Exported as the preset says, in whatever order the ABIs come: no note.
+	if notes := p.AndroidNotes([]string{"arm64-v8a", "armeabi-v7a"}, FormatAAB, ""); len(notes) != 0 {
+		t.Errorf("notes for the preset's own ABIs and format = %v", notes)
+	}
+	if notes := store.AndroidNotes([]string{"arm64-v8a"}, FormatAPK, ""); len(notes) != 0 {
 		t.Errorf("Store notes = %v", notes)
 	}
+	if notes := strings.Join(store.AndroidNotes([]string{"arm64-v8a", "x86_64"}, FormatAAB, ""), "\n"); !strings.Contains(notes, "an AAB, not the preset's APK") ||
+		!strings.Contains(notes, "for arm64-v8a, x86_64, not the preset's architectures (arm64-v8a)") {
+		t.Errorf("Store notes = %s", notes)
+	}
 
-	// gdslim's preset is the project's, for Android, with one ABI, an APK
-	// and the application id asked for; the editor finds it by name.
+	// gdslim's preset is the project's, for Android, with the ABIs and the
+	// format asked for and the application id; the editor finds it by name.
+	bundle := AndroidOptions([]string{"arm64-v8a", "x86_64"}, FormatAAB, "")
+	if bundle["gradle_build/export_format"] != "1" || bundle["architectures/x86_64"] != "true" || bundle["architectures/arm64-v8a"] != "true" ||
+		bundle["architectures/armeabi-v7a"] != "false" || bundle["architectures/x86"] != "false" || bundle["package/unique_name"] != "" {
+		t.Errorf("AAB options = %v", bundle)
+	}
 	out := AddPresets([]byte(androidPresets), Preset{Name: "gdslim slim", Base: p, Platform: AndroidPlatform,
-		ExcludeFilter: "design/*, tests/*", Template: "/t/android_release.apk", Set: AndroidOptions("arm64-v8a", "com.example.game.gdslim")})
+		ExcludeFilter: "design/*, tests/*", Template: "/t/android_release.apk", Set: AndroidOptions([]string{"arm64-v8a"}, FormatAPK, "com.example.game.gdslim")})
 	slim, ok, err := ProjectPreset(out, AndroidPlatform, "gdslim slim")
 	if err != nil || !ok {
 		t.Fatalf("gdslim slim: %v, %v\n%s", ok, err, out)
@@ -342,7 +422,7 @@ func TestSetGradleEngineKeepsFolderEntries(t *testing.T) {
 	if err := os.WriteFile(engine, []byte("slim engine"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetGradleEngine(build, engine, "arm64-v8a", "libgodot_android.so"); err != nil {
+	if err := SetGradleEngine(build, map[string]string{"arm64-v8a": engine}, "libgodot_android.so"); err != nil {
 		t.Fatal(err)
 	}
 	got := readZip(t, aar)

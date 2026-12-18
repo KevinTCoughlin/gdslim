@@ -70,12 +70,34 @@ func PresetNames() []string {
 // Android is Variant.Platform for the Android engine library.
 const Android = "android"
 
-// AndroidABI is the one Android ABI gdslim builds so far, and AndroidArch
-// is its SCons name.
-const (
-	AndroidABI  = "arm64-v8a"
-	AndroidArch = "arm64"
-)
+// AndroidABI is the Android ABI gdslim builds unless told otherwise: the
+// one every phone sold today runs, and the only one Google Play requires.
+const AndroidABI = "arm64-v8a"
+
+// androidArch is each Android ABI's name in Godot's SCons (arch=), in the
+// order AndroidABIs lists them.
+var androidArch = [][2]string{{"arm64-v8a", "arm64"}, {"armeabi-v7a", "arm32"}, {"x86_64", "x86_64"}, {"x86", "x86_32"}}
+
+// AndroidABIs are the Android ABIs gdslim can build the engine for: the
+// ones Godot builds (platform/android/detect.py), arm64-v8a first.
+func AndroidABIs() []string {
+	var out []string
+	for _, a := range androidArch {
+		out = append(out, a[0])
+	}
+	return out
+}
+
+// AndroidArch is an Android ABI's name in Godot's SCons, such as arm64 for
+// arm64-v8a; "" for an ABI gdslim does not build.
+func AndroidArch(abi string) string {
+	for _, a := range androidArch {
+		if a[0] == abi {
+			return a[1]
+		}
+	}
+	return ""
+}
 
 // Variant is which of Godot's templates is built. For Web: with thread
 // support or without, and debug or release. The zero value is the
@@ -107,7 +129,11 @@ func (v Variant) Target() string {
 }
 
 // AndroidVariant is the Android release engine library for arm64-v8a.
-func AndroidVariant() Variant { return Variant{Platform: Android, Arch: AndroidABI} }
+func AndroidVariant() Variant { return AndroidVariantFor(AndroidABI) }
+
+// AndroidVariantFor is the Android release engine library for an ABI
+// (AndroidABIs).
+func AndroidVariantFor(abi string) Variant { return Variant{Platform: Android, Arch: abi} }
 
 // IsAndroid reports whether the variant is an Android engine library.
 func (v Variant) IsAndroid() bool { return v.Platform == Android }
@@ -119,8 +145,8 @@ func (v Variant) Check() error {
 		return nil
 	case v.Platform != Android:
 		return fmt.Errorf("gdslim builds no %q template: the platforms are web and %s", v.Platform, Android)
-	case v.Arch != AndroidABI:
-		return fmt.Errorf("gdslim builds the Android engine for %s only, not %q", AndroidABI, v.Arch)
+	case AndroidArch(v.Arch) == "":
+		return fmt.Errorf("gdslim builds the Android engine for %s, not %q", strings.Join(AndroidABIs(), ", "), v.Arch)
 	case v.Threads:
 		return errors.New("thread support is a Web variant: the Android engine always has threads")
 	case v.Debug:
@@ -135,7 +161,7 @@ func (v Variant) SConsArgs() []string {
 		// Swappy paces Vulkan frames from prebuilt libraries Godot's tree
 		// does not hold (misc/scripts/install_swappy_android.py fetches
 		// them); naming it keeps the build the same with or without them.
-		return []string{"platform=android", "arch=" + AndroidArch, "target=" + v.Target(), "swappy=no"}
+		return []string{"platform=android", "arch=" + AndroidArch(v.Arch), "target=" + v.Target(), "swappy=no"}
 	}
 	threads := "threads=no"
 	if v.Threads {

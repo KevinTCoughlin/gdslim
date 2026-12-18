@@ -446,11 +446,13 @@ loopback.
 
 1. **Web** first: the platform where size decides whether a game is played.
 2. **Android**: `gdslim build -platform android` builds the engine library
-   (`libgodot_android.so`, arm64-v8a, release) and puts it into the official
-   template: the prebuilt APK template, or the release AAR of Godot's Gradle
-   build template for presets that export with Gradle. A GDExtension's
-   library is read for the engine classes it names, which are kept. Still
-   to come: `verify` on a device, the other ABIs, AAB and debug exports.
+   (`libgodot_android.so`, release) for each ABI the preset turns on and
+   puts it into the official template: the prebuilt APK template, or the
+   release AAR of Godot's Gradle build template for presets that export
+   with Gradle, as an APK or an Android App Bundle, whichever the preset
+   exports. A GDExtension's library is read, for each ABI, for the engine
+   classes it names, which are kept. Still to come: `verify` on a device,
+   and debug exports.
 3. **Desktop** (Linux, Windows, macOS) and **retro handhelds** (aarch64 Linux).
 4. **iOS**.
 
