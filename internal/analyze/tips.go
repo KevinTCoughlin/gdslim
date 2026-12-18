@@ -50,7 +50,12 @@ type Keeper struct {
 	// Option is a build option this one requires that the build keeps. It
 	// keeps an option no rule of its own decides, such as
 	// module_freetype_enabled, which goes with module_text_server_adv_enabled.
+	// With Needs, it is the option or module whose code does not compile
+	// without this one (OptionNeed.With).
 	Option string `json:"option,omitempty"`
+	// Needs says why the engine does not compile with Option and without
+	// this one (OptionNeed.Why).
+	Needs string `json:"needs,omitempty"`
 }
 
 // Link is one class in a Keeper's chain and how the build keeps it, as in
@@ -67,13 +72,14 @@ type Link struct {
 // the profile turns off have no tip, and neither have those no rule decides,
 // such as the platform's audio drivers. reasons are from KeepReasons,
 // sources from ClassSources, settings from ConfigValues and buildDeps from
-// BuildDependencies.
-func (b BuildOptions) Tips(reasons map[string]Why, sources map[string]Source, settings map[string]string, buildDeps map[string]string) []Tip {
+// BuildDependencies, and needed the options the engine does not compile
+// without (Result.Needed).
+func (b BuildOptions) Tips(reasons map[string]Why, sources map[string]Source, settings map[string]string, buildDeps map[string]string, needed map[string]OptionNeed) []Tip {
 	kept := map[string]bool{}
 	for name := range reasons {
 		kept[name] = true
 	}
-	off := b.off(kept, settings, buildDeps)
+	off := b.off(kept, settings, buildDeps, needed)
 	tips := []Tip{}
 	for _, o := range b.Options {
 		if off[o.ID] {
@@ -88,6 +94,9 @@ func (b BuildOptions) Tips(reasons map[string]Why, sources map[string]Source, se
 		by = append(by, b.wantingSettings(o, settings)...)
 		if p := buildDeps[o.ID]; p != "" {
 			by = append(by, Keeper{Import: p})
+		}
+		if need, ok := needed[o.ID]; ok {
+			by = append(by, Keeper{Option: need.With, Needs: need.Why})
 		}
 		if !o.decided() {
 			for _, r := range o.Requires {

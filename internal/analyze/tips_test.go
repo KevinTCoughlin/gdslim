@@ -77,7 +77,7 @@ func TestTips(t *testing.T) {
 			map[string]Why{}, "", nil, []Tip{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := tipOptions.Tips(tc.reasons, sources, ConfigValues([]byte(tc.settings)), tc.buildDeps)
+			got := tipOptions.Tips(tc.reasons, sources, ConfigValues([]byte(tc.settings)), tc.buildDeps, nil)
 			if !reflect.DeepEqual(got, tc.want) {
 				g, _ := json.MarshalIndent(got, "", " ")
 				w, _ := json.MarshalIndent(tc.want, "", " ")
@@ -94,7 +94,7 @@ func TestTipsMarkDefaultSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tips := options.Tips(map[string]Why{"CollisionObject3D": {How: "used"}}, nil, nil, nil)
+	tips := options.Tips(map[string]Why{"CollisionObject3D": {How: "used"}}, nil, nil, nil, nil)
 	i := slices.IndexFunc(tips, func(tip Tip) bool { return tip.Option == "module_godot_physics_3d_enabled" })
 	want := Keeper{Setting: "physics/3d/physics_engine", Value: "DEFAULT", Default: true}
 	if i < 0 || !slices.ContainsFunc(tips[i].KeptBy, func(k Keeper) bool { return reflect.DeepEqual(k, want) }) {
@@ -177,7 +177,7 @@ func FuzzTips(f *testing.F) {
 			kept[c] = true
 		}
 		set := options.Disabled(kept, settings, buildDeps)
-		tips := options.Tips(reasons, sources, settings, buildDeps)
+		tips := options.Tips(reasons, sources, settings, buildDeps, nil)
 		byOption := map[string]Tip{}
 		for _, tip := range tips {
 			if _, dup := byOption[tip.Option]; dup {

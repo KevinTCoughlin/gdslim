@@ -29,6 +29,10 @@
 //	    (-emsdk) and the Android SDK with Godot's NDK (-android-sdk), and
 //	    compiles nothing; see analyze.PlatformModules.
 //
+// With -src it also checks the hand-written <version>/option_needs.json
+// against the tree: the line each need names must still be in its file
+// (analyze.CheckOptionNeeds).
+//
 // Without -src it writes only the -editor tables; without -editor, only the
 // -src ones.
 package main
@@ -152,6 +156,25 @@ func run(src, editor, version, out string, tc template.Toolchain) error {
 		}
 		if tables["class_groups.json"], err = analyze.MarshalClassGroups(groups); err != nil {
 			return err
+		}
+		needsData, err := godotdata.OptionNeeds(version)
+		if err != nil {
+			return err
+		}
+		needs, err := analyze.LoadOptionNeeds(needsData)
+		if err != nil {
+			return fmt.Errorf("option_needs.json: %w", err)
+		}
+		rulesData, err := godotdata.ModuleRules(version)
+		if err != nil {
+			return err
+		}
+		rules, err := analyze.LoadModuleRules(rulesData)
+		if err != nil {
+			return err
+		}
+		if err := analyze.CheckOptionNeeds(needs, options, rules, os.DirFS(src)); err != nil {
+			return fmt.Errorf("option_needs.json: %w", err)
 		}
 		if tc.GodotSrc != "" {
 			built, err := platformModules(tc)

@@ -79,6 +79,10 @@ keeps it, so you can decide whether that feature is worth its bytes:
   distance field;
 - for an option no rule of its own decides, such as FreeType, the kept
   option it goes with (the advanced text server).
+- for an option the engine does not compile without, what needs it: an
+  Android template with RenderingDevice needs `vulkan`, and the csg module
+  needs 3D physics. The editor's own rules would turn such an option off;
+  the profile keeps it, and the report lists it under `needed`.
 
 Each tip also has what dropping the option would save: `saving`, in bytes,
 raw and with brotli, or `unmeasured` with the reason when nothing measured

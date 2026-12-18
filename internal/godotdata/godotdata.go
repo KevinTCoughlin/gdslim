@@ -19,6 +19,10 @@
 //     each platform builds (web; android, arm64), as SCons lists them for
 //     gdslim's build flags with no profile (each module's can_build),
 //     written by genmodules -platform-modules;
+//   - <version>/option_needs.json: what the engine does not compile
+//     without (an Android template with RenderingDevice needs Vulkan), by
+//     hand, in analyze.OptionNeeds' format; genmodules -src checks each
+//     entry's source line is still in the tree;
 //   - <version>/compat_classes.json: the old class names the runtime still
 //     resolves (ClassDB::add_compatibility_class), old name to new, written
 //     from that version's source by genmodules;
@@ -88,6 +92,9 @@ func ModuleRules(version string) ([]byte, error) { return read(version, "module_
 func PlatformModules(version string) ([]byte, error) {
 	return read(version, "platform_modules.json")
 }
+
+// OptionNeeds returns what a Godot version does not compile without.
+func OptionNeeds(version string) ([]byte, error) { return read(version, "option_needs.json") }
 
 // CompatClasses returns the compatibility class names for a Godot version.
 func CompatClasses(version string) ([]byte, error) { return read(version, "compat_classes.json") }

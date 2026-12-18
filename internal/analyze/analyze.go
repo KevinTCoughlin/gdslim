@@ -61,6 +61,10 @@ type Result struct {
 	// Savings is the table the tips' savings are from: Web templates. It is
 	// empty for any other target (Options.Target), and no tip has a saving.
 	Savings Savings
+	// Needed are the build options the profile keeps only because the
+	// engine does not compile without them (OptionNeed), by option: the
+	// editor's rules alone would turn each off.
+	Needed map[string]OptionNeed
 }
 
 // Options change how Analyze keeps classes.
@@ -178,7 +182,6 @@ func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options)
 		return Result{}, err
 	}
 	settings := ConfigValues(projectGodot)
-	buildOptions := options.Disabled(keep, settings, buildDeps)
 	groups, err := loadClassGroups(version)
 	if err != nil {
 		return Result{}, err
@@ -187,20 +190,47 @@ func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options)
 	if err != nil {
 		return Result{}, err
 	}
-	tips := append(options.Tips(reasons, sources, settings, buildDeps), GroupTips(groups, reasons, sources)...)
-	savings.Annotate(tips)
 	facts.Keep = map[string]string{}
 	for _, m := range keepList.Modules {
 		where := fmt.Sprintf("%s:%d", KeepFile, m.Line)
 		if why := rules.LeftAlone(m.Name); why != "" {
 			return Result{}, fmt.Errorf("%s: gdslim leaves module %s alone (%s); keep a class that needs it instead", where, m.Name, why)
 		}
-		if o := rules.Modules[m.Name].BuiltUnless; o != "" && buildOptions[o] {
-			return Result{}, fmt.Errorf("%s: module %s is not built with %s, which the profile sets; keep a class that needs it instead", where, m.Name, o)
-		}
 		facts.Keep[m.Name] = "listed in " + where
 	}
-	modules := DeriveModules(table, rules, buildOptions, keep, facts, project)
+	allNeeds, err := loadOptionNeeds(version)
+	if err != nil {
+		return Result{}, err
+	}
+	needs := allNeeds.For(opts.Target.Platform())
+	// The editor's rules decide the options and gdslim's the modules; then
+	// whatever the engine does not compile without comes back, and both are
+	// decided again with it kept, until nothing is missing. Each round keeps
+	// at least one more needed option, so there are at most len(needs)+1.
+	needed := map[string]OptionNeed{}
+	var buildOptions map[string]bool
+	var modules map[string]ModuleChoice
+	for range len(needs) + 1 {
+		off := options.off(keep, settings, buildDeps, needed)
+		buildOptions = options.values(off)
+		modules = DeriveModules(table, rules, buildOptions, keep, facts, project)
+		unmet := options.unmet(needs, off, modules)
+		if len(unmet) == 0 {
+			break
+		}
+		for _, need := range unmet {
+			if _, ok := needed[need.Option]; !ok {
+				needed[need.Option] = need
+			}
+		}
+	}
+	for _, m := range keepList.Modules {
+		if o := rules.Modules[m.Name].BuiltUnless; o != "" && buildOptions[o] {
+			return Result{}, fmt.Errorf("%s:%d: module %s is not built with %s, which the profile sets; keep a class that needs it instead", KeepFile, m.Line, m.Name, o)
+		}
+	}
+	tips := append(options.Tips(reasons, sources, settings, buildDeps, needed), GroupTips(groups, reasons, sources)...)
+	savings.Annotate(tips)
 	maps.Copy(buildOptions, DisabledModules(modules))
 	return Result{
 		GodotVersion:    version,
@@ -212,6 +242,7 @@ func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options)
 		Tips:            tips,
 		Extensions:      extensions,
 		Savings:         savings,
+		Needed:          needed,
 	}, nil
 }
 
