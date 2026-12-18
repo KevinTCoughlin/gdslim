@@ -3,6 +3,8 @@ package analyze
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -133,6 +135,46 @@ func TestSavingsAreOfThePlatform(t *testing.T) {
 	for _, tip := range android.Tips {
 		if (tip.Saving == nil) == (tip.Unmeasured == "") {
 			t.Errorf("android %s: %+v, %q", tip.Option, tip.Saving, tip.Unmeasured)
+		}
+	}
+}
+
+// The Android table covers what the Web one does: every option measured for
+// a Web template is measured for the Android engine library too, the
+// keeping builds of an option included, but for vulkan, which the Android
+// table says why it has no entry of its own. A tip quotes no saving for an
+// option its table lacks.
+func TestAndroidSavingsCoverWhatWebMeasures(t *testing.T) {
+	web, err := loadSavings("4.8", PlatformWeb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	android, err := loadSavings("4.8", PlatformAndroid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, w := range web.Options {
+		a, ok := android.Options[name]
+		if !ok {
+			if name != "vulkan" || !strings.Contains(android.Unmeasured[name], "does not compile") {
+				t.Errorf("%s: measured for Web, not for Android (%q)", name, android.Unmeasured[name])
+			}
+			continue
+		}
+		if len(a.Keeping) != len(w.Keeping) {
+			t.Errorf("%s: %d keeping builds for Android, %d for Web", name, len(a.Keeping), len(w.Keeping))
+			continue
+		}
+		for i, k := range a.Keeping {
+			// Keeping some of the group's classes saves less than keeping none.
+			if !slices.Equal(k.Kept, w.Keeping[i].Kept) || k.Raw <= 0 || k.Raw >= a.Raw || k.Brotli >= a.Brotli {
+				t.Errorf("%s keeping %v: %+v of %+v", name, k.Kept, k.Size, a.Size)
+			}
+		}
+	}
+	for name, why := range android.Unmeasured {
+		if strings.Contains(why, "not measured yet") && !strings.HasPrefix(name, "module_") {
+			t.Errorf("%s: %s", name, why)
 		}
 	}
 }

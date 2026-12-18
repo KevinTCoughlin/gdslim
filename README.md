@@ -164,8 +164,9 @@ codecs, networking, ...) have no tips yet and are not measured. The table is
 regenerated with `go run ./internal/godotdata/gensavings` (`-h` says how;
 `-list` what is measured and what is not): a build for each option, several
 minutes each on 6 cores (3 to 11 measured). The Android table
-(`-platform android`) has the 14 largest so far, with what Android never
-builds measured as zero; the
+(`-platform android`) has every entry the Web one has but `vulkan`, which
+an Android engine does not compile without, and what Android never builds
+measured as zero; the
 [benchmarks](benchmarks/README.md#tips-on-android-the-savings-table-of-the-engine-library)
 list them beside Web's.
 

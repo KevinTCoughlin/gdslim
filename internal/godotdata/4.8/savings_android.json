@@ -46,6 +46,10 @@
         "metal"
       ]
     },
+    "brotli": {
+      "raw": 238696,
+      "brotli": 125329
+    },
     "d3d12": {
       "raw": 0,
       "brotli": 0,
@@ -69,7 +73,34 @@
     },
     "disable_advanced_gui": {
       "raw": 2674104,
-      "brotli": 606389
+      "brotli": 606389,
+      "keeping": [
+        {
+          "kept": [
+            "AcceptDialog",
+            "ConfirmationDialog",
+            "FileDialog",
+            "OptionButton",
+            "PopupMenu",
+            "TextEdit",
+            "Tree"
+          ],
+          "raw": 1191344,
+          "brotli": 264902
+        }
+      ]
+    },
+    "disable_navigation_2d": {
+      "raw": 515352,
+      "brotli": 99492
+    },
+    "disable_navigation_3d": {
+      "raw": 523848,
+      "brotli": 119873
+    },
+    "disable_physics_2d": {
+      "raw": 1403960,
+      "brotli": 261637
     },
     "disable_physics_3d": {
       "raw": 3664840,
@@ -90,6 +121,10 @@
       "raw": 765232,
       "brotli": 395675
     },
+    "graphite": {
+      "raw": 76000,
+      "brotli": 33384
+    },
     "metal": {
       "raw": 0,
       "brotli": 0,
@@ -107,9 +142,25 @@
       "raw": 24968,
       "brotli": 7729
     },
+    "module_freetype_enabled": {
+      "raw": 1001256,
+      "brotli": 414192
+    },
+    "module_godot_physics_2d_enabled": {
+      "raw": 388712,
+      "brotli": 81164
+    },
+    "module_godot_physics_3d_enabled": {
+      "raw": 443408,
+      "brotli": 138913
+    },
     "module_jolt_physics_enabled": {
       "raw": 1235168,
       "brotli": 400120
+    },
+    "module_msdfgen_enabled": {
+      "raw": 44512,
+      "brotli": 14241
     },
     "module_openxr_enabled": {
       "raw": 1569848,
@@ -188,11 +239,6 @@
     }
   },
   "unmeasured": {
-    "brotli": "not measured yet (gensavings -only brotli)",
-    "disable_navigation_2d": "not measured yet (gensavings -only disable_navigation_2d)",
-    "disable_navigation_3d": "not measured yet (gensavings -only disable_navigation_3d)",
-    "disable_physics_2d": "not measured yet (gensavings -only disable_physics_2d)",
-    "graphite": "not measured yet (gensavings -only graphite)",
     "module_astcenc_enabled": "not measured yet (gensavings -only module_astcenc_enabled)",
     "module_basis_universal_enabled": "not measured yet (gensavings -only module_basis_universal_enabled)",
     "module_bcdec_enabled": "not measured yet (gensavings -only module_bcdec_enabled)",
@@ -202,11 +248,8 @@
     "module_enet_enabled": "not measured yet (gensavings -only module_enet_enabled)",
     "module_etcpak_enabled": "not measured yet (gensavings -only module_etcpak_enabled)",
     "module_fbx_enabled": "not measured yet (gensavings -only module_fbx_enabled)",
-    "module_freetype_enabled": "not measured yet (gensavings -only module_freetype_enabled)",
     "module_gdscript_enabled": "not measured yet (gensavings -only module_gdscript_enabled)",
     "module_gltf_enabled": "not measured yet (gensavings -only module_gltf_enabled)",
-    "module_godot_physics_2d_enabled": "not measured yet (gensavings -only module_godot_physics_2d_enabled)",
-    "module_godot_physics_3d_enabled": "not measured yet (gensavings -only module_godot_physics_3d_enabled)",
     "module_gridmap_enabled": "not measured yet (gensavings -only module_gridmap_enabled)",
     "module_hdr_enabled": "not measured yet (gensavings -only module_hdr_enabled)",
     "module_interactive_music_enabled": "not measured yet (gensavings -only module_interactive_music_enabled)",
@@ -217,7 +260,6 @@
     "module_meshoptimizer_enabled": "not measured yet (gensavings -only module_meshoptimizer_enabled)",
     "module_mobile_vr_enabled": "not measured yet (gensavings -only module_mobile_vr_enabled)",
     "module_mp3_enabled": "not measured yet (gensavings -only module_mp3_enabled)",
-    "module_msdfgen_enabled": "not measured yet (gensavings -only module_msdfgen_enabled)",
     "module_multiplayer_enabled": "not measured yet (gensavings -only module_multiplayer_enabled)",
     "module_noise_enabled": "not measured yet (gensavings -only module_noise_enabled)",
     "module_ogg_enabled": "not measured yet (gensavings -only module_ogg_enabled)",
