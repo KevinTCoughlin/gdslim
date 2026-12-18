@@ -60,6 +60,9 @@ ask for it (marked default when project.godot leaves them out); the
 imported file that asks for it; and, for an option no rule of its own
 decides (FreeType, say), the kept option it goes with. Each tip has what a
 Web template without the option saves (saving, in bytes, raw and brotli),
+or with -platform android what the Android engine library saves
+(libgodot_android.so for arm64-v8a, which an APK stores as it is: raw, and
+compressed with brotli, a guide to what a download of it weighs),
 from a table of reference builds measured once per Godot version, or why
 nothing measured it (unmeasured). Savings overlap, so they don't add up,
 and your own build can save more or less.
@@ -346,18 +349,25 @@ const savingsNote = "Each saving is what a reference template built with only th
 // savingsReport says where the tips' savings are from: the reference
 // builds of analyze.Savings.
 type savingsReport struct {
-	Godot      string       `json:"godot"`
-	Emscripten string       `json:"emscripten"`
-	Platform   string       `json:"platform"`
-	Preset     string       `json:"preset"`
-	Variant    string       `json:"variant"`
-	Baseline   analyze.Size `json:"baseline"`
-	Note       string       `json:"note"`
+	Godot      string `json:"godot"`
+	Emscripten string `json:"emscripten"`
+	NDK        string `json:"ndk,omitempty"`
+	Platform   string `json:"platform"`
+	// Unit says what the sizes are of.
+	Unit     string       `json:"unit,omitempty"`
+	Preset   string       `json:"preset"`
+	Variant  string       `json:"variant"`
+	Baseline analyze.Size `json:"baseline"`
+	Note     string       `json:"note"`
 }
 
 func newSavingsReport(s analyze.Savings) savingsReport {
-	return savingsReport{Godot: s.Godot, Emscripten: s.Emscripten, Platform: s.Platform, Preset: s.Preset,
+	r := savingsReport{Godot: s.Godot, Emscripten: s.Emscripten, NDK: s.NDK, Platform: s.Platform, Preset: s.Preset,
 		Variant: s.Variant, Baseline: s.Baseline, Note: savingsNote}
+	if s.Godot != "" {
+		r.Unit = savingsUnit(s.Platform)
+	}
+	return r
 }
 
 // writeTips prints tips for people: each option the build keeps with what
@@ -394,15 +404,31 @@ func writeTips(w io.Writer, tips []analyze.Tip, from savingsReport) {
 		_, _ = fmt.Fprintln(w, "Savings: no reference builds have been measured for this platform and Godot version")
 		return
 	}
-	_, _ = fmt.Fprintf(w, "Savings: measured on Godot %s %s templates (%s preset, %s) of %s raw, %s brotli with everything in. %s\n",
-		from.Godot, platformName(from.Platform), from.Preset, from.Variant, megabytes(from.Baseline.Raw), megabytes(from.Baseline.Brotli), savingsNote)
+	unit := ""
+	if from.Platform != "web" {
+		unit = "; sizes are of " + savingsUnit(from.Platform)
+	}
+	_, _ = fmt.Fprintf(w, "Savings: measured on Godot %s %s templates (%s preset, %s) of %s raw, %s brotli with everything in%s. %s\n",
+		from.Godot, platformName(from.Platform), from.Preset, from.Variant, megabytes(from.Baseline.Raw), megabytes(from.Baseline.Brotli),
+		unit, savingsNote)
 }
 
 func platformName(p string) string {
-	if p == "web" {
+	switch p {
+	case "web":
 		return "Web"
+	case "android":
+		return "Android"
 	}
 	return p
+}
+
+// savingsUnit says what a savings table's sizes are of.
+func savingsUnit(p string) string {
+	if p == "android" {
+		return "the engine library, libgodot_android.so, which an APK stores as it is (raw), each also compressed with brotli -q 11"
+	}
+	return "every file of the template, raw, and each compressed with brotli -q 11"
 }
 
 // describeSaving says what a template without the tip's option saves, or

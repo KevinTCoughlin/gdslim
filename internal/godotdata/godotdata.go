@@ -36,7 +36,10 @@
 //   - <version>/savings_web.json: what leaving each build option, module
 //     and class group out of a Web template saves, measured on reference
 //     builds by gensavings (go run ./internal/godotdata/gensavings -h); see
-//     analyze.Savings.
+//     analyze.Savings;
+//   - <version>/savings_android.json: the same for the Android engine
+//     library (libgodot_android.so, arm64-v8a, release), by gensavings
+//     -platform android.
 //
 // A version is Godot's major.minor, as project.godot's config/features names it.
 package godotdata
@@ -105,6 +108,10 @@ func ClassGroups(version string) ([]byte, error) { return read(version, "class_g
 // SavingsWeb returns the measured savings table for a Godot version's Web
 // templates.
 func SavingsWeb(version string) ([]byte, error) { return read(version, "savings_web.json") }
+
+// SavingsAndroid returns the measured savings table for a Godot version's
+// Android engine library (arm64-v8a, release).
+func SavingsAndroid(version string) ([]byte, error) { return read(version, "savings_android.json") }
 
 func read(version, name string) ([]byte, error) {
 	if !slices.Contains(Versions(), version) {

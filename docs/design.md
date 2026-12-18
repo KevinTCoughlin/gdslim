@@ -88,7 +88,10 @@ text server, the SVG module, ...), the report says:
 The savings come from a table measured per Godot version on reference builds,
 not from a build of each project, so tips are free to compute: for each
 option, a Web template built with only that option off, against the baseline
-with everything in (`go run ./internal/godotdata/gensavings`). They overlap,
+with everything in (`go run ./internal/godotdata/gensavings`). Android has
+a table of its own, of the arm64 engine library (`-platform android`): the
+same option saves another amount there, and an analysis quotes only its
+target's table. They overlap,
 so they are never summed, and a project's own build keeps less than the
 baseline, so what it saves can differ from the table either way.
 

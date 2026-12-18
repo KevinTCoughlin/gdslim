@@ -83,9 +83,9 @@ func mustMarshal(t *testing.T, v any) string {
 	return string(data)
 }
 
-// The table is of Web templates, so an analysis for another target quotes
-// no saving, and says so on each tip.
-func TestSavingsAreForWebOnly(t *testing.T) {
+// Each platform has its own table: an analysis for Android quotes what an
+// Android engine library loses, never a Web template's figure.
+func TestSavingsAreOfThePlatform(t *testing.T) {
 	fsys := fstest.MapFS{
 		"project.godot": {Data: []byte("config_version=5\n\n[application]\n\nconfig/features=PackedStringArray(\"4.8\")\n")},
 		"main.gd":       {Data: []byte("extends Node3D\n")},
@@ -98,18 +98,40 @@ func TestSavingsAreForWebOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if web.Savings.Godot == "" || android.Savings.Godot != "" {
-		t.Errorf("savings: web %q, android %q", web.Savings.Godot, android.Savings.Godot)
+	if web.Savings.Platform != PlatformWeb || web.Savings.Emscripten == "" || web.Savings.NDK != "" {
+		t.Errorf("web savings: %q, Emscripten %q, NDK %q", web.Savings.Platform, web.Savings.Emscripten, web.Savings.NDK)
 	}
-	measured := false
-	for _, tip := range web.Tips {
-		measured = measured || tip.Saving != nil
+	if android.Savings.Platform != PlatformAndroid || android.Savings.NDK == "" || android.Savings.Emscripten != "" {
+		t.Errorf("android savings: %q, Emscripten %q, NDK %q", android.Savings.Platform, android.Savings.Emscripten, android.Savings.NDK)
 	}
-	if !measured || len(android.Tips) == 0 {
-		t.Fatalf("web has a saving: %v; android tips: %d", measured, len(android.Tips))
+	if web.Savings.Baseline == android.Savings.Baseline {
+		t.Errorf("both tables have the baseline %+v", web.Savings.Baseline)
 	}
+	saving := func(a Result, option string) *Saving {
+		for _, tip := range a.Tips {
+			if tip.Option == option {
+				if tip.Saving == nil {
+					t.Errorf("%s: %s has no saving (%s)", a.Savings.Platform, option, tip.Unmeasured)
+				}
+				return tip.Saving
+			}
+		}
+		t.Errorf("%s: no tip for %s", a.Savings.Platform, option)
+		return nil
+	}
+	// The project keeps a 3D class, so both get this tip, each with its own
+	// table's entry.
+	const option = "disable_3d"
+	w, a := saving(web, option), saving(android, option)
+	if w == nil || a == nil {
+		t.FailNow()
+	}
+	if w.Size != web.Savings.Options[option].Size || a.Size != android.Savings.Options[option].Size || w.Size == a.Size {
+		t.Errorf("%s: web %+v, android %+v", option, w.Size, a.Size)
+	}
+	// Every Android tip has a saving of the Android table or a reason.
 	for _, tip := range android.Tips {
-		if tip.Saving != nil || tip.Unmeasured == "" {
+		if (tip.Saving == nil) == (tip.Unmeasured == "") {
 			t.Errorf("android %s: %+v, %q", tip.Option, tip.Saving, tip.Unmeasured)
 		}
 	}

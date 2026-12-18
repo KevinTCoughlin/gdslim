@@ -1,0 +1,241 @@
+{
+  "about": "Measured by go run ./internal/godotdata/gensavings -platform android; do not edit. Each entry is what the Android engine library (libgodot_android.so, arm64-v8a, release) built with only that option off is smaller by than the reference (an empty build profile: everything in), in bytes: the library as an APK holds it, raw (a Gradle export stores it uncompressed, and strips it again, which changes it by a few hundred bytes), and compressed with brotli -q 11, a guide to what a download of it weighs. The savings overlap, so they don't add up.",
+  "godot": "4.8.stable",
+  "emscripten": "",
+  "ndk": "29.0.14206865",
+  "platform": "android",
+  "preset": "safe",
+  "variant": "Android arm64-v8a, release",
+  "flags": [
+    "arch=arm64",
+    "lto=full",
+    "optimize=size_extra",
+    "platform=android",
+    "production=yes",
+    "swappy=no",
+    "target=template_release"
+  ],
+  "baseline": {
+    "raw": 48964952,
+    "brotli": 12927762
+  },
+  "options": {
+    "accesskit": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "sdl",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "alsa": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "d3d12": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "metal"
+      ]
+    },
+    "disable_2d": {
+      "raw": 3005000,
+      "brotli": 602303
+    },
+    "disable_3d": {
+      "raw": 9823232,
+      "brotli": 2438581
+    },
+    "disable_advanced_gui": {
+      "raw": 2674104,
+      "brotli": 606389
+    },
+    "disable_physics_3d": {
+      "raw": 3664840,
+      "brotli": 981607,
+      "with": {
+        "module_csg_enabled": false
+      }
+    },
+    "disable_xr": {
+      "raw": 1954920,
+      "brotli": 412043
+    },
+    "forward_mobile_renderer": {
+      "raw": 181952,
+      "brotli": 78183
+    },
+    "forward_plus_renderer": {
+      "raw": 765232,
+      "brotli": 395675
+    },
+    "metal": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "d3d12"
+      ]
+    },
+    "module_camera_enabled": {
+      "raw": 24968,
+      "brotli": 7729
+    },
+    "module_jolt_physics_enabled": {
+      "raw": 1235168,
+      "brotli": 400120
+    },
+    "module_openxr_enabled": {
+      "raw": 1569848,
+      "brotli": 331291
+    },
+    "module_raycast_enabled": {
+      "raw": 1049384,
+      "brotli": 268483
+    },
+    "module_text_server_adv_enabled": {
+      "raw": 1825184,
+      "brotli": 605721,
+      "with": {
+        "module_text_server_fb_enabled": true
+      }
+    },
+    "opengl3": {
+      "raw": 787464,
+      "brotli": 260051
+    },
+    "pulseaudio": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "x11",
+        "alsa",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "rendering_device": {
+      "raw": 5055936,
+      "brotli": 1722060
+    },
+    "sdl": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "wayland": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "x11": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "pulseaudio",
+        "alsa",
+        "d3d12",
+        "metal"
+      ]
+    }
+  },
+  "unmeasured": {
+    "brotli": "not measured yet (gensavings -only brotli)",
+    "disable_navigation_2d": "not measured yet (gensavings -only disable_navigation_2d)",
+    "disable_navigation_3d": "not measured yet (gensavings -only disable_navigation_3d)",
+    "disable_physics_2d": "not measured yet (gensavings -only disable_physics_2d)",
+    "graphite": "not measured yet (gensavings -only graphite)",
+    "module_astcenc_enabled": "not measured yet (gensavings -only module_astcenc_enabled)",
+    "module_basis_universal_enabled": "not measured yet (gensavings -only module_basis_universal_enabled)",
+    "module_bcdec_enabled": "not measured yet (gensavings -only module_bcdec_enabled)",
+    "module_bmp_enabled": "not measured yet (gensavings -only module_bmp_enabled)",
+    "module_csg_enabled": "not measured yet (gensavings -only module_csg_enabled)",
+    "module_dds_enabled": "not measured yet (gensavings -only module_dds_enabled)",
+    "module_enet_enabled": "not measured yet (gensavings -only module_enet_enabled)",
+    "module_etcpak_enabled": "not measured yet (gensavings -only module_etcpak_enabled)",
+    "module_fbx_enabled": "not measured yet (gensavings -only module_fbx_enabled)",
+    "module_freetype_enabled": "not measured yet (gensavings -only module_freetype_enabled)",
+    "module_gdscript_enabled": "not measured yet (gensavings -only module_gdscript_enabled)",
+    "module_gltf_enabled": "not measured yet (gensavings -only module_gltf_enabled)",
+    "module_godot_physics_2d_enabled": "not measured yet (gensavings -only module_godot_physics_2d_enabled)",
+    "module_godot_physics_3d_enabled": "not measured yet (gensavings -only module_godot_physics_3d_enabled)",
+    "module_gridmap_enabled": "not measured yet (gensavings -only module_gridmap_enabled)",
+    "module_hdr_enabled": "not measured yet (gensavings -only module_hdr_enabled)",
+    "module_interactive_music_enabled": "not measured yet (gensavings -only module_interactive_music_enabled)",
+    "module_jpg_enabled": "not measured yet (gensavings -only module_jpg_enabled)",
+    "module_jsonrpc_enabled": "not measured yet (gensavings -only module_jsonrpc_enabled)",
+    "module_ktx_enabled": "not measured yet (gensavings -only module_ktx_enabled)",
+    "module_mbedtls_enabled": "not measured yet (gensavings -only module_mbedtls_enabled)",
+    "module_meshoptimizer_enabled": "not measured yet (gensavings -only module_meshoptimizer_enabled)",
+    "module_mobile_vr_enabled": "not measured yet (gensavings -only module_mobile_vr_enabled)",
+    "module_mp3_enabled": "not measured yet (gensavings -only module_mp3_enabled)",
+    "module_msdfgen_enabled": "not measured yet (gensavings -only module_msdfgen_enabled)",
+    "module_multiplayer_enabled": "not measured yet (gensavings -only module_multiplayer_enabled)",
+    "module_noise_enabled": "not measured yet (gensavings -only module_noise_enabled)",
+    "module_ogg_enabled": "not measured yet (gensavings -only module_ogg_enabled)",
+    "module_svg_enabled": "not measured yet (gensavings -only module_svg_enabled)",
+    "module_text_server_fb_enabled": "not measured: it is off unless it replaces the advanced text server, whose entry is measured with it in",
+    "module_tga_enabled": "not measured yet (gensavings -only module_tga_enabled)",
+    "module_theora_enabled": "not measured yet (gensavings -only module_theora_enabled)",
+    "module_tilemap_enabled": "not measured yet (gensavings -only module_tilemap_enabled)",
+    "module_tinyexr_enabled": "not measured yet (gensavings -only module_tinyexr_enabled)",
+    "module_upnp_enabled": "not measured yet (gensavings -only module_upnp_enabled)",
+    "module_vhacd_enabled": "not measured yet (gensavings -only module_vhacd_enabled)",
+    "module_visual_shader_enabled": "not measured yet (gensavings -only module_visual_shader_enabled)",
+    "module_vorbis_enabled": "not measured yet (gensavings -only module_vorbis_enabled)",
+    "module_webp_enabled": "not measured yet (gensavings -only module_webp_enabled)",
+    "module_webrtc_enabled": "not measured yet (gensavings -only module_webrtc_enabled)",
+    "module_websocket_enabled": "not measured yet (gensavings -only module_websocket_enabled)",
+    "module_webxr_enabled": "not measured yet (gensavings -only module_webxr_enabled)",
+    "module_zip_enabled": "not measured yet (gensavings -only module_zip_enabled)",
+    "vulkan": "not measured: an Android engine does not compile with only vulkan off (it is the one RenderingDevice driver there: see rendering_device)"
+  }
+}

@@ -24,12 +24,14 @@ type Savings struct {
 	About string `json:"about"`
 	// Godot, Emscripten, Platform, Preset, Variant and Flags say what was
 	// built: the source tree's version, the compiler's, and the template.
-	Godot      string   `json:"godot"`
-	Emscripten string   `json:"emscripten"`
-	Platform   string   `json:"platform"`
-	Preset     string   `json:"preset"`
-	Variant    string   `json:"variant"`
-	Flags      []string `json:"flags"`
+	Godot      string `json:"godot"`
+	Emscripten string `json:"emscripten"`
+	// NDK is the Android NDK's version, of an Android table.
+	NDK      string   `json:"ndk,omitempty"`
+	Platform string   `json:"platform"`
+	Preset   string   `json:"preset"`
+	Variant  string   `json:"variant"`
+	Flags    []string `json:"flags"`
 	// Baseline is the size of the reference template, with everything in.
 	Baseline Size `json:"baseline"`
 	// Options are the measured build options, by ID: those of BuildOptions,
@@ -138,9 +140,14 @@ func (s Savings) why(name string) string {
 	return noEntry
 }
 
-// loadSavings returns the Web savings table of a Godot version.
-func loadSavings(version string) (Savings, error) {
-	data, err := godotdata.SavingsWeb(version)
+// loadSavings returns the savings table of a Godot version for a platform
+// ("" is Web): Web templates, or the Android engine library.
+func loadSavings(version, platform string) (Savings, error) {
+	read := godotdata.SavingsWeb
+	if platform == PlatformAndroid {
+		read = godotdata.SavingsAndroid
+	}
+	data, err := read(version)
 	if err != nil {
 		return Savings{}, err
 	}
