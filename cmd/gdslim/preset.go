@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/kevintcoughlin/gdslim/internal/analyze"
 	"github.com/kevintcoughlin/gdslim/internal/export"
+	"github.com/kevintcoughlin/gdslim/internal/template"
 )
 
 // excludeUsage documents -exclude, which analyze and build share.
@@ -89,8 +91,9 @@ func exportExcludes(p export.WebPreset, extra analyze.Excludes) analyze.Excludes
 
 // analysisTarget says which native libraries the analysis reads for a
 // platform and preset: for Android, the GDExtension libraries a release
-// arm64 export with the preset's custom features loads; for Web, none.
-func analysisTarget(platform string, p export.WebPreset) analyze.Target {
+// export of the given ABIs with the preset's custom features loads; for
+// Web, none.
+func analysisTarget(platform string, p export.WebPreset, abis []string) analyze.Target {
 	if platform != platformAndroid {
 		return analyze.Target{}
 	}
@@ -100,5 +103,42 @@ func analysisTarget(platform string, p export.WebPreset) analyze.Target {
 			custom = append(custom, f)
 		}
 	}
-	return analyze.Target{Features: analyze.AndroidFeatures(custom...)}
+	return analyze.AndroidTarget(abis, custom...)
+}
+
+// androidABIUsage documents -android-abi, which analyze and build share.
+const androidABIUsage = "android: the ABIs to export for, comma-separated, of arm64-v8a, armeabi-v7a,\n" +
+	"x86_64 and x86 (default: the architectures the preset turns on; arm64-v8a if none)"
+
+// androidABIs returns the ABIs an Android export is for: those flag names
+// (-android-abi, comma-separated), else the ones the preset turns on, else
+// arm64-v8a. They come in template.AndroidABIs' order, arm64-v8a first,
+// whatever order they were given in.
+func androidABIs(flag string, p export.WebPreset) ([]string, error) {
+	asked := p.AndroidABIs()
+	if flag != "" {
+		asked = nil
+		for _, a := range strings.Split(flag, ",") {
+			if a = strings.TrimSpace(a); a == "" {
+				continue
+			}
+			if template.AndroidArch(a) == "" {
+				return nil, fmt.Errorf("-android-abi %q: want one or more of %s", a, strings.Join(template.AndroidABIs(), ", "))
+			}
+			asked = append(asked, a)
+		}
+		if len(asked) == 0 {
+			return nil, fmt.Errorf("-android-abi %q names no ABI: want one or more of %s", flag, strings.Join(template.AndroidABIs(), ", "))
+		}
+	}
+	if len(asked) == 0 {
+		return []string{template.AndroidABI}, nil
+	}
+	var out []string
+	for _, a := range template.AndroidABIs() {
+		if slices.Contains(asked, a) {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }

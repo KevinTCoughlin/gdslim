@@ -53,6 +53,10 @@ type Target struct {
 	// release. Empty means no native library is read: the Web analysis,
 	// whose build refuses presets with GDExtension support.
 	Features []string
+	// More are the feature tags of the export's other architectures, a set
+	// each: an Android export for several ABIs ships a library for each,
+	// and all are read.
+	More [][]string
 }
 
 // Platform is the platform whose template is built: PlatformAndroid for an
@@ -65,11 +69,41 @@ func (t Target) Platform() string {
 	return PlatformWeb
 }
 
+// androidArchTags are the architecture feature tags of each Android ABI
+// (EditorExportPlatformAndroid's ABI table), with the ABI's own name.
+var androidArchTags = map[string][]string{
+	"arm64-v8a":   {"arm64", "arm64-v8a"},
+	"armeabi-v7a": {"arm32", "armeabi-v7a"},
+	"x86_64":      {"x86_64"},
+	"x86":         {"x86_32", "x86"},
+}
+
 // AndroidFeatures are the feature tags of a release export for Android
 // arm64 (EditorExportPlatformAndroid's preset and platform features, and
 // the export's own), with the preset's custom features.
 func AndroidFeatures(custom ...string) []string {
-	return append([]string{"android", "mobile", "arm64", "arm64-v8a", "etc2", "astc", "template", "release", "template_release"}, custom...)
+	return AndroidFeaturesFor("arm64-v8a", custom...)
+}
+
+// AndroidFeaturesFor is AndroidFeatures for one ABI: the tags that pick a
+// GDExtension's library for it. An export for several ABIs picks a library
+// for each.
+func AndroidFeaturesFor(abi string, custom ...string) []string {
+	tags := append([]string{"android", "mobile"}, androidArchTags[abi]...)
+	return append(append(tags, "etc2", "astc", "template", "release", "template_release"), custom...)
+}
+
+// AndroidTarget is the target of a release export for the given Android
+// ABIs (arm64-v8a if none), with the preset's custom features.
+func AndroidTarget(abis []string, custom ...string) Target {
+	if len(abis) == 0 {
+		abis = []string{"arm64-v8a"}
+	}
+	t := Target{Features: AndroidFeaturesFor(abis[0], custom...)}
+	for _, abi := range abis[1:] {
+		t.More = append(t.More, AndroidFeaturesFor(abi, custom...))
+	}
+	return t
 }
 
 // ExtensionUse is what the analysis read from one GDExtension.
@@ -93,12 +127,44 @@ var extensionClasses = []string{"GDExtension", "GDExtensionManager"}
 // them. A .gdextension with no library for the target is skipped, as the
 // engine skips it. A library that is listed but missing is an error: the
 // export would ship the game without it.
+//
+// For a target of several architectures (Target.More) it reads the library
+// of each, and an extension's entry lists them all: one extension may name
+// a class only in the code built for one of them.
 func ProjectExtensions(project fs.FS, excluded Excludes, target Target, isClass func(string) bool, classNames []string) ([]ExtensionUse, error) {
 	if len(target.Features) == 0 {
 		return nil, nil
 	}
+	uses, err := extensionsFor(project, excluded, target.Features, isClass, classNames)
+	if err != nil {
+		return nil, err
+	}
+	for _, features := range target.More {
+		more, err := extensionsFor(project, excluded, features, isClass, classNames)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range more {
+			i := slices.IndexFunc(uses, func(u ExtensionUse) bool { return u.File == m.File })
+			if i < 0 {
+				uses = append(uses, m)
+				continue
+			}
+			for _, lib := range m.Libraries {
+				if !slices.Contains(uses[i].Libraries, lib) {
+					uses[i].Libraries = append(uses[i].Libraries, lib)
+				}
+			}
+			uses[i].Classes = slices.Compact(slices.Sorted(slices.Values(append(uses[i].Classes, m.Classes...))))
+		}
+	}
+	return uses, nil
+}
+
+// extensionsFor is ProjectExtensions for one set of feature tags.
+func extensionsFor(project fs.FS, excluded Excludes, targetFeatures []string, isClass func(string) bool, classNames []string) ([]ExtensionUse, error) {
 	features := map[string]bool{}
-	for _, f := range target.Features {
+	for _, f := range targetFeatures {
 		features[f] = true
 	}
 	var uses []ExtensionUse
@@ -120,7 +186,7 @@ func ProjectExtensions(project fs.FS, excluded Excludes, target Target, isClass 
 		}
 		libPath, ok := ConfigString(lib)
 		if !ok || libPath == "" {
-			return fmt.Errorf("%s: the library for %s is %s, which gdslim cannot read as a path", p, strings.Join(target.Features, "."), lib)
+			return fmt.Errorf("%s: the library for %s is %s, which gdslim cannot read as a path", p, strings.Join(targetFeatures, "."), lib)
 		}
 		paths := []string{libPath}
 		if deps, ok := bestTagged(values, "dependencies/", features); ok {
@@ -137,7 +203,7 @@ func ProjectExtensions(project fs.FS, excluded Excludes, target Target, isClass 
 			if errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("%s lists %s for %s, but the project has no such file: build the extension for the target first, "+
 					"since gdslim reads the library for the engine classes it names, and the export would ship the game without it",
-					p, lp, strings.Join(target.Features, "."))
+					p, lp, strings.Join(targetFeatures, "."))
 			}
 			if err != nil {
 				return err

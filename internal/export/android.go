@@ -30,15 +30,55 @@ var androidABIs = []string{"armeabi-v7a", "arm64-v8a", "x86", "x86_64"}
 // template.
 func (p WebPreset) Gradle() bool { return truthy(p.Options["gradle_build/use_gradle_build"]) }
 
+// The formats an Android preset exports (gradle_build/export_format): an
+// APK, or an Android App Bundle, which needs a Gradle build.
+const (
+	FormatAPK = "apk"
+	FormatAAB = "aab"
+)
+
+// AndroidABIs returns the ABIs an Android preset turns on
+// (architectures/<abi>), in the editor's order.
+func (p WebPreset) AndroidABIs() []string {
+	var out []string
+	for _, a := range androidABIs {
+		if truthy(p.Options["architectures/"+a]) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// AndroidFormat returns the format an Android preset exports: FormatAPK,
+// or FormatAAB. An AAR (a library for another app to embed, not a game to
+// install) is an error.
+func (p WebPreset) AndroidFormat() (string, error) {
+	switch strings.TrimSpace(p.Options["gradle_build/export_format"]) {
+	case "", "0":
+		return FormatAPK, nil
+	case "1":
+		return FormatAAB, nil
+	case "2":
+		return "", errors.New("the preset exports an AAR (gradle_build/export_format=2), a library for another app, which gdslim does not build: pass -android-format apk or aab")
+	}
+	return "", fmt.Errorf("the preset's gradle_build/export_format is %s: want 0 (APK) or 1 (AAB)", p.Options["gradle_build/export_format"])
+}
+
 // AndroidOptions are the options gdslim sets on an Android preset to export
-// one ABI as an APK: that ABI on and the others off, and the APK format.
-// pkg, if not empty, replaces the application id (package/unique_name).
-func AndroidOptions(abi, pkg string) map[string]string {
+// the given ABIs in the given format (FormatAPK or FormatAAB): those ABIs
+// on and the others off, and the format. pkg, if not empty, replaces the
+// application id (package/unique_name).
+func AndroidOptions(abis []string, format, pkg string) map[string]string {
 	set := map[string]string{"gradle_build/export_format": "0"}
+	if format == FormatAAB {
+		set["gradle_build/export_format"] = "1"
+	}
 	for _, a := range androidABIs {
 		set["architectures/"+a] = "false"
 	}
-	set["architectures/"+abi] = "true"
+	for _, a := range abis {
+		set["architectures/"+a] = "true"
+	}
 	if pkg != "" {
 		set["package/unique_name"] = quote(pkg)
 	}
@@ -46,23 +86,21 @@ func AndroidOptions(abi, pkg string) map[string]string {
 }
 
 // AndroidNotes says what AndroidOptions changes in the preset.
-func (p WebPreset) AndroidNotes(abi, pkg string) []string {
+func (p WebPreset) AndroidNotes(abis []string, format, pkg string) []string {
 	var notes []string
-	var others []string
-	for _, a := range androidABIs {
-		if a != abi && truthy(p.Options["architectures/"+a]) {
-			others = append(others, a)
+	if own := p.AndroidABIs(); !sameSet(own, abis) {
+		was := "none"
+		if len(own) > 0 {
+			was = strings.Join(own, ", ")
 		}
+		notes = append(notes, fmt.Sprintf("the export is for %s, not the preset's architectures (%s)", strings.Join(abis, ", "), was))
 	}
-	if len(others) > 0 || !truthy(p.Options["architectures/"+abi]) {
-		note := "only " + abi + " is exported: gdslim builds the engine for no other ABI yet"
-		if len(others) > 0 {
-			note += " (the preset also turns on " + strings.Join(others, ", ") + ")"
+	if own, err := p.AndroidFormat(); err != nil || own != format {
+		was := "AAR"
+		if err == nil {
+			was = strings.ToUpper(own)
 		}
-		notes = append(notes, note)
-	}
-	if truthy(p.Options["gradle_build/export_format"]) {
-		notes = append(notes, "the export is an APK, not the preset's AAB")
+		notes = append(notes, fmt.Sprintf("the export is an %s, not the preset's %s", strings.ToUpper(format), was))
 	}
 	if pkg != "" {
 		notes = append(notes, "the application id is "+pkg+" (-android-package), not the preset's "+p.Option("package/unique_name"))
@@ -74,6 +112,19 @@ func (p WebPreset) AndroidNotes(abi, pkg string) []string {
 		notes = append(notes, "encryption is turned off: gdslim's templates are built without an encryption key")
 	}
 	return notes
+}
+
+// sameSet reports whether a and b hold the same strings, in any order.
+func sameSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, x := range a {
+		if !slices.Contains(b, x) {
+			return false
+		}
+	}
+	return true
 }
 
 // rewriteZip copies the archive src to dst, entry by entry as stored,
@@ -145,16 +196,24 @@ func rewriteZip(src, dst string, replace map[string]string, drop func(name strin
 
 // AndroidTemplate writes dst, an APK template for exports without Gradle
 // (custom_template/release): the official template official
-// (android_release.apk) with the engine library of abi replaced by engine,
-// and without the libraries of every other ABI, so an export can never mix
-// gdslim's engine for one ABI with the official one for another.
-// Everything else (the Java side, the manifest, the resources and
-// libc++_shared.so) is the official template's; the export signs the APK
-// it makes from it.
-func AndroidTemplate(official, engine, abi, engineName, dst string) error {
-	lib := "lib/" + abi + "/"
-	return rewriteZip(official, dst, map[string]string{lib + engineName: engine}, func(name string) bool {
-		return strings.HasPrefix(name, "lib/") && !strings.HasPrefix(name, lib)
+// (android_release.apk) with the engine library of each ABI in engines
+// (ABI to file) replaced, and without the libraries of every other ABI, so
+// an export can never mix gdslim's engine for one ABI with the official one
+// for another. Everything else (the Java side, the manifest, the resources
+// and libc++_shared.so) is the official template's; the export signs the
+// APK it makes from it.
+func AndroidTemplate(official string, engines map[string]string, engineName, dst string) error {
+	replace := map[string]string{}
+	for abi, engine := range engines {
+		replace["lib/"+abi+"/"+engineName] = engine
+	}
+	return rewriteZip(official, dst, replace, func(name string) bool {
+		abi, _, ok := strings.Cut(strings.TrimPrefix(name, "lib/"), "/")
+		if !strings.HasPrefix(name, "lib/") || !ok {
+			return false
+		}
+		_, keep := engines[abi]
+		return !keep
 	})
 }
 
@@ -162,14 +221,19 @@ func AndroidTemplate(official, engine, abi, engineName, dst string) error {
 // template, relative to the project's android/build folder.
 const GradleEngineAAR = "libs/release/godot-lib.template_release.aar"
 
-// SetGradleEngine puts engine in place of the engine library of abi in the
-// release AAR of the Gradle build template installed in buildDir (the
-// project's android/build). A Gradle export ignores custom_template: the
-// library the Gradle project links is the one in this archive.
-func SetGradleEngine(buildDir, engine, abi, engineName string) error {
+// SetGradleEngine puts each ABI's engine (engines: ABI to file) in place of
+// that ABI's engine library in the release AAR of the Gradle build template
+// installed in buildDir (the project's android/build). A Gradle export
+// ignores custom_template: the libraries the Gradle project links are the
+// ones in this archive, and it packs only the ABIs the preset turns on.
+func SetGradleEngine(buildDir string, engines map[string]string, engineName string) error {
 	aar := filepath.Join(buildDir, filepath.FromSlash(GradleEngineAAR))
 	tmp := aar + ".gdslim"
-	if err := rewriteZip(aar, tmp, map[string]string{"jni/" + abi + "/" + engineName: engine}, nil); err != nil {
+	replace := map[string]string{}
+	for abi, engine := range engines {
+		replace["jni/"+abi+"/"+engineName] = engine
+	}
+	if err := rewriteZip(aar, tmp, replace, nil); err != nil {
 		return fmt.Errorf("putting the engine into the Gradle build template: %w", err)
 	}
 	return os.Rename(tmp, aar)
@@ -195,15 +259,19 @@ type APK struct {
 }
 
 // InspectAPK reads the engine library of abi and the names of the other
-// native libraries from an exported APK. It fails if the APK has no engine
-// library for the ABI.
-func InspectAPK(ctx context.Context, apk, abi, engineName, brotli, cacheDir string) (APK, error) {
+// native libraries from an exported APK, or from an Android App Bundle
+// (format FormatAAB), whose base module holds them under base/lib/ and
+// deflated. It fails if the file has no engine library for the ABI.
+func InspectAPK(ctx context.Context, apk, format, abi, engineName, brotli, cacheDir string) (APK, error) {
 	r, err := zip.OpenReader(apk)
 	if err != nil {
 		return APK{}, fmt.Errorf("%s: %w", apk, err)
 	}
 	defer func() { _ = r.Close() }()
 	lib := "lib/" + abi + "/"
+	if format == FormatAAB {
+		lib = "base/" + lib
+	}
 	var info APK
 	found := false
 	for _, f := range r.File {

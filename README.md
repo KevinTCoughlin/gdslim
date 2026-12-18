@@ -286,10 +286,9 @@ analyzing the project can't see.
 ./gdslim build -platform android -preset safe -o out path/to/project
 ```
 
-The same three exports as for Web, as APKs for arm64-v8a
-(`out/official/game.apk`, `out/baseline/game.apk`, `out/slim/game.apk`),
-with the same analysis, template cache, source tree lock and `build.json`.
-Release only, and one ABI, so far.
+The same three exports as for Web, as APKs (`out/official/game.apk`,
+`out/baseline/game.apk`, `out/slim/game.apk`), with the same analysis,
+template cache, source tree lock and `build.json`. Release only, so far.
 
 What gdslim compiles for Android is the engine library,
 `libgodot_android.so`: the baseline with every class and module, and the
@@ -301,10 +300,29 @@ templates, with the NDK version in place of Emscripten's.
 
 It exports with the project's own Android preset (the one the editor runs,
 or `-export-preset <name>`; a project without one is refused), and
-`build.json` lists what it changes: only arm64-v8a is turned on, the export
-is an APK even if the preset asks for an AAB, encryption is off, and
+`build.json` lists what it changes: encryption is off, and
 `-android-package` replaces the application id in all three exports, so they
 install beside the game instead of over it.
+
+**ABIs.** The export is for the architectures the preset turns on
+(`architectures/arm64-v8a` and so on; arm64-v8a if it turns on none), or
+for those `-android-abi` names: `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`,
+comma-separated. Each ABI takes two engine builds, the slim one and the
+baseline, from the one profile; `build.json`'s `android.abis` lists them,
+and `android.others` has the engines and libraries of every ABI after the
+first. The analysis reads a GDExtension's library for each ABI. The module
+rules are those of arm64-v8a, which builds every module any Android ABI
+does (the 32-bit ones build no `raycast`).
+
+**AAB.** A preset that exports an Android App Bundle
+(`gradle_build/export_format=1`) is exported as one, `game.aab` in each
+folder; `-android-format apk` or `aab` overrides the preset. A bundle needs
+a Gradle preset, as in the editor. A bundle is what a store takes, not what
+a phone downloads: the store makes each device an APK with its own ABI's
+libraries, so `sizes` of a bundle compare the bundles, and a download is
+smaller. `bundletool build-apks` and `get-size total` give a device's
+download; [benchmarks/README.md](benchmarks/README.md#aab-and-a-second-abi)
+has both for one project.
 
 - A preset that exports with the **prebuilt APK template** gets a copy of
   the official `android_release.apk` with the engine library replaced, and
@@ -324,12 +342,13 @@ keystore will do for an APK that is only measured or tried on a phone.
 `build.json`'s `sizes` compare the three APKs, raw, gzip and brotli (an app
 store compresses what it delivers). An APK is one file, so the profile's
 part is read from the engine library's entry in the baseline and the slim
-APK, and the rest of the difference goes to `-exclude`. Its `android`
-section has each APK's engine library (size and SHA-256) and its other
-native libraries. An APK that lacks a native library the official APK has
-is an error, as is, without Gradle, an engine that is not byte for byte the
-one built; Gradle strips the library again, so there only its size is
-checked.
+APK (every ABI's, added up), and the rest of the difference goes to
+`-exclude`. Its `android` section has each APK's engine library (size and
+SHA-256) and its other native libraries, for each ABI. An APK that lacks a
+native library the official APK has for the same ABI is an error, as is,
+without Gradle, an engine that is not byte for byte the one built; Gradle
+strips the library again, so there only its size is checked. A bundle holds
+its libraries deflated, so there the engine's part is its deflated entry.
 
 #### Projects with a GDExtension
 

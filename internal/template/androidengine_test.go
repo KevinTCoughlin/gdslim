@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -25,11 +26,31 @@ func TestAndroidVariant(t *testing.T) {
 		t.Error(err)
 	}
 	for _, bad := range []Variant{
-		{Platform: "ios"}, {Platform: Android}, {Platform: Android, Arch: "x86_64"}, {Arch: "arm64-v8a"},
+		{Platform: "ios"}, {Platform: Android}, {Platform: Android, Arch: "mips"}, {Platform: Android, Arch: "arm64"}, {Arch: "arm64-v8a"},
 		{Platform: Android, Arch: AndroidABI, Debug: true}, {Platform: Android, Arch: AndroidABI, Threads: true},
 	} {
 		if bad.Check() == nil {
 			t.Errorf("%+v passes Check", bad)
+		}
+	}
+	// Every ABI Godot builds, each by its SCons name, into its own folder
+	// and cache file.
+	if got := AndroidABIs(); !slices.Equal(got, []string{"arm64-v8a", "armeabi-v7a", "x86_64", "x86"}) {
+		t.Errorf("AndroidABIs = %v", got)
+	}
+	for abi, arch := range map[string]string{"arm64-v8a": "arm64", "armeabi-v7a": "arm32", "x86_64": "x86_64", "x86": "x86_32"} {
+		o := AndroidVariantFor(abi)
+		if err := o.Check(); err != nil {
+			t.Errorf("%s: %v", abi, err)
+		}
+		if got := strings.Join(o.SConsArgs(), " "); got != "platform=android arch="+arch+" target=template_release swappy=no" {
+			t.Errorf("%s: SConsArgs = %s", abi, got)
+		}
+		if o.BuiltFile() != "platform/android/java/lib/libs/release/"+abi+"/libgodot_android.so" || o.TemplateName() != "libgodot_android."+abi+".release.so" {
+			t.Errorf("%s: %s, %s", abi, o.BuiltFile(), o.TemplateName())
+		}
+		if abi != AndroidABI && NewKey("4.8.stable", "", nil, Flags(Presets["safe"], o)).Hash() == NewKey("4.8.stable", "", nil, Flags(Presets["safe"], v)).Hash() {
+			t.Errorf("%s has arm64-v8a's cache key", abi)
 		}
 	}
 	for _, web := range []Variant{{}, {Threads: true}, {Debug: true}} {

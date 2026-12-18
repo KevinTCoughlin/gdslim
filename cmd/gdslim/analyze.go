@@ -237,6 +237,7 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 	var opts analyze.Options
 	flags.BoolVar(&opts.AllMembers, "all-members", false, allMembersUsage)
 	platform := flags.String("platform", platformWeb, platformUsage+";\nfor android, also reads the GDExtension libraries the export ships\nfor the engine classes they name, and takes the Android preset")
+	androidABI := flags.String("android-abi", "", androidABIUsage+":\nthe GDExtension libraries of each are read")
 	tips := flags.Bool("tips", false, "also print the report's tips on stderr: what in the project keeps each build option the build keeps,\nand what a template without it saves")
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -258,14 +259,18 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "gdslim analyze: -platform %q: want web or android\n", *platform)
 		return 2
 	}
-	if err := analyzeProject(flags.Arg(0), *version, *editor, *presetName, *platform, extra, opts, *out, *tips, stdout, stderr); err != nil {
+	if *androidABI != "" && *platform != platformAndroid {
+		_, _ = fmt.Fprintln(stderr, "gdslim analyze: -android-abi is for -platform android")
+		return 2
+	}
+	if err := analyzeProject(flags.Arg(0), *version, *editor, *presetName, *platform, *androidABI, extra, opts, *out, *tips, stdout, stderr); err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim analyze: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func analyzeProject(dir, version, editor, presetName, platform string, extra analyze.Excludes, opts analyze.Options, out string, tips bool, stdout, stderr io.Writer) error {
+func analyzeProject(dir, version, editor, presetName, platform, androidABI string, extra analyze.Excludes, opts analyze.Options, out string, tips bool, stdout, stderr io.Writer) error {
 	projectGodot, err := os.ReadFile(filepath.Join(dir, "project.godot"))
 	if err != nil {
 		return fmt.Errorf("%s: no project.godot, so not a Godot project", dir)
@@ -280,7 +285,13 @@ func analyzeProject(dir, version, editor, presetName, platform string, extra ana
 	if err != nil {
 		return err
 	}
-	opts.Target = analysisTarget(platform, preset)
+	if platform == platformAndroid {
+		abis, err := androidABIs(androidABI, preset)
+		if err != nil {
+			return err
+		}
+		opts.Target = analysisTarget(platform, preset, abis)
+	}
 	excluded := exportExcludes(preset, extra)
 	notImported, err := analyze.StaleImports(os.DirFS(dir), version, excluded)
 	if err != nil {

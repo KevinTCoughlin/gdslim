@@ -71,14 +71,20 @@ and Emscripten (the version Godot's CI uses, 6.0.12 for 4.8):
 
 Android (-platform android)
 
-The same three exports, as APKs (official/game.apk, baseline/game.apk,
-slim/game.apk), for arm64-v8a, release only. What gdslim builds is the
-engine library, libgodot_android.so, with the NDK the source tree names
+The same three exports, release only, as APKs (official/game.apk,
+baseline/game.apk, slim/game.apk) or, for a preset that exports an Android
+App Bundle, as AABs (game.aab). What gdslim builds is the engine library,
+libgodot_android.so, for each ABI the preset turns on (arm64-v8a,
+armeabi-v7a, x86_64, x86), with the NDK the source tree names
 (platform/android/detect.py), from -android-sdk; everything else in each
-APK is the official template's. It exports with the project's own Android
-preset (the one the editor runs, or -export-preset), with these changes:
-arm64-v8a alone, an APK even if the preset asks for an AAB, encryption off,
-and the application id -android-package gives, if any.
+export is the official template's. That is two engine builds an ABI, the
+slim one and the baseline. It exports with the project's own Android preset
+(the one the editor runs, or -export-preset), with these changes:
+encryption off, the application id -android-package gives, if any, and the
+ABIs and the format -android-abi and -android-format give, if any. An AAB
+needs a Gradle preset, as in the editor. An AAB is what a store takes, not
+what a phone downloads: the store makes each phone an APK with its ABI's
+libraries alone, so its size is not a download size.
 
 A preset that exports with the prebuilt APK template gets, as its custom
 template, a copy of the official android_release.apk with the engine
@@ -201,6 +207,8 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	}
 	platform := flags.String("platform", platformWeb, platformUsage+" (gdslim build -platform android -h\nsays what an Android build needs)")
 	androidPackage := flags.String("android-package", "", "android: the application id of all three exports, such as com.example.game.gdslim,\nto install them beside the game itself (default: the preset's)")
+	androidABI := flags.String("android-abi", "", androidABIUsage+";\neach takes two engine builds, the slim one and the baseline")
+	androidFormat := flags.String("android-format", "", "android: apk or aab, an Android App Bundle, which needs a preset that exports\nwith Gradle (default: the preset's gradle_build/export_format)")
 	presetName := flags.String("preset", "safe", "safe (nothing a player can see changes) or smallest (also the simpler text server)")
 	profile := flags.String("profile", "", "a build profile gdslim analyze wrote\n(default: analyze the project, as gdslim analyze does)")
 	var excludes repeated
@@ -232,12 +240,12 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	}
 	switch *platform {
 	case platformWeb:
-		if *androidPackage != "" {
-			_, _ = fmt.Fprintln(stderr, "gdslim build: -android-package is for -platform android")
+		if *androidPackage != "" || *androidABI != "" || *androidFormat != "" {
+			_, _ = fmt.Fprintln(stderr, "gdslim build: -android-package, -android-abi and -android-format are for -platform android")
 			return 2
 		}
 	case platformAndroid:
-		if msg := androidFlagError(*debug, *fromCache, *androidPackage); msg != "" {
+		if msg := androidFlagError(*debug, *fromCache, *androidPackage, *androidFormat); msg != "" {
 			_, _ = fmt.Fprintf(stderr, "gdslim build: %s\n", msg)
 			return 2
 		}
@@ -283,7 +291,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	tc.Progress = stderr
 	b := builder{tc: tc, godot: *godot, cache: *cache, official: *official, debug: *debug, analyzeOpts: opts, stderr: stderr,
-		platform: *platform, androidPackage: *androidPackage, copyAll: *copyAll}
+		platform: *platform, androidPackage: *androidPackage, androidABI: *androidABI, androidFormat: *androidFormat, copyAll: *copyAll}
 	if *fromCache != "" {
 		data, err := os.ReadFile(*fromCache)
 		if err == nil {
@@ -333,6 +341,9 @@ type builder struct {
 	platform string
 	// androidPackage is -android-package.
 	androidPackage string
+	// androidABI is -android-abi and androidFormat -android-format; empty
+	// for the preset's own.
+	androidABI, androidFormat string
 	// copyAll is -copy-all: the copy also holds what the editor never reads.
 	copyAll bool
 }
@@ -357,9 +368,17 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 		return buildReport{}, err
 	}
 	var variant template.Variant
+	var abis []string
+	format := export.FormatAPK
 	if b.android() {
-		variant = template.AndroidVariant()
-		b.analyzeOpts.Target = analysisTarget(b.platform, webPreset)
+		if abis, err = androidABIs(b.androidABI, webPreset); err != nil {
+			return buildReport{}, err
+		}
+		if format, err = androidFormat(b.androidFormat, webPreset); err != nil {
+			return buildReport{}, err
+		}
+		variant = template.AndroidVariantFor(abis[0])
+		b.analyzeOpts.Target = analysisTarget(b.platform, webPreset, abis)
 	} else {
 		if err := webPreset.Check(); err != nil {
 			return buildReport{}, err
@@ -375,7 +394,8 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 		if webPreset.Gradle() {
 			how = "the Gradle build template"
 		}
-		_, _ = fmt.Fprintf(b.stderr, "Export: with the project's Android export preset %q (%s)\n", webPreset.Name, how)
+		_, _ = fmt.Fprintf(b.stderr, "Export: with the project's Android export preset %q (%s), an %s for %s\n",
+			webPreset.Name, how, strings.ToUpper(format), strings.Join(abis, ", "))
 	} else if webPreset.Stock() {
 		_, _ = fmt.Fprintln(b.stderr, "Export: the project has no Web export preset; exporting with gdslim's stock preset")
 	} else {
@@ -508,7 +528,7 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	}
 	if b.android() {
 		report.Platform, report.Emscripten, report.NDK = platformAndroid, "", emscripten
-		report.ExportPreset.Notes = webPreset.AndroidNotes(variant.Arch, b.androidPackage)
+		report.ExportPreset.Notes = webPreset.AndroidNotes(abis, format, b.androidPackage)
 	}
 	delete(report.ExportPreset.Options, "custom_template/debug")
 	delete(report.ExportPreset.Options, "custom_template/release")
@@ -520,13 +540,22 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 		report.Analysis = filepath.Join(out, analysisFile)
 	}
 
-	tmpl, base, err := b.templates(ctx, logs, profile, preset, variant, godotVersion, emscripten, out)
+	tmpl, base, err := b.templates(ctx, logs, "scons.log", profile, preset, variant, godotVersion, emscripten, out)
 	if err != nil {
 		return buildReport{}, err
 	}
 	report.Template, report.BaselineTemplate = tmpl, base
 	if b.android() {
-		return b.exportAndroid(ctx, editor, editorLog.Name(), work, out, official, godotVersion, webPreset, report)
+		// The other ABIs' engines, from the same profile and flags.
+		engines := []abiEngines{{ABI: abis[0], Template: tmpl, Baseline: base}}
+		for _, abi := range abis[1:] {
+			t, bl, err := b.templates(ctx, logs, "scons-"+abi+".log", profile, preset, template.AndroidVariantFor(abi), godotVersion, emscripten, out)
+			if err != nil {
+				return buildReport{}, err
+			}
+			engines = append(engines, abiEngines{ABI: abi, Template: t, Baseline: bl})
+		}
+		return b.exportAndroid(ctx, editor, editorLog.Name(), work, out, official, godotVersion, format, engines, webPreset, report)
 	}
 
 	presets := filepath.Join(work, "export_presets.cfg")
@@ -618,7 +647,7 @@ func checkOutput(project, out string) error {
 // templates builds the profile's template and the baseline, or takes them
 // from the cache; with -from-cache, only takes them, and writes a
 // template.Request in out for those the cache lacks.
-func (b builder) templates(ctx context.Context, logs string, profile []byte, preset template.Preset, variant template.Variant, godotVersion, emscripten, out string) (tmpl, base template.Result, err error) {
+func (b builder) templates(ctx context.Context, logs, logName string, profile []byte, preset template.Preset, variant template.Variant, godotVersion, emscripten, out string) (tmpl, base template.Result, err error) {
 	compiler := "Emscripten"
 	if variant.IsAndroid() {
 		compiler = "NDK"
@@ -649,7 +678,7 @@ func (b builder) templates(ctx context.Context, logs string, profile []byte, pre
 		}
 		return tmpl, base, nil
 	}
-	sconsLog, err := os.Create(filepath.Join(logs, "scons.log"))
+	sconsLog, err := os.Create(filepath.Join(logs, logName))
 	if err != nil {
 		return tmpl, base, err
 	}

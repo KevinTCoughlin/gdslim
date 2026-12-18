@@ -214,3 +214,85 @@ func TestLibraryClassesKeepsNamesStoredEndToEnd(t *testing.T) {
 		t.Errorf("LibraryClasses = %v, want %v", got, names)
 	}
 }
+
+// An export for several ABIs ships a library for each: all are read, and a
+// class only one of them names is kept. An ABI the extension has no library
+// for is skipped, as for a single one.
+func TestProjectExtensionsReadsEveryABI(t *testing.T) {
+	fsys := fstest.MapFS{
+		"project.godot": {Data: []byte("config/features=PackedStringArray(\"4.8\")\n")},
+		"game.gdextension": {Data: []byte("[libraries]\n\n" +
+			"android.release.arm64 = \"res://lib/arm64/libgame.so\"\n" +
+			"android.release.x86_64 = \"res://lib/x86_64/libgame.so\"\n" +
+			"android.release.arm32 = \"res://lib/arm32/libgame.so\"\n")},
+		"second.gdextension":      {Data: []byte("[libraries]\n\nandroid.x86_64 = \"res://lib/x86_64/libsecond.so\"\n")},
+		"lib/arm64/libgame.so":    {Data: []byte("\x00Sprite2D\x00")},
+		"lib/x86_64/libgame.so":   {Data: []byte("\x00Sprite2D\x00Timer\x00")},
+		"lib/arm32/libgame.so":    {Data: []byte("\x00Tween\x00")},
+		"lib/x86_64/libsecond.so": {Data: []byte("\x00CPUParticles3D\x00")},
+	}
+	names := []string{"CPUParticles3D", "GDExtension", "GDExtensionManager", "Sprite2D", "Timer", "Tween"}
+	isClass := func(n string) bool { return slices.Contains(names, n) }
+	find := func(uses []ExtensionUse, file string) ExtensionUse {
+		for _, u := range uses {
+			if u.File == file {
+				return u
+			}
+		}
+		return ExtensionUse{}
+	}
+
+	one, err := ProjectExtensions(fsys, nil, AndroidTarget(nil), isClass, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(one) != 1 || !slices.Equal(one[0].Libraries, []string{"lib/arm64/libgame.so"}) || slices.Contains(one[0].Classes, "Timer") {
+		t.Errorf("arm64-v8a alone: %+v", one)
+	}
+	both, err := ProjectExtensions(fsys, nil, AndroidTarget([]string{"arm64-v8a", "x86_64"}), isClass, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	game, second := find(both, "game.gdextension"), find(both, "second.gdextension")
+	if len(both) != 2 || !slices.Equal(game.Libraries, []string{"lib/arm64/libgame.so", "lib/x86_64/libgame.so"}) ||
+		!slices.Equal(game.Classes, []string{"GDExtension", "GDExtensionManager", "Sprite2D", "Timer"}) ||
+		!slices.Equal(second.Libraries, []string{"lib/x86_64/libsecond.so"}) || !slices.Contains(second.Classes, "CPUParticles3D") {
+		t.Errorf("arm64-v8a and x86_64: %+v", both)
+	}
+	// Each ABI by its own tags: armeabi-v7a is arm32, x86 is x86_32.
+	for abi, want := range map[string][]string{"armeabi-v7a": {"arm32", "armeabi-v7a"}, "x86": {"x86_32", "x86"}, "x86_64": {"x86_64"}, "arm64-v8a": {"arm64", "arm64-v8a"}} {
+		tags := AndroidFeaturesFor(abi, "demo")
+		for _, w := range append(want, "android", "release", "demo") {
+			if !slices.Contains(tags, w) {
+				t.Errorf("%s: tags %v lack %q", abi, tags, w)
+			}
+		}
+		for other, theirs := range map[string]string{"armeabi-v7a": "arm32", "x86": "x86_32", "x86_64": "x86_64", "arm64-v8a": "arm64"} {
+			if other != abi && slices.Contains(tags, theirs) {
+				t.Errorf("%s: tags %v hold %s's %q", abi, tags, other, theirs)
+			}
+		}
+	}
+	if !slices.Equal(AndroidFeatures("x"), AndroidFeaturesFor("arm64-v8a", "x")) {
+		t.Error("AndroidFeatures is not arm64-v8a's")
+	}
+	v7, err := ProjectExtensions(fsys, nil, AndroidTarget([]string{"armeabi-v7a"}), isClass, names)
+	if err != nil || len(v7) != 1 || !slices.Contains(v7[0].Classes, "Tween") || AndroidTarget([]string{"armeabi-v7a"}).Platform() != PlatformAndroid {
+		t.Errorf("armeabi-v7a: %+v, %v", v7, err)
+	}
+	// The profile keeps what either ABI's library names.
+	got, err := AnalyzeWith(fsys, "4.8", nil, Options{Target: AndroidTarget([]string{"arm64-v8a", "x86_64"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BuildOptions["disable_3d"] || got.BuildOptions["disable_2d"] {
+		t.Errorf("the profile turns off 2D or 3D, which the libraries name classes of: %v", got.BuildOptions)
+	}
+	arm, err := AnalyzeWith(fsys, "4.8", nil, Options{Target: AndroidTarget([]string{"arm64-v8a"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !arm.BuildOptions["disable_3d"] {
+		t.Error("arm64-v8a alone keeps 3D, which only the x86_64 library names a class of")
+	}
+}

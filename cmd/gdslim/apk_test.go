@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -57,11 +58,28 @@ func fakeAndroidEditor(args []string) int {
 	if err != nil || !ok {
 		return fail(fmt.Errorf("no preset %q: %v", preset, err))
 	}
-	if p.Options["architectures/arm64-v8a"] != "true" || p.Options["architectures/armeabi-v7a"] == "true" {
-		return fail(fmt.Errorf("preset %q exports other ABIs than arm64-v8a", preset))
+	abis := p.AndroidABIs()
+	if len(abis) == 0 {
+		return fail(fmt.Errorf("preset %q exports no ABI", preset))
+	}
+	// As the editor: the file's extension is the format's, and an AAB
+	// needs Gradle.
+	format, err := p.AndroidFormat()
+	if err != nil {
+		return fail(err)
+	}
+	if filepath.Ext(out) != "."+format {
+		return fail(fmt.Errorf("invalid filename %s for an %s", out, format))
+	}
+	if format == export.FormatAAB && !p.Gradle() {
+		return fail(errors.New("an AAB needs a Gradle build"))
+	}
+	root := ""
+	if format == export.FormatAAB {
+		root = "base/"
 	}
 	entries := map[string][]byte{
-		"assets/preset.txt": []byte(p.Option("package/unique_name") + "\n" + p.Setting("exclude_filter") + "\n"),
+		root + "assets/preset.txt": []byte(p.Option("package/unique_name") + "\n" + p.Setting("exclude_filter") + "\n"),
 	}
 	if p.Gradle() {
 		if v, _ := os.ReadFile(filepath.Join(project, "android", ".build_version")); strings.TrimSpace(string(v)) != "4.8.stable" {
@@ -73,9 +91,12 @@ func fakeAndroidEditor(args []string) int {
 		}
 		defer func() { _ = aar.Close() }()
 		for _, f := range aar.File {
-			if name, ok := strings.CutPrefix(f.Name, "jni/arm64-v8a/"); ok {
-				if entries["lib/arm64-v8a/"+name], err = readEntry(f); err != nil {
-					return fail(err)
+			// Only the libraries of the ABIs the preset turns on.
+			for _, abi := range abis {
+				if name, ok := strings.CutPrefix(f.Name, "jni/"+abi+"/"); ok {
+					if entries[root+"lib/"+abi+"/"+name], err = readEntry(f); err != nil {
+						return fail(err)
+					}
 				}
 			}
 		}
@@ -86,16 +107,24 @@ func fakeAndroidEditor(args []string) int {
 		}
 		defer func() { _ = tmpl.Close() }()
 		for _, f := range tmpl.File {
-			// Only the libraries of the ABIs the preset turns on.
-			if strings.HasPrefix(f.Name, "lib/arm64-v8a/") {
-				if entries[f.Name], err = readEntry(f); err != nil {
-					return fail(err)
+			for _, abi := range abis {
+				if strings.HasPrefix(f.Name, "lib/"+abi+"/") {
+					if entries[f.Name], err = readEntry(f); err != nil {
+						return fail(err)
+					}
 				}
 			}
 		}
 	}
-	if lib, err := os.ReadFile(filepath.Join(project, "bin", "libgame.so")); err == nil && os.Getenv("FAKE_EDITOR_DROP") != preset {
-		entries["lib/arm64-v8a/libgame.so"] = lib
+	// The project's extension has a library for arm64 only.
+	if lib, err := os.ReadFile(filepath.Join(project, "bin", "libgame.so")); err == nil && os.Getenv("FAKE_EDITOR_DROP") != preset && slices.Contains(abis, "arm64-v8a") {
+		entries[root+"lib/arm64-v8a/libgame.so"] = lib
+	}
+	method := zip.Store
+	if format == export.FormatAAB {
+		// A bundle deflates everything.
+		method = zip.Deflate
+		entries["BundleConfig.pb"] = []byte("config")
 	}
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
@@ -106,7 +135,7 @@ func fakeAndroidEditor(args []string) int {
 			}
 		}
 	}) {
-		e, err := w.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		e, err := w.CreateHeader(&zip.FileHeader{Name: name, Method: method})
 		if err != nil {
 			return fail(err)
 		}
@@ -175,11 +204,17 @@ func fakeAndroidTools(t *testing.T) []string {
 [ "$1" = --version ] && exit 0
 [ -n "$ANDROID_HOME" ] || { echo "no ANDROID_HOME" >&2; exit 1; }
 echo "$*" >>"` + filepath.Join(root, "scons-args") + `"
-out=platform/android/java/lib/libs/release/arm64-v8a
+abi=arm64-v8a suffix=
+case "$*" in
+*arch=arm32*) abi=armeabi-v7a suffix=" for arm32" ;;
+*arch=x86_64*) abi=x86_64 suffix=" for x86_64" ;;
+*arch=x86_32*) abi=x86 suffix=" for x86_32" ;;
+esac
+out=platform/android/java/lib/libs/release/$abi
 mkdir -p $out
 case "$*" in
-*build_profile=*) echo "slim engine" >$out/libgodot_android.so ;;
-*) echo "baseline engine: every class and module" >$out/libgodot_android.so ;;
+*build_profile=*) echo "slim engine$suffix" >$out/libgodot_android.so ;;
+*) echo "baseline engine: every class and module$suffix" >$out/libgodot_android.so ;;
 esac
 `,
 		"godot": "#!/bin/sh\n" + fakeAndroidEditorEnv + "=4.8.stable.official.6b1d9928d exec '" + os.Args[0] + "' \"$@\"\n",
@@ -204,7 +239,8 @@ esac
 		"lib/armeabi-v7a/libgodot_android.so": "official 32",
 	})
 	aar := filepath.Join(root, "godot-lib.aar")
-	testZip(t, aar, map[string]string{"classes.jar": "jar", "jni/arm64-v8a/libgodot_android.so": officialEngine, "jni/arm64-v8a/libc++_shared.so": "stl"})
+	testZip(t, aar, map[string]string{"classes.jar": "jar", "jni/arm64-v8a/libgodot_android.so": officialEngine, "jni/arm64-v8a/libc++_shared.so": "stl",
+		"jni/armeabi-v7a/libgodot_android.so": "official 32", "jni/x86_64/libgodot_android.so": "official x86_64"})
 	aarBytes, err := os.ReadFile(aar)
 	if err != nil {
 		t.Fatal(err)
@@ -250,7 +286,8 @@ func TestBuildAndroid(t *testing.T) {
 		t.Run(fmt.Sprintf("gradle=%v", gradle), func(t *testing.T) {
 			dir := writeProject(t, androidProject(gradle))
 			out := filepath.Join(t.TempDir(), "android")
-			args := append(fakeAndroidTools(t), "-exclude", "tests/*", "-android-package", "com.example.game.gdslim", "-o", out, dir)
+			// The preset turns on two ABIs; -android-abi asks for one.
+			args := append(fakeAndroidTools(t), "-exclude", "tests/*", "-android-package", "com.example.game.gdslim", "-android-abi", "arm64-v8a", "-o", out, dir)
 			var stdout, stderr bytes.Buffer
 			if code := run(append([]string{"build"}, args...), &stdout, &stderr); code != 0 {
 				t.Fatalf("exit %d: %s", code, stderr.String())
@@ -265,7 +302,8 @@ func TestBuildAndroid(t *testing.T) {
 				t.Errorf("report = %+v", r)
 			}
 			a := r.Android
-			if a == nil || a.Gradle != gradle || a.Package != "com.example.game.gdslim" || a.ABI != "arm64-v8a" {
+			if a == nil || a.Gradle != gradle || a.Package != "com.example.game.gdslim" || a.ABI != "arm64-v8a" ||
+				!slices.Equal(a.ABIs, []string{"arm64-v8a"}) || a.Format != "apk" || a.File != apkName || len(a.Others) != 0 {
 				t.Fatalf("android = %+v", a)
 			}
 			// Each APK holds its own engine, and every one the extension.
@@ -323,7 +361,7 @@ func TestBuildAndroid(t *testing.T) {
 				t.Errorf("analysis: extensions %+v, disable_3d %v", analysis.Extensions, analysis.BuildOptions["disable_3d"])
 			}
 			notes := strings.Join(r.ExportPreset.Notes, "\n")
-			if !strings.Contains(notes, "only arm64-v8a is exported") || !strings.Contains(notes, "-android-package") {
+			if !strings.Contains(notes, "the export is for arm64-v8a, not the preset's architectures (armeabi-v7a, arm64-v8a)") || !strings.Contains(notes, "-android-package") {
 				t.Errorf("notes = %q", notes)
 			}
 			if gradle {
@@ -349,7 +387,148 @@ func TestBuildAndroid(t *testing.T) {
 	}
 }
 
+// A preset that turns on two ABIs gets the engine of each, built from the
+// one profile, in all three exports; and an Android App Bundle when the
+// preset or -android-format asks for one.
+func TestBuildAndroidABIsAndBundle(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		gradle bool
+		flags  []string
+		format string
+		abis   []string
+	}{
+		{"the preset's two ABIs, APK template", false, nil, "apk", []string{"arm64-v8a", "armeabi-v7a"}},
+		{"the preset's two ABIs, Gradle", true, nil, "apk", []string{"arm64-v8a", "armeabi-v7a"}},
+		{"a bundle of two ABIs", true, []string{"-android-format", "aab"}, "aab", []string{"arm64-v8a", "armeabi-v7a"}},
+		{"a bundle of other ABIs than the preset's", true, []string{"-android-format", "aab", "-android-abi", "x86_64, arm64-v8a"}, "aab", []string{"arm64-v8a", "x86_64"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeProject(t, androidProject(tc.gradle))
+			out := filepath.Join(t.TempDir(), "android")
+			tools := fakeAndroidTools(t)
+			args := append(append(slices.Clone(tools), tc.flags...), "-o", out, dir)
+			var stdout, stderr bytes.Buffer
+			if code := run(append([]string{"build"}, args...), &stdout, &stderr); code != 0 {
+				t.Fatalf("exit %d: %s", code, stderr.String())
+			}
+			var r buildReport
+			if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+				t.Fatalf("stdout: %v\n%s", err, stdout.String())
+			}
+			a := r.Android
+			file := "game." + tc.format
+			if a == nil || !slices.Equal(a.ABIs, tc.abis) || a.ABI != tc.abis[0] || a.Format != tc.format || a.File != file || len(a.Others) != 1 || a.Others[0].ABI != tc.abis[1] {
+				t.Fatalf("android = %+v", a)
+			}
+			second := tc.abis[1]
+			arch := template.AndroidArch(second)
+			o := a.Others[0]
+			if r.Variant.Arch != "arm64-v8a" || o.Template.Key.Variant.Arch != second || !o.BaselineTemplate.Key.Baseline() ||
+				o.Template.Key.Profile != r.Template.Key.Profile || o.Template.Hash == r.Template.Hash ||
+				filepath.Base(o.Template.Template) != "libgodot_android."+second+".release.so" {
+				t.Errorf("the second ABI's engines: %+v, %+v", o.Template.Key, o.BaselineTemplate.Key)
+			}
+			root := ""
+			if tc.format == "aab" {
+				root = "base/"
+			}
+			for name, want := range map[string]string{"official": "", "baseline": "baseline engine: every class and module", "slim": "slim engine"} {
+				z, err := zip.OpenReader(filepath.Join(out, name, file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := map[string]string{}
+				for _, f := range z.File {
+					data, err := readEntry(f)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got[f.Name] = string(data)
+				}
+				_ = z.Close()
+				first, other := want+"\n", want+" for "+arch+"\n"
+				if want == "" {
+					first, other = officialEngine, map[string]string{"armeabi-v7a": "official 32", "x86_64": "official x86_64"}[second]
+				}
+				if got[root+"lib/arm64-v8a/libgodot_android.so"] != first || got[root+"lib/"+second+"/libgodot_android.so"] != other || got[root+"lib/arm64-v8a/libgame.so"] == "" {
+					t.Errorf("%s %s = %q", name, file, got)
+				}
+			}
+			// The profile's part of the saving is both ABIs' engines.
+			profile := a.Baseline.Engine.Raw - a.Slim.Engine.Raw + o.Baseline.Engine.Raw - o.Slim.Engine.Raw
+			if s := r.Sizes; s.Profile.Raw != profile || o.Baseline.Engine.Raw <= o.Slim.Engine.Raw || s.Saved != s.Toolchain.plus(s.Profile).plus(s.Excludes) {
+				t.Errorf("sizes = %+v, want a profile part of %d", s, profile)
+			}
+			if !slices.Equal(o.Slim.Libraries, o.Official.Libraries) || !slices.Contains(a.Slim.Libraries, "libgame.so") || slices.Contains(o.Slim.Libraries, "libgame.so") {
+				t.Errorf("libraries: %v, %v", a.Slim.Libraries, o.Slim.Libraries)
+			}
+			notes := strings.Join(r.ExportPreset.Notes, "\n")
+			if strings.Contains(notes, "not the preset's architectures") != (len(tc.flags) == 4) || strings.Contains(notes, "an AAB, not the preset's APK") != (tc.format == "aab") {
+				t.Errorf("notes = %q", notes)
+			}
+			if strings.Contains(stderr.String(), "a phone downloads less") != (tc.format == "aab") {
+				t.Errorf("stderr: %s", stderr.String())
+			}
+			// Each ABI was built by its SCons name, and logged apart.
+			sconsArgs, err := os.ReadFile(filepath.Join(filepath.Dir(tools[slices.Index(tools, "-scons")+1]), "..", "scons-args"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := strings.Count(string(sconsArgs), "arch="+arch+" "); n != 2 || strings.Count(string(sconsArgs), "arch=arm64 ") != 2 {
+				t.Errorf("scons ran %d times for %s:\n%s", n, arch, sconsArgs)
+			}
+			if _, err := os.Stat(filepath.Join(out, "logs", "scons-"+second+".log")); err != nil {
+				t.Error(err)
+			}
+			// The analysis read the extension for both ABIs; it has a
+			// library for arm64 only.
+			var analysis analyzeReport
+			data, err := os.ReadFile(filepath.Join(out, analysisFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, &analysis); err != nil {
+				t.Fatal(err)
+			}
+			if len(analysis.Extensions) != 1 || !slices.Equal(analysis.Extensions[0].Libraries, []string{"bin/libgame.so"}) {
+				t.Errorf("extensions = %+v", analysis.Extensions)
+			}
+		})
+	}
+}
+
 func TestBuildAndroidRefuses(t *testing.T) {
+	t.Run("a bundle without Gradle", func(t *testing.T) {
+		var stderr bytes.Buffer
+		args := append(fakeAndroidTools(t), "-android-format", "aab", "-o", filepath.Join(t.TempDir(), "o"), writeProject(t, androidProject(false)))
+		if code := run(append([]string{"build"}, args...), &bytes.Buffer{}, &stderr); code != 1 || !strings.Contains(stderr.String(), "needs a preset that exports with Gradle") {
+			t.Errorf("exit %d: %s", code, stderr.String())
+		}
+	})
+	t.Run("an ABI Godot does not build", func(t *testing.T) {
+		var stderr bytes.Buffer
+		args := append(fakeAndroidTools(t), "-android-abi", "arm64-v8a,mips", "-o", filepath.Join(t.TempDir(), "o"), writeProject(t, androidProject(false)))
+		if code := run(append([]string{"build"}, args...), &bytes.Buffer{}, &stderr); code != 1 || !strings.Contains(stderr.String(), `-android-abi "mips": want one or more of arm64-v8a, armeabi-v7a, x86_64, x86`) {
+			t.Errorf("exit %d: %s", code, stderr.String())
+		}
+	})
+	t.Run("flags", func(t *testing.T) {
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"build", "-platform", "android", "-android-format", "zip", "x"}, `-android-format "zip": want apk or aab`},
+			{[]string{"build", "-android-abi", "arm64-v8a", "x"}, "are for -platform android"},
+			{[]string{"build", "-android-format", "aab", "x"}, "are for -platform android"},
+			{[]string{"analyze", "-android-abi", "arm64-v8a", "x"}, "-android-abi is for -platform android"},
+		} {
+			var stderr bytes.Buffer
+			if code := run(tc.args, &bytes.Buffer{}, &stderr); code != 2 || !strings.Contains(stderr.String(), tc.want) {
+				t.Errorf("%v: exit %d: %s", tc.args, code, stderr.String())
+			}
+		}
+	})
 	t.Run("an extension library not built", func(t *testing.T) {
 		files := androidProject(false)
 		delete(files, "bin/libgame.so")
@@ -364,7 +543,7 @@ func TestBuildAndroidRefuses(t *testing.T) {
 		var stderr bytes.Buffer
 		out := filepath.Join(t.TempDir(), "o")
 		args := append(fakeAndroidTools(t), "-o", out, writeProject(t, androidProject(false)))
-		if code := run(append([]string{"build"}, args...), &bytes.Buffer{}, &stderr); code != 1 || !strings.Contains(stderr.String(), "the slim APK's native libraries are [libc++_shared.so], but the official APK's are [libc++_shared.so libgame.so]") {
+		if code := run(append([]string{"build"}, args...), &bytes.Buffer{}, &stderr); code != 1 || !strings.Contains(stderr.String(), "the slim APK's native libraries for arm64-v8a are [libc++_shared.so], but the official APK's are [libc++_shared.so libgame.so]") {
 			t.Errorf("exit %d: %s", code, stderr.String())
 		}
 		if _, err := os.Stat(filepath.Join(out, buildFile)); err == nil {
