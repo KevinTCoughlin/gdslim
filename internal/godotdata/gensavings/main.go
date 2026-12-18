@@ -203,7 +203,14 @@ func plan(version string) ([]item, map[string]string, error) {
 			items = append(items, keeping)
 		}
 	}
+	platforms, err := analyze.LoadPlatformModules(load(godotdata.PlatformModules))
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, name := range slices.Sorted(maps.Keys(rules.Modules)) {
+		if !slices.Contains(platforms[analyze.PlatformWeb], name) {
+			continue // Web templates never build it: nothing to measure
+		}
 		id := moduleOption(name)
 		it := item{name: id, ids: []string{id}, options: map[string]bool{id: false}}
 		for _, dependent := range dependents(name, modules) {

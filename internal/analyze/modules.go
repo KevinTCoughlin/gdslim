@@ -12,15 +12,80 @@ import (
 	"github.com/kevintcoughlin/gdslim/internal/godotdata"
 )
 
+// PlatformWeb and PlatformAndroid name the platforms whose templates gdslim
+// builds, as the platform module table does.
+const (
+	PlatformWeb     = "web"
+	PlatformAndroid = "android"
+)
+
 // ModuleRules say which engine modules a project needs, for one Godot
-// version. Every module in the version's module table is in Leave or in
-// Modules.
+// version. Every module in the version's module table that some platform's
+// template builds is in Leave or in Modules.
 type ModuleRules struct {
 	// Leave: modules this never sets, with why: a build option in the
-	// editor's table decides them, or Web templates never build them.
+	// editor's table decides them.
 	Leave map[string]string `json:"leave"`
 	// Modules: when a project needs each other module.
 	Modules map[string]ModuleRule `json:"modules"`
+	// Platform is the platform the rules are applied for, and Built the
+	// modules its release template builds (PlatformModules): any other
+	// module is left alone, since no option makes SCons build it. A nil
+	// Built leaves no module alone for the platform.
+	Platform string          `json:"-"`
+	Built    map[string]bool `json:"-"`
+}
+
+// notBuilt returns why a module is left alone for the platform, or "".
+func (r ModuleRules) notBuilt(name string) string {
+	if r.Built == nil || r.Built[name] {
+		return ""
+	}
+	label := map[string]string{PlatformWeb: "Web", PlatformAndroid: "Android"}[r.Platform]
+	if label == "" {
+		label = r.Platform
+	}
+	return "not in " + label + " templates"
+}
+
+// LeftAlone returns why gdslim never sets a module's option: a build option
+// decides it, or the platform's templates don't build it. "" if it does.
+func (r ModuleRules) LeftAlone(name string) string {
+	if why := r.Leave[name]; why != "" {
+		return why
+	}
+	return r.notBuilt(name)
+}
+
+// LoadPlatformModules parses a platform module table: each platform's
+// modules, as SCons builds them into its release template.
+func LoadPlatformModules(data []byte) (map[string][]string, error) {
+	var t map[string][]string
+	err := json.Unmarshal(data, &t)
+	return t, err
+}
+
+// MarshalPlatformModules writes a platform module table, a platform per
+// line.
+func MarshalPlatformModules(t map[string][]string) ([]byte, error) {
+	var b strings.Builder
+	b.WriteString("{\n")
+	for i, platform := range slices.Sorted(maps.Keys(t)) {
+		modules := slices.Clone(t[platform])
+		slices.Sort(modules)
+		line, err := json.Marshal(modules)
+		if err != nil {
+			return nil, err
+		}
+		name, _ := json.Marshal(platform)
+		b.WriteString(" " + string(name) + ": " + strings.ReplaceAll(string(line), `","`, `", "`))
+		if i < len(t)-1 {
+			b.WriteString(",")
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("}\n")
+	return []byte(b.String()), nil
 }
 
 // ModuleRule is when a project needs a module. It keeps the module when a
@@ -54,6 +119,10 @@ type ModuleRule struct {
 	// Imports: any import other than a plain one needs it (see plainImport),
 	// for the decoders of VRAM-compressed textures.
 	Imports bool `json:"imports"`
+	// UnusedWith: a build option that, set to true, leaves the module
+	// nothing to do although SCons still builds it, such as disable_3d for
+	// raycast: the module is then disabled, whatever Always says.
+	UnusedWith string `json:"unused_with"`
 	// IgnoreUses: optional dependencies that don't keep a module the game
 	// doesn't otherwise need, with why.
 	IgnoreUses map[string]string `json:"ignore_uses"`
@@ -230,9 +299,11 @@ type ModuleChoice struct {
 // DeriveModules decides, for each module in the table, whether the project
 // needs it, by the rules:
 //
-//  1. a module in Leave is left to its build option, or to the platform, and
+//  1. a module in Leave is left to its build option, one the platform's
+//     templates don't build (rules.Built) is left to the platform, and
 //     so is one whose BuiltUnless option the profile sets (options);
-//  2. a module with Always set is kept, and so is one the keep file lists;
+//  2. a module whose UnusedWith option the profile sets is disabled; else
+//     a module with Always set is kept, and so is one the keep file lists;
 //  3. otherwise a module is kept when a class it declares or one of its
 //     rule's classes is kept, or one of the rule's conditions holds;
 //  4. a module kept, or left alone, keeps the modules it requires and the
@@ -244,7 +315,7 @@ type ModuleChoice struct {
 func DeriveModules(table map[string]Module, rules ModuleRules, options map[string]bool, kept map[string]bool, facts ModuleFacts, project fs.FS) map[string]ModuleChoice {
 	choices := map[string]ModuleChoice{}
 	for _, name := range slices.Sorted(maps.Keys(table)) {
-		if why, ok := rules.Leave[name]; ok {
+		if why := rules.LeftAlone(name); why != "" {
 			choices[name] = ModuleChoice{Leave: true, Why: why}
 			continue
 		}
@@ -254,6 +325,8 @@ func DeriveModules(table map[string]Module, rules ModuleRules, options map[strin
 			choices[name] = ModuleChoice{Keep: true, Why: "gdslim has no rule for it"}
 		case rule.BuiltUnless != "" && options[rule.BuiltUnless]:
 			choices[name] = ModuleChoice{Leave: true, Why: "not built with " + rule.BuiltUnless}
+		case rule.UnusedWith != "" && options[rule.UnusedWith]:
+			choices[name] = ModuleChoice{}
 		case rule.Always != "":
 			choices[name] = ModuleChoice{Keep: true, Why: rule.Always}
 		case facts.Keep[name] != "":
@@ -356,7 +429,9 @@ func DisabledModules(choices map[string]ModuleChoice) map[string]bool {
 	return off
 }
 
-func loadModules(version string) (map[string]Module, ModuleRules, error) {
+// loadModules returns a version's module table and its rules for a
+// platform ("" is Web).
+func loadModules(version, platform string) (map[string]Module, ModuleRules, error) {
 	data, err := godotdata.Modules(version)
 	if err != nil {
 		return nil, ModuleRules{}, err
@@ -371,6 +446,24 @@ func loadModules(version string) (map[string]Module, ModuleRules, error) {
 	rules, err := LoadModuleRules(data)
 	if err != nil {
 		return nil, ModuleRules{}, fmt.Errorf("module rules for Godot %s: %w", version, err)
+	}
+	if data, err = godotdata.PlatformModules(version); err != nil {
+		return nil, ModuleRules{}, err
+	}
+	platforms, err := LoadPlatformModules(data)
+	if err != nil {
+		return nil, ModuleRules{}, fmt.Errorf("platform module table for Godot %s: %w", version, err)
+	}
+	if platform == "" {
+		platform = PlatformWeb
+	}
+	built, ok := platforms[platform]
+	if !ok {
+		return nil, ModuleRules{}, fmt.Errorf("no module table for %s templates of Godot %s", platform, version)
+	}
+	rules.Platform, rules.Built = platform, map[string]bool{}
+	for _, m := range built {
+		rules.Built[m] = true
 	}
 	return table, rules, nil
 }

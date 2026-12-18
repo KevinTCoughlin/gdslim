@@ -257,6 +257,7 @@ func checkModules(t *testing.T, v string, db map[string]struct {
 		Modules map[string]struct {
 			Always      string            `json:"always"`
 			BuiltUnless string            `json:"built_unless"`
+			UnusedWith  string            `json:"unused_with"`
 			Classes     []string          `json:"classes"`
 			IgnoreUses  map[string]string `json:"ignore_uses"`
 		} `json:"modules"`
@@ -276,11 +277,40 @@ func checkModules(t *testing.T, v string, db map[string]struct {
 	if err := json.Unmarshal(optionData, &options); err != nil {
 		t.Fatal(err)
 	}
+	// The platform table: every platform gdslim builds for, each module a
+	// module of the tree. A module some platform builds has a rule or is
+	// left to a build option, and never both; one no platform builds
+	// needs neither.
+	platformData, err := PlatformModules(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var platforms map[string][]string
+	if err := json.Unmarshal(platformData, &platforms); err != nil {
+		t.Fatalf("Godot %s platform modules: %v", v, err)
+	}
+	built := map[string]bool{}
+	for _, platform := range []string{"web", "android"} {
+		if len(platforms[platform]) == 0 {
+			t.Errorf("Godot %s: no modules for %s templates", v, platform)
+		}
+	}
+	for platform, modules := range platforms {
+		if !slices.IsSorted(modules) {
+			t.Errorf("Godot %s: the modules of %s are not sorted", v, platform)
+		}
+		for _, m := range modules {
+			if _, ok := table[m]; !ok {
+				t.Errorf("Godot %s: %s templates build %q, not a module", v, platform, m)
+			}
+			built[m] = true
+		}
+	}
 	for name := range table {
 		_, left := rules.Leave[name]
 		_, ruled := rules.Modules[name]
-		if left == ruled {
-			t.Errorf("Godot %s: module %s is in leave %v and in modules %v; want exactly one", v, name, left, ruled)
+		if left && ruled || built[name] && !left && !ruled {
+			t.Errorf("Godot %s: module %s (built by some platform: %v) is in leave %v and in modules %v; want exactly one if built, at most one if not", v, name, built[name], left, ruled)
 		}
 	}
 	for name, r := range rules.Modules {
@@ -299,6 +329,13 @@ func checkModules(t *testing.T, v string, db map[string]struct {
 			return o.ID == r.BuiltUnless
 		}) {
 			t.Errorf("Godot %s: rule for %s: built_unless %q is not a build option", v, name, r.BuiltUnless)
+		}
+		if r.UnusedWith != "" && !slices.ContainsFunc(options.Options, func(o struct {
+			ID string `json:"id"`
+		}) bool {
+			return o.ID == r.UnusedWith
+		}) {
+			t.Errorf("Godot %s: rule for %s: unused_with %q is not a build option", v, name, r.UnusedWith)
 		}
 		for u := range r.IgnoreUses {
 			if !slices.Contains(m.Uses, u) {

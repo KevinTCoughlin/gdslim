@@ -113,7 +113,7 @@ func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options)
 	for name := range sources {
 		used[name] = struct{}{}
 	}
-	table, rules, err := loadModules(version)
+	table, rules, err := loadModules(version, opts.Target.Platform())
 	if err != nil {
 		return Result{}, err
 	}
@@ -196,7 +196,7 @@ func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options)
 	facts.Keep = map[string]string{}
 	for _, m := range keepList.Modules {
 		where := fmt.Sprintf("%s:%d", KeepFile, m.Line)
-		if why, ok := rules.Leave[m.Name]; ok {
+		if why := rules.LeftAlone(m.Name); why != "" {
 			return Result{}, fmt.Errorf("%s: gdslim leaves module %s alone (%s); keep a class that needs it instead", where, m.Name, why)
 		}
 		if o := rules.Modules[m.Name].BuiltUnless; o != "" && buildOptions[o] {

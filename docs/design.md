@@ -60,6 +60,18 @@ VRAM-compressed textures. A module is kept when one of its classes is kept,
 a rule asks for it or a kept module depends on it; a module without a rule is
 kept.
 
+Which modules a platform's template builds at all is a third table,
+generated too: SCons is asked for `modules/modules_enabled.gen.h` with
+gdslim's build flags for each platform (Web, Android arm64) and no profile,
+which runs every module's `can_build` and compiles nothing
+(`genmodules -platform-modules`). A module the platform does not build is
+left alone. In 4.8 Android builds five modules Web does not: `openxr`,
+`glslang` and `texture_streaming`, which build options decide, and `camera`
+and `raycast`, which have rules: `camera` is kept for `CameraServer`,
+`CameraFeed` or `CameraTexture`, and `raycast` (3D occlusion culling, with
+the Embree library) is turned off with `disable_3d`, although SCons would
+still build it.
+
 A class used only by name at run time (`ClassDB.instantiate("Name")`) can't be
 seen by a scan. The project can list such classes, and the report states what
 verification exercised and what it didn't.

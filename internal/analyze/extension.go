@@ -55,6 +55,16 @@ type Target struct {
 	Features []string
 }
 
+// Platform is the platform whose template is built: PlatformAndroid for an
+// export with the android feature tag, else PlatformWeb. It says which
+// modules SCons builds at all, and so which the module rules decide.
+func (t Target) Platform() string {
+	if slices.Contains(t.Features, PlatformAndroid) {
+		return PlatformAndroid
+	}
+	return PlatformWeb
+}
+
 // AndroidFeatures are the feature tags of a release export for Android
 // arm64 (EditorExportPlatformAndroid's preset and platform features, and
 // the export's own), with the preset's custom features.
