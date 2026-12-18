@@ -106,7 +106,8 @@ each repository's own LICENSE file at the pinned commit. Neither has a Web
 preset; both export for Android with Godot's Gradle build template.
 
 ```sh
-benchmarks/android.sh   # fetch, check the license, build the extension, gdslim build -platform android
+benchmarks/android.sh         # fetch, check the license, build the extension, gdslim build -platform android
+benchmarks/android-check.sh   # run a build's baseline and slim APK on a phone
 ```
 
 `android.sh` builds each project's extension with cargo (for this machine,
@@ -147,16 +148,27 @@ loaded code and data. For racer that is 49 classes and for saltline
 `disable_physics_2d`, `disable_physics_3d`, `disable_navigation_2d`,
 `disable_navigation_3d` and `disable_xr`.
 
-What has been checked, and what has not (nothing has run on a phone yet):
+What has been checked, and what has not:
 
 - Each APK holds the engine built for it (size within 1 % after Gradle
   strips it), the extension's library and `libc++_shared.so`.
+- `android-check.sh` installed each game's baseline and slim APK on a Pixel
+  10 (API 37) under `<id>.gdslim`, started each and kept it for
+  20 seconds: all four started, loaded the engine and the Kotlin plugin,
+  stayed alive and logged no crash and no error. The phone was locked, so
+  no frame was drawn and no tap sent: the script's verdict was
+  "inconclusive". The check with the screen unlocked is still to do.
 - Off the phone, each game's pack ran 900 frames headless on a Linux engine
   built with the same profile (`platform=linuxbsd`, the extension built for
   Linux): the extension initialised, and the log was the same, line for
   line, as on the same engine built without the profile. That shows the
   profile keeps what the extension asks the engine for at start-up; it
   draws nothing.
+
+`android-check.sh` never installs over another app (the application id must
+end in `.gdslim` and must not be installed), changes no setting, reads the
+log with `logcat -d` and uninstalls its app after each run. Exit status: 0
+accepted, 3 refused, 4 inconclusive (locked), 1 could not run.
 
 Next: `gdslim verify -platform android` (#44), and on #17 the other
 ABIs, AAB exports and the Android-only engine modules.
