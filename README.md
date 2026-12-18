@@ -86,8 +86,12 @@ it. The numbers come from a table measured once for each Godot version
 ([savings_web.json](internal/godotdata/4.8/savings_web.json)), not from a
 build of your project: for each option, a reference Web template built with
 only that option off, against one with everything in (an empty build
-profile, with the safe preset's flags). So they are free to compute, and
-approximate:
+profile, with the safe preset's flags). With `-platform android` they come
+from a table of its own
+([savings_android.json](internal/godotdata/4.8/savings_android.json)), and
+are of another thing: the engine library, `libgodot_android.so` for
+arm64-v8a, which an APK stores as it is (raw), and the same library
+compressed with brotli. So they are free to compute, and approximate:
 
 - **Savings don't add up.** `disable_3d` also leaves out 3D physics, 3D
   navigation and XR, which have entries of their own, and features share
@@ -155,7 +159,11 @@ compile without it. The modules gdslim decides by its own rules (SVG, audio
 codecs, networking, ...) have no tips yet and are not measured. The table is
 regenerated with `go run ./internal/godotdata/gensavings` (`-h` says how;
 `-list` what is measured and what is not): a build for each option, several
-minutes each on 6 cores (3 to 11 measured).
+minutes each on 6 cores (3 to 11 measured). The Android table
+(`-platform android`) has the 14 largest so far, with what Android never
+builds measured as zero; the
+[benchmarks](benchmarks/README.md#tips-on-android-the-savings-table-of-the-engine-library)
+list them beside Web's.
 
 What the game makes from a name it builds at run time, such as
 `ClassDB.instantiate(kind)` with `kind` read from level data, no scan can
@@ -494,7 +502,7 @@ which warns loudly. See [the design](docs/design.md#the-job-sandbox-linux).
 
 - Project checks in `gdslim analyze`.
 - Tips: savings for the modules gdslim decides (SVG, audio codecs,
-  networking, ...), and for targets other than Web.
+  networking, ...), and for targets other than Web and Android.
 - `gdslim serve`: a sandbox per job, retention, webhooks and resuming a job
   from its last finished stage.
 - Android: `gdslim verify` on a phone or an emulator, the other ABIs, AAB

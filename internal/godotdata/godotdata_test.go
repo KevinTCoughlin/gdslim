@@ -50,7 +50,7 @@ func TestEveryVersionHasValidData(t *testing.T) {
 }
 
 // checkGroupsAndSavings checks a version's class groups (classes in the
-// class tree, options outside the build option table) and its Web savings
+// class tree, options outside the build option table) and its savings tables
 // table: every entry is for a build option, a group's option or a module;
 // every build option and group option has an entry or a reason it has
 // none, never both; and no entry saves more than the baseline holds.
@@ -78,11 +78,7 @@ func checkGroupsAndSavings(t *testing.T, v string, db map[string]struct {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var groups map[string]struct {
-		Option  string   `json:"option"`
-		Define  string   `json:"define"`
-		Classes []string `json:"classes"`
-	}
+	var groups map[string]classGroup
 	if err := json.Unmarshal(data, &groups); err != nil {
 		t.Fatalf("Godot %s class groups: %v", v, err)
 	}
@@ -109,78 +105,12 @@ func checkGroupsAndSavings(t *testing.T, v string, db map[string]struct {
 			known[id] = "module"
 		}
 	}
-	if data, err = SavingsWeb(v); err != nil {
-		t.Fatal(err)
-	}
-	var savings struct {
-		Godot    string `json:"godot"`
-		Platform string `json:"platform"`
-		Baseline struct {
-			Raw    int64 `json:"raw"`
-			Brotli int64 `json:"brotli"`
-		} `json:"baseline"`
-		Options map[string]struct {
-			Raw      int64           `json:"raw"`
-			Brotli   int64           `json:"brotli"`
-			With     map[string]bool `json:"with"`
-			Together []string        `json:"together"`
-			Keeping  []struct {
-				Kept   []string `json:"kept"`
-				Raw    int64    `json:"raw"`
-				Brotli int64    `json:"brotli"`
-			} `json:"keeping"`
-		} `json:"options"`
-		Unmeasured map[string]string `json:"unmeasured"`
-	}
-	if err := json.Unmarshal(data, &savings); err != nil {
-		t.Fatalf("Godot %s savings: %v", v, err)
-	}
-	if !strings.HasPrefix(savings.Godot, v+".") || savings.Platform != "web" || savings.Baseline.Raw <= savings.Baseline.Brotli || savings.Baseline.Brotli <= 0 {
-		t.Errorf("Godot %s savings: for Godot %q, platform %q, baseline %+v", v, savings.Godot, savings.Platform, savings.Baseline)
-	}
-	for id, o := range savings.Options {
-		if known[id] == "" {
-			t.Errorf("Godot %s savings: %q is no build option, class group option or module", v, id)
+	for platform, read := range map[string]func(string) ([]byte, error){"web": SavingsWeb, "android": SavingsAndroid} {
+		data, err := read(v)
+		if err != nil {
+			t.Fatal(err)
 		}
-		// Compressed sizes move by a few kB with any change, so a small
-		// entry's brotli saving can pass its raw one.
-		if o.Raw >= savings.Baseline.Raw || o.Brotli >= savings.Baseline.Brotli || (o.Raw > 100_000 && o.Brotli > o.Raw) {
-			t.Errorf("Godot %s savings: %s saves %d raw, %d brotli of a baseline of %+v", v, id, o.Raw, o.Brotli, savings.Baseline)
-		}
-		for _, other := range append(slices.Collect(maps.Keys(o.With)), o.Together...) {
-			if known[other] == "" {
-				t.Errorf("Godot %s savings: %s names %q, no option or module", v, id, other)
-			}
-		}
-		if why, ok := savings.Unmeasured[id]; ok {
-			t.Errorf("Godot %s savings: %s is measured and unmeasured (%s)", v, id, why)
-		}
-		// A build that keeps part of a class group saves no more with the
-		// group's option than one that keeps all of it.
-		for _, k := range o.Keeping {
-			var group []string
-			for _, g := range groups {
-				if g.Option == id {
-					group = g.Classes
-				}
-			}
-			if len(k.Kept) == 0 || !slices.IsSorted(k.Kept) || k.Raw <= 0 || k.Raw > o.Raw || k.Brotli > o.Brotli ||
-				slices.ContainsFunc(k.Kept, func(c string) bool { return !slices.Contains(group, c) }) {
-				t.Errorf("Godot %s savings: %s keeping %v saves %d raw, %d brotli of %d, %d", v, id, k.Kept, k.Raw, k.Brotli, o.Raw, o.Brotli)
-			}
-		}
-	}
-	for id, why := range savings.Unmeasured {
-		if known[id] == "" || why == "" {
-			t.Errorf("Godot %s savings: unmeasured %q (%q) is no option or module, or has no reason", v, id, why)
-		}
-	}
-	// A tip names a build option or a group's: each has an entry or a reason.
-	for id, kind := range known {
-		_, measured := savings.Options[id]
-		if _, un := savings.Unmeasured[id]; kind == "option" && !measured && !un {
-			t.Errorf("Godot %s savings: %s has no entry and no reason", v, id)
-		}
+		checkSavings(t, v, platform, data, known, groups)
 	}
 }
 
@@ -403,4 +333,90 @@ func TestUnknownVersion(t *testing.T) {
 			t.Errorf("ClassDB(%q) did not fail", v)
 		}
 	}
+}
+
+// checkSavings checks one platform's savings table of a version: it is of
+// that platform and names the toolchain that built it, every entry is an
+// option or module, and every build option has an entry or a reason.
+func checkSavings(t *testing.T, v, platform string, data []byte, known map[string]string, groups map[string]classGroup) {
+	t.Helper()
+	var savings struct {
+		Godot      string `json:"godot"`
+		Emscripten string `json:"emscripten"`
+		NDK        string `json:"ndk"`
+		Platform   string `json:"platform"`
+		Baseline   struct {
+			Raw    int64 `json:"raw"`
+			Brotli int64 `json:"brotli"`
+		} `json:"baseline"`
+		Options map[string]struct {
+			Raw      int64           `json:"raw"`
+			Brotli   int64           `json:"brotli"`
+			With     map[string]bool `json:"with"`
+			Together []string        `json:"together"`
+			Keeping  []struct {
+				Kept   []string `json:"kept"`
+				Raw    int64    `json:"raw"`
+				Brotli int64    `json:"brotli"`
+			} `json:"keeping"`
+		} `json:"options"`
+		Unmeasured map[string]string `json:"unmeasured"`
+	}
+	if err := json.Unmarshal(data, &savings); err != nil {
+		t.Fatalf("Godot %s %s savings: %v", v, platform, err)
+	}
+	if !strings.HasPrefix(savings.Godot, v+".") || savings.Platform != platform || (savings.Emscripten != "") != (platform == "web") || (savings.NDK != "") != (platform == "android") || savings.Baseline.Raw <= savings.Baseline.Brotli || savings.Baseline.Brotli <= 0 {
+		t.Errorf("Godot %s %s savings: for Godot %q, platform %q, Emscripten %q, NDK %q, baseline %+v", v, platform, savings.Godot, savings.Platform, savings.Emscripten, savings.NDK, savings.Baseline)
+	}
+	for id, o := range savings.Options {
+		if known[id] == "" {
+			t.Errorf("Godot %s %s savings: %q is no build option, class group option or module", v, platform, id)
+		}
+		// Compressed sizes move by a few kB with any change, so a small
+		// entry's brotli saving can pass its raw one.
+		if o.Raw >= savings.Baseline.Raw || o.Brotli >= savings.Baseline.Brotli || (o.Raw > 100_000 && o.Brotli > o.Raw) {
+			t.Errorf("Godot %s %s savings: %s saves %d raw, %d brotli of a baseline of %+v", v, platform, id, o.Raw, o.Brotli, savings.Baseline)
+		}
+		for _, other := range append(slices.Collect(maps.Keys(o.With)), o.Together...) {
+			if known[other] == "" {
+				t.Errorf("Godot %s %s savings: %s names %q, no option or module", v, platform, id, other)
+			}
+		}
+		if why, ok := savings.Unmeasured[id]; ok {
+			t.Errorf("Godot %s %s savings: %s is measured and unmeasured (%s)", v, platform, id, why)
+		}
+		// A build that keeps part of a class group saves no more with the
+		// group's option than one that keeps all of it.
+		for _, k := range o.Keeping {
+			var group []string
+			for _, g := range groups {
+				if g.Option == id {
+					group = g.Classes
+				}
+			}
+			if len(k.Kept) == 0 || !slices.IsSorted(k.Kept) || k.Raw <= 0 || k.Raw > o.Raw || k.Brotli > o.Brotli ||
+				slices.ContainsFunc(k.Kept, func(c string) bool { return !slices.Contains(group, c) }) {
+				t.Errorf("Godot %s %s savings: %s keeping %v saves %d raw, %d brotli of %d, %d", v, platform, id, k.Kept, k.Raw, k.Brotli, o.Raw, o.Brotli)
+			}
+		}
+	}
+	for id, why := range savings.Unmeasured {
+		if known[id] == "" || why == "" {
+			t.Errorf("Godot %s %s savings: unmeasured %q (%q) is no option or module, or has no reason", v, platform, id, why)
+		}
+	}
+	// A tip names a build option or a group's: each has an entry or a reason.
+	for id, kind := range known {
+		_, measured := savings.Options[id]
+		if _, un := savings.Unmeasured[id]; kind == "option" && !measured && !un {
+			t.Errorf("Godot %s %s savings: %s has no entry and no reason", v, platform, id)
+		}
+	}
+}
+
+// classGroup is a class group as class_groups.json holds it.
+type classGroup struct {
+	Option  string   `json:"option"`
+	Define  string   `json:"define"`
+	Classes []string `json:"classes"`
 }

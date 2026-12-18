@@ -238,6 +238,72 @@ end in `.gdslim` and must not be installed), changes no setting, reads the
 log with `logcat -d` and uninstalls its app after each run. Exit status: 0
 accepted, 3 refused, 4 inconclusive (locked), 1 could not run.
 
+## Tips on Android: the savings table of the engine library
+
+With `-platform android`, `gdslim analyze`'s tips quote
+[savings_android.json](../internal/godotdata/4.8/savings_android.json),
+measured like the Web table (`go run ./internal/godotdata/gensavings
+-platform android`) but of another thing, so the two are not to be
+compared entry for entry as sizes of the same file:
+
+- **The unit is the engine library**, `libgodot_android.so` for arm64-v8a,
+  release, built with gdslim's `safe` flags and NDK 29.0.14206865: the bytes
+  of the `.so` SCons links (**raw**), and that file through `brotli -q 11`
+  (**brotli**). A Gradle export stores the library uncompressed in the APK,
+  so raw is what the APK and the installed app lose; brotli is a guide to
+  the download. Gradle strips the library once more, which changes it by a
+  few hundred bytes. Nothing else of the APK is in the numbers.
+- The reference, with everything in, is 48.96 MB raw,
+  12.93 MB brotli (the engine of the "baseline" APKs above).
+  The Web reference is the template zip's files: 27.61 / 6.39.
+
+Measured on 2026-12-18, each with only that option off, largest first, in
+MB (10^6 bytes), beside the Web entry (raw / brotli):
+
+| Option | Android raw | brotli | Web |
+|---|---:|---:|---:|
+| `disable_3d` | 9.82 | 2.44 | 5.79 / 1.20 |
+| `rendering_device` | 5.06 | 1.72 | not built |
+| `disable_physics_3d` (with `module_csg_enabled` off) | 3.66 | 0.98 | 2.89 / 0.59 |
+| `disable_2d` | 3.00 | 0.60 | 1.72 / 0.28 |
+| `disable_advanced_gui` | 2.67 | 0.61 | 1.53 / 0.33 |
+| `disable_xr` | 1.95 | 0.41 | 0.23 / 0.05 |
+| `module_text_server_adv_enabled` (with `module_text_server_fb_enabled` on) | 1.83 | 0.61 | 1.57 / 0.45 |
+| `module_openxr_enabled` | 1.57 | 0.33 | not built |
+| `module_jolt_physics_enabled` | 1.24 | 0.40 | 1.35 / 0.28 |
+| `module_raycast_enabled` | 1.05 | 0.27 | not built |
+| `opengl3` | 0.79 | 0.26 | not measured (its only renderer) |
+| `forward_plus_renderer` | 0.77 | 0.40 | not built |
+| `forward_mobile_renderer` | 0.18 | 0.08 | not built |
+| `module_camera_enabled` | 0.02 | 0.01 | not built |
+
+Measured as zero, in one build with all of them off, because Android
+builds none of them: `accesskit`, `alsa`, `d3d12`, `metal`, `pulseaudio`, `sdl`, `wayland`, `x11`.
+
+Not measured: `vulkan` alone, because Godot 4.8 does not compile for
+Android with it off and RenderingDevice on
+(`platform/android/display_server_android.cpp` calls
+`free_vulkan_global_context` either way); the fallback text server, as on
+Web; `brotli`, `disable_navigation_2d`, `disable_navigation_3d`, `disable_physics_2d`, `graphite` (not built in this run), and the modules gdslim decides by
+its own rules, as on Web (`gensavings -platform android -list` says which).
+Each build took 4.5 to 9 minutes on 6 cores.
+
+**Against a real build.** Both games keep RenderingDevice (neither sets
+`rendering/renderer/rendering_method.mobile`, whose default is the Mobile
+renderer), so their tips quote `rendering_device`: 5.06 MB raw, 1.72 MB
+brotli. saltline's profile was built once more with `"rendering_device":
+false` added by hand: its engine library went from 27,569,712 to 22,588,224
+bytes in the APK, and from 7,721,372 to 6,021,979 with brotli, so
+**4,981,488 / 1,699,393 saved**, where the table says
+5,055,936 / 1,722,060: the table is 1.5 % and 1.3 % high. The slim APK
+went from 47.42 to 42.44 MB raw and from 16.70 to 14.97 MB with brotli.
+That APK was only exported and measured: the game still asks for the Mobile
+renderer, so it is not a build to ship as it is, and it was not run.
+
+`module_raycast_enabled` and `module_camera_enabled` say what the module
+rules above took out of both games: 1.05 and 0.02 MB raw in the
+table, 1.08 MB together in each game's engine.
+
 ## Tips: the savings table against real builds
 
 `gdslim analyze`'s tips quote

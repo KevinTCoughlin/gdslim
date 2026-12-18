@@ -13,7 +13,7 @@ import (
 )
 
 func TestPlanForGodot48(t *testing.T) {
-	items, skip, err := plan("4.8")
+	items, skip, err := plan("4.8", platforms[analyze.PlatformWeb])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestPlanForGodot48(t *testing.T) {
 	if it := byName["module_ogg_enabled"]; !maps.Equal(it.with, map[string]bool{"module_vorbis_enabled": false, "module_theora_enabled": false}) {
 		t.Errorf("module_ogg_enabled goes with %v", it.with)
 	}
-	if _, _, err := plan("3.0"); err == nil {
+	if _, _, err := plan("3.0", platforms[analyze.PlatformWeb]); err == nil {
 		t.Error("a plan for a version without data")
 	}
 }
@@ -176,5 +176,80 @@ func TestMeasure(t *testing.T) {
 	}
 	if _, err := measure(t.Context(), filepath.Join(dir, "none.zip"), tool); err == nil {
 		t.Error("no error for a missing template")
+	}
+}
+
+// TestPlanForAndroid: the Android table measures RenderingDevice, its
+// renderers and OpenGL each alone (an Android template has them all), the
+// modules only Android builds, and what Android never builds in one build.
+// Vulkan alone is skipped: Godot 4.8 does not compile for Android without it.
+func TestPlanForAndroid(t *testing.T) {
+	on := platforms[analyze.PlatformAndroid]
+	if !on.variant.IsAndroid() || on.table != "savings_android.json" {
+		t.Fatalf("platform = %+v", on)
+	}
+	items, skip, err := plan("4.8", on)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]item{}
+	for _, it := range items {
+		byName[it.name] = it
+	}
+	for _, alone := range []string{"rendering_device", "forward_plus_renderer", "forward_mobile_renderer", "opengl3",
+		"disable_3d", "module_camera_enabled", "module_raycast_enabled"} {
+		if it, ok := byName[alone]; !ok || !slices.Equal(it.ids, []string{alone}) {
+			t.Errorf("%s is not measured alone: %+v", alone, it)
+		}
+	}
+	if _, ok := byName["vulkan"]; ok {
+		t.Error("vulkan is planned alone")
+	}
+	absent := byName["android-absent"]
+	if !slices.Equal(absent.ids, []string{"accesskit", "sdl", "wayland", "x11", "pulseaudio", "alsa", "d3d12", "metal"}) {
+		t.Errorf("android-absent: %v", absent.ids)
+	}
+	if _, ok := byName[webAbsentName]; ok || skip["opengl3"] != "" || skip[textServerFallback] == "" || skip["vulkan"] == "" {
+		t.Errorf("web-absent planned, or skipped: %v", skip)
+	}
+	// Web's plan has neither Android-only module.
+	web, _, err := plan("4.8", platforms[analyze.PlatformWeb])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range web {
+		if it.name == "module_camera_enabled" || it.name == "module_raycast_enabled" {
+			t.Errorf("Web plans %s", it.name)
+		}
+	}
+}
+
+// TestMeasureEngineLibrary: an Android template is one file, measured as
+// it is.
+func TestMeasureEngineLibrary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in brotli is a shell script")
+	}
+	dir := t.TempDir()
+	tool := filepath.Join(dir, "brotli")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\nn=$(wc -c)\nhead -c $((n / 4)) /dev/zero\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lib := filepath.Join(dir, "libgodot_android.arm64-v8a.release.so")
+	if err := os.WriteFile(lib, make([]byte, 4000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files, err := measure(t.Context(), lib, tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := total(files); got != (analyze.Size{Raw: 4000, Brotli: 1000}) || len(files) != 1 {
+		t.Errorf("measure = %+v", files)
+	}
+	if err := os.WriteFile(lib, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := measure(t.Context(), lib, tool); err == nil {
+		t.Error("no error for an empty library")
 	}
 }

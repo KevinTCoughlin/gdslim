@@ -183,13 +183,9 @@ func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options)
 	if err != nil {
 		return Result{}, err
 	}
-	savings, err := loadSavings(version)
+	savings, err := loadSavings(version, opts.Target.Platform())
 	if err != nil {
 		return Result{}, err
-	}
-	if len(opts.Target.Features) > 0 {
-		// The table is of Web templates: no other target is measured.
-		savings = Savings{}
 	}
 	tips := append(options.Tips(reasons, sources, settings, buildDeps), GroupTips(groups, reasons, sources)...)
 	savings.Annotate(tips)

@@ -72,6 +72,42 @@ const about = "Measured by go run ./internal/godotdata/gensavings; do not edit. 
 	"built with only that option off is smaller by than the reference (an empty build profile: everything in), in bytes: every file of " +
 	"the template, raw, and compressed with brotli -q 11. The savings overlap, so they don't add up."
 
+const aboutAndroid = "Measured by go run ./internal/godotdata/gensavings -platform android; do not edit. Each entry is what the " +
+	"Android engine library (libgodot_android.so, arm64-v8a, release) built with only that option off is smaller by than the reference " +
+	"(an empty build profile: everything in), in bytes: the library as an APK holds it, raw (a Gradle export stores it uncompressed, " +
+	"and strips it again, which changes it by a few hundred bytes), and compressed with brotli -q 11, a guide to what a download " +
+	"of it weighs. The savings overlap, so they don't add up."
+
+// androidAbsent are the build options for what the Android platform doesn't
+// build: desktop windowing and audio drivers, accessibility, and the
+// Direct3D 12 and Metal drivers. RenderingDevice, its renderers and Vulkan
+// are in an Android template, and each is measured alone.
+var androidAbsent = []string{"accesskit", "sdl", "wayland", "x11", "pulseaudio", "alsa", "d3d12", "metal"}
+
+// platform is what differs between the Web and the Android table.
+type platform struct {
+	name string
+	// absent and absentName: the options measured in one build, and its name.
+	absent     []string
+	absentName string
+	skipped    map[string]string
+	about      string
+	variant    template.Variant
+	table      string
+}
+
+var platforms = map[string]platform{
+	analyze.PlatformWeb: {name: analyze.PlatformWeb, absent: webAbsent, absentName: webAbsentName, skipped: skipped, about: about,
+		table: "savings_web.json"},
+	analyze.PlatformAndroid: {name: analyze.PlatformAndroid, absent: androidAbsent, absentName: "android-absent",
+		skipped: map[string]string{
+			"module_text_server_fb_enabled": skipped["module_text_server_fb_enabled"],
+			// Godot 4.8: platform/android/display_server_android.cpp calls
+			// free_vulkan_global_context whether Vulkan is built or not.
+			"vulkan": "not measured: an Android engine does not compile with only vulkan off (it is the one RenderingDevice driver there: see rendering_device)",
+		}, about: aboutAndroid, variant: template.AndroidVariant(), table: "savings_android.json"},
+}
+
 // webAbsent are the build options for what the Web platform doesn't build:
 // desktop windowing and audio drivers, accessibility, and RenderingDevice
 // with its renderers and drivers (SConstruct turns rendering_device off for
@@ -121,7 +157,7 @@ type item struct {
 
 // plan returns the reference builds for a version's tables, in order, and
 // the options that have none, with why.
-func plan(version string) ([]item, map[string]string, error) {
+func plan(version string, on platform) ([]item, map[string]string, error) {
 	load := func(read func(string) ([]byte, error)) []byte {
 		data, err := read(version)
 		if err != nil {
@@ -149,12 +185,12 @@ func plan(version string) ([]item, map[string]string, error) {
 		return nil, nil, err
 	}
 	var items []item
-	skip := maps.Clone(skipped)
-	absent := item{name: webAbsentName, options: map[string]bool{}}
+	skip := maps.Clone(on.skipped)
+	absent := item{name: on.absentName, options: map[string]bool{}}
 	for _, o := range options.Options {
 		switch {
 		case skip[o.ID] != "":
-		case slices.Contains(webAbsent, o.ID):
+		case slices.Contains(on.absent, o.ID):
 			absent.ids = append(absent.ids, o.ID)
 			absent.options[o.ID] = o.DisableValue
 		case o.ID == textServerAdvanced:
@@ -208,8 +244,8 @@ func plan(version string) ([]item, map[string]string, error) {
 		return nil, nil, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(rules.Modules)) {
-		if !slices.Contains(platforms[analyze.PlatformWeb], name) {
-			continue // Web templates never build it: nothing to measure
+		if !slices.Contains(platforms[on.name], name) {
+			continue // the platform's templates never build it: nothing to measure
 		}
 		id := moduleOption(name)
 		it := item{name: id, ids: []string{id}, options: map[string]bool{id: false}}
@@ -255,7 +291,8 @@ func dependents(module string, table map[string]analyze.Module) []string {
 
 func main() {
 	version := flag.String("version", "4.8", "the Godot version, as godotdata names it")
-	out := flag.String("o", "", "the table to add to and write (default: internal/godotdata/<version>/savings_web.json)")
+	platformName := flag.String("platform", analyze.PlatformWeb, "web (the template zip) or android (the arm64-v8a release engine library)")
+	out := flag.String("o", "", "the table to add to and write (default: internal/godotdata/<version>/savings_<platform>.json)")
 	only := flag.String("only", "", "the options to measure, comma-separated, as -list names them (default: every one the table lacks)")
 	list := flag.Bool("list", false, "print the options and whether the table has them, and build nothing")
 	fresh := flag.Bool("fresh", false, "start a new table instead of adding to the one there")
@@ -263,14 +300,21 @@ func main() {
 	tc := template.Toolchain{}
 	flag.StringVar(&tc.GodotSrc, "src", os.Getenv("GODOT_SRC"), "the Godot source tree at that version (env GODOT_SRC)")
 	flag.StringVar(&tc.Emsdk, "emsdk", os.Getenv("EMSDK"), "the emsdk folder; empty if emcc is on PATH (env EMSDK)")
+	flag.StringVar(&tc.AndroidSDK, "android-sdk", envOr("ANDROID_HOME", os.Getenv("ANDROID_SDK_ROOT")), "android: the Android SDK folder, with the NDK Godot's source tree builds with (env ANDROID_HOME)")
 	flag.StringVar(&tc.SCons, "scons", envOr("SCONS", "scons"), "the scons command (env SCONS)")
 	flag.IntVar(&tc.Jobs, "j", 0, "compile jobs at once (default: one per CPU)")
 	cache := flag.String("cache", envOr("GDSLIM_CACHE", defaultCache()), "the template cache, as gdslim build's (env GDSLIM_CACHE)")
 	timeout := flag.Duration("timeout", 2*time.Hour, "the longest each build may take, waiting for another build in the same source tree included")
 	logPath := flag.String("log", "", "where the tools' output goes (default: standard error)")
 	flag.Parse()
+	on, ok := platforms[*platformName]
+	if !ok {
+		fmt.Fprintf(os.Stderr, "gensavings: -platform %q: want web or android\n", *platformName)
+		os.Exit(2)
+	}
+	tc.Platform = on.variant.Platform
 	if *out == "" {
-		*out = filepath.Join("internal", "godotdata", *version, "savings_web.json")
+		*out = filepath.Join("internal", "godotdata", *version, on.table)
 	}
 	tc.Progress, tc.Log = os.Stderr, os.Stderr
 	if *logPath != "" {
@@ -282,7 +326,7 @@ func main() {
 		defer func() { _ = f.Close() }()
 		tc.Log = f
 	}
-	if err := run(tc, *version, *out, *only, *cache, *brotli, *timeout, *list, *fresh); err != nil {
+	if err := run(tc, on, *version, *out, *only, *cache, *brotli, *timeout, *list, *fresh); err != nil {
 		fmt.Fprintf(os.Stderr, "gensavings: %v\n", err)
 		os.Exit(1)
 	}
@@ -303,8 +347,8 @@ func defaultCache() string {
 	return filepath.Join(dir, "gdslim")
 }
 
-func run(tc template.Toolchain, version, out, only, cache, brotli string, timeout time.Duration, list, fresh bool) error {
-	items, skip, err := plan(version)
+func run(tc template.Toolchain, on platform, version, out, only, cache, brotli string, timeout time.Duration, list, fresh bool) error {
+	items, skip, err := plan(version, on)
 	if err != nil {
 		return err
 	}
@@ -336,7 +380,7 @@ func run(tc template.Toolchain, version, out, only, cache, brotli string, timeou
 	if _, err := exec.LookPath(brotli); err != nil {
 		return fmt.Errorf("no brotli tool (%w): install brotli or pass -brotli", err)
 	}
-	preset, variant := template.Presets["safe"], template.Variant{}
+	preset, variant := template.Presets["safe"], on.variant
 	build := func(what string, profile []byte) (map[string]fileSize, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
@@ -369,12 +413,12 @@ func run(tc template.Toolchain, version, out, only, cache, brotli string, timeou
 	if err != nil {
 		return err
 	}
-	head := analyze.Savings{About: about, Godot: id.Godot, Emscripten: id.Emscripten, Platform: "web",
+	head := analyze.Savings{About: on.about, Godot: id.Godot, Emscripten: id.Emscripten, NDK: id.NDK, Platform: on.name,
 		Preset: preset.Name, Variant: variant.String(), Flags: flags, Baseline: total(baseline)}
-	if table.Godot != "" && (table.Godot != head.Godot || table.Emscripten != head.Emscripten ||
+	if table.Godot != "" && (table.Godot != head.Godot || table.Emscripten != head.Emscripten || table.NDK != head.NDK || table.Platform != head.Platform ||
 		!slices.Equal(table.Flags, head.Flags) || table.Baseline != head.Baseline) {
-		return fmt.Errorf("%s was measured with Godot %s, Emscripten %s, a reference template of %d bytes: this toolchain is Godot %s, Emscripten %s, %d bytes; pass -fresh to start a new table",
-			out, table.Godot, table.Emscripten, table.Baseline.Raw, head.Godot, head.Emscripten, head.Baseline.Raw)
+		return fmt.Errorf("%s was measured for %s with Godot %s, compiler %s, a reference template of %d bytes: this toolchain is for %s, Godot %s, compiler %s, %d bytes; pass -fresh to start a new table",
+			out, table.Platform, table.Godot, table.Emscripten+table.NDK, table.Baseline.Raw, head.Platform, head.Godot, head.Emscripten+head.NDK, head.Baseline.Raw)
 	}
 	head.Options = table.Options
 	if head.Options == nil {
@@ -508,14 +552,36 @@ func total(files map[string]fileSize) analyze.Size {
 	return t
 }
 
-// measure returns the size of every file in a template zip.
+// measure returns the size of every file in a template zip, or, of a
+// template that is one file (the Android engine library), of that file.
 func measure(ctx context.Context, templateZip, brotli string) (map[string]fileSize, error) {
+	files := map[string]fileSize{}
+	add := func(name string, data []byte) error {
+		cmd := exec.CommandContext(ctx, brotli, "-q", "11", "-c")
+		cmd.Stdin = bytes.NewReader(data)
+		compressed, err := cmd.Output()
+		if err != nil {
+			return fmt.Errorf("%s -q 11 on %s: %w", brotli, name, err)
+		}
+		sum := sha256.Sum256(data)
+		files[name] = fileSize{Size: analyze.Size{Raw: int64(len(data)), Brotli: int64(len(compressed))}, SHA256: hex.EncodeToString(sum[:])}
+		return nil
+	}
+	if filepath.Ext(templateZip) == ".so" {
+		data, err := os.ReadFile(templateZip)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) == 0 {
+			return nil, fmt.Errorf("%s is empty", templateZip)
+		}
+		return files, add(template.AndroidEngine, data)
+	}
 	z, err := zip.OpenReader(templateZip)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = z.Close() }()
-	files := map[string]fileSize{}
 	for _, f := range z.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -529,14 +595,9 @@ func measure(ctx context.Context, templateZip, brotli string) (map[string]fileSi
 		if err != nil {
 			return nil, fmt.Errorf("%s in %s: %w", f.Name, templateZip, err)
 		}
-		cmd := exec.CommandContext(ctx, brotli, "-q", "11", "-c")
-		cmd.Stdin = bytes.NewReader(data)
-		compressed, err := cmd.Output()
-		if err != nil {
-			return nil, fmt.Errorf("%s -q 11 on %s: %w", brotli, f.Name, err)
+		if err := add(f.Name, data); err != nil {
+			return nil, err
 		}
-		sum := sha256.Sum256(data)
-		files[f.Name] = fileSize{Size: analyze.Size{Raw: int64(len(data)), Brotli: int64(len(compressed))}, SHA256: hex.EncodeToString(sum[:])}
 	}
 	if len(files) == 0 {
 		return nil, fmt.Errorf("%s holds no files", templateZip)
