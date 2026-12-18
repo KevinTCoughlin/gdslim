@@ -69,11 +69,16 @@ installed() {
 # captured. A focused activity can sit behind the lock screen or a dialog.
 in_front() {
 	local window
-	window=$(sh dumpsys window) || return 1
+	window=$(sh dumpsys window displays) || return 1
 	[[ "$window" == *isKeyguardShowing=false* && "$window" != *isKeyguardShowing=true* ]] || return 1
-	awk -v app="$pkg/" '/mCurrentFocus=/ {
-		for (i = 1; i <= NF; i++) if (index($i, app) == 1) found = 1
-	} END { exit !found }' <<<"$window"
+	# Input and screencap use the default display. Another display can
+	# have a focused game window while a dialog covers the phone.
+	awk -v app="$pkg/" '
+		/Display: mDisplayId=/ { primary = ($2 == "mDisplayId=0") }
+		primary && /mCurrentFocus=/ {
+			for (i = 1; i <= NF; i++) if (index($i, app) == 1) found = 1
+		}
+		END { exit !found }' <<<"$window"
 }
 cleanup() {
 	"$adb" uninstall "$pkg" >/dev/null

@@ -21,20 +21,20 @@ case "$*" in
 	install*) exit 1 ;;
 	"shell pm list packages "*) if [[ $scenario == offline ]]; then exit 1; fi ;;
 	"shell monkey "*) if [[ $scenario == signal ]]; then kill -TERM "$PPID"; fi ;;
-	"shell dumpsys window")
+	"shell dumpsys window"|"shell dumpsys window displays")
+		echo "  Display: mDisplayId=0 (organized)"
 		echo 'mFocusedApp=ActivityRecord{abc u0 org.test.gdslim/.Main}'
 		if [[ $scenario == locked ]]; then echo isKeyguardShowing=true; else echo isKeyguardShowing=false; fi
-		if [[ $scenario == dialog ]]; then
+		if [[ $scenario == dialog || $scenario == secondary ]]; then
 			echo 'mCurrentFocus=Window{abc u0 orgXtestXgdslim/.Dialog}'
 		else
 			echo 'mCurrentFocus=Window{abc u0 org.test.gdslim/.Main}'
-		fi ;;
-	"logcat "*) [[ $scenario != nolog ]] ;;
-	"shell dumpsys window displays")
-		echo '  Display: mDisplayId=0 (organized)'
+		fi
 		if [[ $scenario != nosize ]]; then echo '    init=1080x2400 cur=2400x1080'; fi
 		echo '  Display: mDisplayId=1'
-		echo '    init=800x600 cur=800x600' ;;
+		echo '    init=800x600 cur=800x600'
+		if [[ $scenario == secondary ]]; then echo 'mCurrentFocus=Window{abc u0 org.test.gdslim/.Main}'; fi ;;
+	"logcat "*) [[ $scenario != nolog ]] ;;
 	"shell pidof "*) echo 123 ;;
 	"exec-out screencap -p") echo screenshot ;;
 esac
@@ -67,3 +67,4 @@ check slimfailed 3 1 3 1
 check nolog 4 2 6 2
 check nosize 1 1 0 0
 check signal 143 1 0 0
+check secondary 4 2 0 0
