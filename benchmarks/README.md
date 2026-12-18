@@ -238,6 +238,79 @@ end in `.gdslim` and must not be installed), changes no setting, reads the
 log with `logcat -d` and uninstalls its app after each run. Exit status: 0
 accepted, 3 refused, 4 inconclusive (locked), 1 could not run.
 
+## AAB and a second ABI
+
+Both games ship one thing for Android: an APK for arm64-v8a. Their three
+Android presets turn on that ABI alone and none sets
+`gradle_build/export_format`, racer's CI fails a build whose APK holds
+another ABI's library, and saltline's RELEASING.md calls a bundle "required
+only to publish on Google Play, which is not planned". So the rows above are
+what they ship. `gdslim build` also exports what a preset for a store asks
+for, an Android App Bundle and more than one ABI, and this is what those
+cost and save.
+
+**The unit matters.** An AAB is what a store takes, not what a phone
+downloads: the store makes each device split APKs with its own ABI's
+libraries. Two sizes are given, both in MB (10^6 bytes):
+
+- **AAB**: the bundle file. It holds the native libraries deflated, so
+  compressing it again saves next to nothing, and it is no smaller a
+  download than an APK through gzip.
+- **Download**: what [bundle-size.sh](bundle-size.sh) prints, which is
+  bundletool 1.18.3's `build-apks` and `get-size total` for a device of
+  that ABI (the largest of its range, which spans under 1 KB here): the
+  split APKs that device gets, as bundletool estimates a store serves them
+  (each APK through gzip). bundletool came from the jars Gradle's Android
+  plugin keeps in `~/.gradle/caches`, with aapt2 from the SDK's
+  build-tools 37.0.0; nothing was installed on a device.
+
+The games' own presets, exported as a bundle instead
+(`BUILD_FLAGS='-android-format aab' benchmarks/android.sh`), arm64-v8a:
+
+| Project  | | Official | Baseline | Slim | Slim against official |
+|----------|---|---------:|---------:|-----:|----------------------:|
+| saltline | APK, raw | 85.02 | 68.82 | 47.42 | 44.2 % smaller |
+| saltline | APK, gzip | 35.93 | 31.02 | 22.65 | 37.0 % smaller |
+| saltline | AAB | 34.86 | 30.15 | 22.20 | 36.3 % smaller |
+| saltline | Download, arm64-v8a | 34.73 | 30.02 | 22.07 | 36.5 % smaller |
+| racer    | APK, raw | 74.76 | 58.56 | 37.24 | 50.2 % smaller |
+| racer    | AAB | 27.49 | 22.78 | 14.85 | 46.0 % smaller |
+| racer    | Download, arm64-v8a | 27.33 | 22.62 | 14.69 | 46.2 % smaller |
+
+A bundle's download is 12.66 MB smaller with the slim engine for saltline
+and 12.64 MB for racer. saltline's APK was exported again in the same run
+and is within 200 bytes of its row above; racer's APK row is the one above.
+The engine libraries in each bundle are the same builds as in the APKs
+(65.17, 48.96 and 27.57 or 27.64 MB unpacked), from the cache.
+
+**Two ABIs.** Neither game has a library for a second ABI, so this is
+magic-square (GDScript only, at its commit in [projects.tsv](projects.tsv))
+with an Android preset added in a scratch copy: Gradle, an AAB, arm64-v8a
+and x86_64. The upstream project has no Android preset, so the preset is
+the benchmark's, not the project's. One profile, four engine builds (slim
+and baseline for each ABI: 328 and 310 s for the slim ones, 554 s for the
+x86_64 baseline, on 6 cores while another build ran):
+
+| | Official | Baseline | Slim | Slim against official |
+|---|---------:|---------:|-----:|----------------------:|
+| AAB, both ABIs | 50.99 | 41.54 | 24.06 | 52.8 % smaller |
+| Download, arm64-v8a | 25.90 | 21.19 | 12.70 | 51.0 % smaller |
+| Download, x86_64 | 27.06 | 22.32 | 13.33 | 50.7 % smaller |
+| APK, both ABIs, raw (`-android-format apk`) | 137.91 | 104.02 | 58.29 | 57.7 % smaller |
+| APK, both ABIs, gzip | 52.71 | 43.04 | 24.81 | 52.9 % smaller |
+| Engine, arm64-v8a, unpacked | 65.17 | 48.96 | 26.45 | |
+| Engine, x86_64, unpacked | 67.99 | 50.30 | 27.08 | |
+
+A phone gets half of what the bundle holds: the bundle's 26.93 MB saving is
+13.20 MB of an arm64-v8a download and 13.73 MB of an x86_64 one. An APK
+with two ABIs is what every phone downloads whole, which is why a store
+wants the bundle. These exports were built and measured, not run: there is
+no `verify` for Android yet, and no x86_64 or 32-bit engine has been
+started on a device or an emulator. Of the 32-bit ABIs, the slim engine of
+this profile was compiled for armeabi-v7a (`gdslim template -platform
+android -android-abi armeabi-v7a`: 26.71 MB, 266 s) and not exported; x86
+is tested with a stand-in compiler only.
+
 ## Tips on Android: the savings table of the engine library
 
 With `-platform android`, `gdslim analyze`'s tips quote
