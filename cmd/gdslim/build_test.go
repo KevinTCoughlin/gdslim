@@ -148,7 +148,12 @@ func TestBuildErrors(t *testing.T) {
 		want string
 	}{
 		{"no project", []string{"build"}, 2, "usage: gdslim build"},
-		{"android", []string{"build", "-platform", "android", dir}, 2, "only web"},
+		{"other platform", []string{"build", "-platform", "ios", dir}, 2, "want web or android"},
+		{"android without a preset", []string{"build", "-platform", "android", dir}, 1, "no Android export preset"},
+		{"android debug", []string{"build", "-platform", "android", "-debug", dir}, 2, "release engine only"},
+		{"android from cache", []string{"build", "-platform", "android", "-from-cache", "x", dir}, 2, "-from-cache is for Web"},
+		{"android package", []string{"build", "-platform", "android", "-android-package", "game", dir}, 2, "want an application id"},
+		{"web package", []string{"build", "-android-package", "com.example.game", dir}, 2, "-platform android"},
 		{"bad preset", []string{"build", "-preset", "tiny", dir}, 2, "want one of safe, smallest"},
 		{"not a project", append(append([]string{"build"}, fakeTools(t, "4.8.stable.official")...), "-profile", profile, t.TempDir()), 1, "no project.godot"},
 		{"no profile", append(append([]string{"build"}, fakeTools(t, "4.8.stable.official")...), "-profile", "/no/such.gdbuild", dir), 1, "leave out -profile"},

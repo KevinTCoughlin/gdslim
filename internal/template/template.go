@@ -13,16 +13,24 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/kevintcoughlin/gdslim/internal/proc"
 )
 
-// Toolchain is what compiles a template: a Godot source tree, Emscripten
-// and SCons.
+// Toolchain is what compiles a template: a Godot source tree, SCons, and
+// Emscripten (Web) or the Android SDK with the NDK Godot asks for (Android).
 type Toolchain struct {
+	// Platform is "" for Web, or Android: which compiler the toolchain
+	// has, and so which variants it builds.
+	Platform string
+	// AndroidSDK is the Android SDK folder (ANDROID_HOME), which holds the
+	// NDK under ndk/<version>. Android only.
+	AndroidSDK string
 	// GodotSrc is a Godot source tree at the version to build.
 	GodotSrc string
 	// Emsdk is an emsdk folder whose emsdk_env.sh sets up Emscripten. If
@@ -53,6 +61,13 @@ func (t Toolchain) progress() io.Writer {
 // done, it and every process it started are stopped.
 func (t Toolchain) command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	var cmd *exec.Cmd
+	if t.Platform == Android {
+		cmd = proc.Command(ctx, name, args...)
+		// Godot's build reads the SDK's folder from ANDROID_HOME, and
+		// would take ANDROID_SDK_ROOT without it.
+		cmd.Env = append(slices.Clone(t.environ()), "ANDROID_HOME="+t.AndroidSDK)
+		return cmd
+	}
 	if t.Emsdk == "" {
 		cmd = proc.Command(ctx, name, args...)
 	} else {
@@ -71,8 +86,9 @@ func (t Toolchain) scons() string {
 	return t.SCons
 }
 
-// Versions returns the Godot version of the source tree and the Emscripten
-// version, after checking every tool is there.
+// Versions returns the Godot version of the source tree and the compiler's:
+// the Emscripten version, or for Android the NDK version, after checking
+// every tool is there.
 func (t Toolchain) Versions(ctx context.Context) (godot, emscripten string, err error) {
 	if t.GodotSrc == "" {
 		return "", "", errors.New("no Godot source tree: pass -godot-src or set GODOT_SRC (git clone --branch 4.8-stable https://github.com/godotengine/godot.git)")
@@ -83,6 +99,13 @@ func (t Toolchain) Versions(ctx context.Context) (godot, emscripten string, err 
 	}
 	if godot, err = SourceVersion(versionPy); err != nil {
 		return "", "", fmt.Errorf("%s: %w", t.GodotSrc, err)
+	}
+	if t.Platform == Android {
+		ndk, err := t.ndkVersion()
+		if err != nil {
+			return "", "", err
+		}
+		return godot, ndk, t.checkSCons(ctx)
 	}
 	if t.Emsdk != "" {
 		if _, err := os.Stat(filepath.Join(t.Emsdk, "emsdk_env.sh")); err != nil {
@@ -101,16 +124,57 @@ func (t Toolchain) Versions(ctx context.Context) (godot, emscripten string, err 
 	if emscripten, err = EmscriptenVersion(out); err != nil {
 		return "", "", err
 	}
-	probe, cancel, timedOut = proc.Probe(ctx)
+	return godot, emscripten, t.checkSCons(ctx)
+}
+
+// checkSCons checks that SCons runs.
+func (t Toolchain) checkSCons(ctx context.Context) error {
+	probe, cancel, timedOut := proc.Probe(ctx)
 	defer cancel()
-	err = t.command(probe, t.scons(), "--version").Run()
+	err := t.command(probe, t.scons(), "--version").Run()
 	if timedOut() {
-		return "", "", fmt.Errorf("%s --version did not finish in %v: check the SCons install, or pass -scons", t.scons(), proc.ProbeTimeout)
+		return fmt.Errorf("%s --version did not finish in %v: check the SCons install, or pass -scons", t.scons(), proc.ProbeTimeout)
 	}
 	if err != nil {
-		return "", "", fmt.Errorf("cannot run %s (%v): install SCons (pip install scons) or pass -scons", t.scons(), err)
+		return fmt.Errorf("cannot run %s (%v): install SCons (pip install scons) or pass -scons", t.scons(), err)
 	}
-	return godot, emscripten, nil
+	return nil
+}
+
+var ndkVersionFunc = regexp.MustCompile(`(?s)def get_ndk_version\(\):\s*return\s*"([0-9][0-9.]*)"`)
+
+// NDKVersion reads the Android NDK version a Godot source tree builds with
+// from its platform/android/detect.py (get_ndk_version).
+func NDKVersion(detectPy []byte) (string, error) {
+	m := ndkVersionFunc.FindSubmatch(detectPy)
+	if m == nil {
+		return "", errors.New("platform/android/detect.py names no NDK version (get_ndk_version)")
+	}
+	return string(m[1]), nil
+}
+
+// ndkVersion returns the NDK version the source tree builds with, after
+// checking the SDK holds it. Godot's build would otherwise install it with
+// sdkmanager in the middle of a build, or compile with another compiler
+// than the official template's, whose libc++_shared.so the export ships
+// next to the engine.
+func (t Toolchain) ndkVersion() (string, error) {
+	detect, err := os.ReadFile(filepath.Join(t.GodotSrc, "platform", "android", "detect.py"))
+	if err != nil {
+		return "", fmt.Errorf("%s has no platform/android/detect.py, so cannot build for Android", t.GodotSrc)
+	}
+	ndk, err := NDKVersion(detect)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", t.GodotSrc, err)
+	}
+	if t.AndroidSDK == "" {
+		return "", errors.New("no Android SDK: pass -android-sdk or set ANDROID_HOME to the SDK folder (the one that holds ndk/ and platform-tools/)")
+	}
+	dir := filepath.Join(t.AndroidSDK, "ndk", ndk)
+	if _, err := os.Stat(filepath.Join(dir, "toolchains", "llvm", "prebuilt")); err != nil {
+		return "", fmt.Errorf("the Android SDK %s has no NDK %s (no %s), the version Godot's source tree builds with: install it with sdkmanager \"ndk;%s\"", t.AndroidSDK, ndk, dir, ndk)
+	}
+	return ndk, nil
 }
 
 // Result is a template, built or taken from the cache.
@@ -173,6 +237,12 @@ func BuildBaseline(ctx context.Context, t Toolchain, cacheDir string, p Preset, 
 // build builds or takes from the cache the template of the variant for an
 // effective profile (nil for the baseline) and preset.
 func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, p Preset, v Variant) (Result, error) {
+	if err := v.Check(); err != nil {
+		return Result{}, err
+	}
+	if v.Platform != t.Platform {
+		return Result{}, fmt.Errorf("the toolchain builds for %s, not the %s variant", platformName(t.Platform), v)
+	}
 	id, err := t.Identify(ctx)
 	if err != nil {
 		return Result{}, err
@@ -234,7 +304,7 @@ func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, 
 	// earlier build. Objects SCons keeps: it rebuilds those whose inputs
 	// changed, the generated headers that the profile sets included.
 	built := filepath.Join(t.GodotSrc, filepath.FromSlash(v.BuiltFile()))
-	if err := removeOutputs(built); err != nil {
+	if err := removeOutputs(built, v); err != nil {
 		return Result{}, err
 	}
 	jobs := t.Jobs
@@ -285,15 +355,24 @@ func build(ctx context.Context, t Toolchain, cacheDir string, effective []byte, 
 // decides the template a toolchain builds, and so keys the cache: the
 // Godot and Emscripten versions, and the rest of Toolchain.Inputs.
 type Identity struct {
-	Godot      string            `json:"godot"`
-	Emscripten string            `json:"emscripten"`
-	Inputs     map[string]string `json:"inputs,omitempty"`
+	Godot      string `json:"godot"`
+	Emscripten string `json:"emscripten"`
+	// NDK is the Android NDK version, for an Android toolchain.
+	NDK    string            `json:"ndk,omitempty"`
+	Inputs map[string]string `json:"inputs,omitempty"`
+}
+
+func platformName(p string) string {
+	if p == "" {
+		return "web"
+	}
+	return p
 }
 
 // Identify checks every tool is there, as Versions does, and returns the
 // toolchain's identity.
 func (t Toolchain) Identify(ctx context.Context) (Identity, error) {
-	godot, emscripten, err := t.Versions(ctx)
+	godot, compiler, err := t.Versions(ctx)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -301,13 +380,17 @@ func (t Toolchain) Identify(ctx context.Context) (Identity, error) {
 	if err != nil {
 		return Identity{}, err
 	}
-	return Identity{Godot: godot, Emscripten: emscripten, Inputs: inputs}, nil
+	if t.Platform == Android {
+		return Identity{Godot: godot, NDK: compiler, Inputs: inputs}, nil
+	}
+	return Identity{Godot: godot, Emscripten: compiler, Inputs: inputs}, nil
 }
 
 // key returns the key of the template of the variant built with flags from
 // the effective profile (nil for the baseline).
 func (id Identity) key(effective []byte, flags []string, v Variant) Key {
 	key := NewKey(id.Godot, id.Emscripten, effective, flags)
+	key.NDK = id.NDK
 	key.Inputs = id.Inputs
 	key.Variant = v
 	return key
@@ -431,10 +514,15 @@ func install(work, dir string, key Key) error {
 
 // removeOutputs removes the template SCons writes and the files it is
 // zipped from (the .wasm, .js and others beside it).
-func removeOutputs(built string) error {
+// For Android it is the one library, which SCons moves out of bin/ once
+// linked, so every build links again.
+func removeOutputs(built string, v Variant) error {
 	matches, err := filepath.Glob(strings.TrimSuffix(built, ".zip") + ".*")
 	if err != nil {
 		return err
+	}
+	if v.IsAndroid() {
+		matches = []string{built}
 	}
 	for _, f := range matches {
 		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {

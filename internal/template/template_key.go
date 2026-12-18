@@ -1,6 +1,7 @@
-// Package template compiles a Godot Web export template from a build profile,
-// or takes it from the cache. It drives Godot's own build (SCons with
-// Emscripten) as spike/scripts/build_template.sh does.
+// Package template compiles a Godot export template from a build profile, or
+// takes it from the cache: the Web template, or the Android engine library.
+// It drives Godot's own build (SCons with Emscripten, or with the Android
+// NDK), as spike/scripts/build_template.sh does for Web.
 package template
 
 import (
@@ -66,11 +67,29 @@ func PresetNames() []string {
 	})
 }
 
-// Variant is which of Godot's Web templates is built: with thread support
-// or without, and debug or release. The zero value is the no-threads
-// release template, the one the official no-threads export uses. Builds
-// with GDExtension support (dlink) are not a variant gdslim builds.
+// Android is Variant.Platform for the Android engine library.
+const Android = "android"
+
+// AndroidABI is the one Android ABI gdslim builds so far, and AndroidArch
+// is its SCons name.
+const (
+	AndroidABI  = "arm64-v8a"
+	AndroidArch = "arm64"
+)
+
+// Variant is which of Godot's templates is built. For Web: with thread
+// support or without, and debug or release. The zero value is the
+// no-threads release Web template, the one the official no-threads export
+// uses. Web builds with GDExtension support (dlink) are not a variant
+// gdslim builds. For Android (Platform), it is the engine library of one
+// ABI, libgodot_android.so, which goes into the official template in place
+// of the official library (see AndroidTemplate).
 type Variant struct {
+	// Platform is "" for Web, or Android. It is left out of Web keys, so
+	// the keys of entries built before Android encode as they did.
+	Platform string `json:"platform,omitempty"`
+	// Arch is the Android ABI, such as arm64-v8a; empty for Web.
+	Arch string `json:"arch,omitempty"`
 	// Threads builds with thread support (SCons threads=yes), which needs
 	// a cross-origin isolated page; else threads=no.
 	Threads bool `json:"threads"`
@@ -87,8 +106,37 @@ func (v Variant) Target() string {
 	return "template_release"
 }
 
+// AndroidVariant is the Android release engine library for arm64-v8a.
+func AndroidVariant() Variant { return Variant{Platform: Android, Arch: AndroidABI} }
+
+// IsAndroid reports whether the variant is an Android engine library.
+func (v Variant) IsAndroid() bool { return v.Platform == Android }
+
+// Check refuses a variant gdslim cannot build.
+func (v Variant) Check() error {
+	switch {
+	case v.Platform == "" && v.Arch == "":
+		return nil
+	case v.Platform != Android:
+		return fmt.Errorf("gdslim builds no %q template: the platforms are web and %s", v.Platform, Android)
+	case v.Arch != AndroidABI:
+		return fmt.Errorf("gdslim builds the Android engine for %s only, not %q", AndroidABI, v.Arch)
+	case v.Threads:
+		return errors.New("thread support is a Web variant: the Android engine always has threads")
+	case v.Debug:
+		return errors.New("gdslim builds the Android release engine only so far, not the debug one")
+	}
+	return nil
+}
+
 // SConsArgs are the SCons arguments that pick the variant.
 func (v Variant) SConsArgs() []string {
+	if v.IsAndroid() {
+		// Swappy paces Vulkan frames from prebuilt libraries Godot's tree
+		// does not hold (misc/scripts/install_swappy_android.py fetches
+		// them); naming it keeps the build the same with or without them.
+		return []string{"platform=android", "arch=" + AndroidArch, "target=" + v.Target(), "swappy=no"}
+	}
 	threads := "threads=no"
 	if v.Threads {
 		threads = "threads=yes"
@@ -98,7 +146,13 @@ func (v Variant) SConsArgs() []string {
 
 // BuiltFile is the file SCons writes for the variant, relative to the
 // Godot source tree, such as bin/godot.web.template_release.wasm32.nothreads.zip.
+//
+// The Android build moves the linked library into Godot's Gradle project:
+// platform/android/java/lib/libs/release/arm64-v8a/libgodot_android.so.
 func (v Variant) BuiltFile() string {
+	if v.IsAndroid() {
+		return "platform/android/java/lib/libs/release/" + v.Arch + "/" + AndroidEngine
+	}
 	f := "bin/godot.web." + v.Target() + ".wasm32"
 	if !v.Threads {
 		f += ".nothreads"
@@ -108,7 +162,12 @@ func (v Variant) BuiltFile() string {
 
 // TemplateName is the file name Godot's export templates use for the
 // variant, such as web_nothreads_release.zip; the cache uses it too.
+// For Android it is the cache's name for the engine library, such as
+// libgodot_android.arm64-v8a.release.so.
 func (v Variant) TemplateName() string {
+	if v.IsAndroid() {
+		return "libgodot_android." + v.Arch + ".release.so"
+	}
 	name := "web"
 	if !v.Threads {
 		name += "_nothreads"
@@ -121,6 +180,9 @@ func (v Variant) TemplateName() string {
 
 // String says what the variant is, such as "threads, debug".
 func (v Variant) String() string {
+	if v.IsAndroid() {
+		return "Android " + v.Arch + ", release"
+	}
 	s := "no threads"
 	if v.Threads {
 		s = "threads"
@@ -156,8 +218,12 @@ func EffectiveProfile(profile []byte, p Preset) ([]byte, error) {
 
 // Key is what a compiled template depends on.
 type Key struct {
-	Godot      string `json:"godot"`
+	Godot string `json:"godot"`
+	// Emscripten is the Emscripten version of a Web template; empty for
+	// Android.
 	Emscripten string `json:"emscripten"`
+	// NDK is the Android NDK version of an Android engine; left out for Web.
+	NDK string `json:"ndk,omitempty"`
 	// Profile is the SHA-256 of the effective build profile; empty for the
 	// baseline, built with no profile at all.
 	Profile string   `json:"profile_sha256,omitempty"`
@@ -261,3 +327,8 @@ func EditorMatches(editorVersion, source string) bool {
 	}
 	return false
 }
+
+// AndroidEngine is the file name of Godot's engine library on Android, in
+// an APK (lib/<abi>/), in the Gradle build template's AAR (jni/<abi>/) and
+// in Godot's own build.
+const AndroidEngine = "libgodot_android.so"

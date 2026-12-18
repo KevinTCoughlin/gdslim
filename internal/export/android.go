@@ -1,0 +1,335 @@
+package export
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// AndroidPlatform is the platform of an Android preset in
+// export_presets.cfg.
+const AndroidPlatform = "Android"
+
+// androidABIs are the ABIs an Android preset can turn on
+// (architectures/<abi>).
+var androidABIs = []string{"armeabi-v7a", "arm64-v8a", "x86", "x86_64"}
+
+// Gradle reports whether an Android preset exports with the Gradle build
+// template (gradle_build/use_gradle_build) instead of the prebuilt APK
+// template.
+func (p WebPreset) Gradle() bool { return truthy(p.Options["gradle_build/use_gradle_build"]) }
+
+// AndroidOptions are the options gdslim sets on an Android preset to export
+// one ABI as an APK: that ABI on and the others off, and the APK format.
+// pkg, if not empty, replaces the application id (package/unique_name).
+func AndroidOptions(abi, pkg string) map[string]string {
+	set := map[string]string{"gradle_build/export_format": "0"}
+	for _, a := range androidABIs {
+		set["architectures/"+a] = "false"
+	}
+	set["architectures/"+abi] = "true"
+	if pkg != "" {
+		set["package/unique_name"] = quote(pkg)
+	}
+	return set
+}
+
+// AndroidNotes says what AndroidOptions changes in the preset.
+func (p WebPreset) AndroidNotes(abi, pkg string) []string {
+	var notes []string
+	var others []string
+	for _, a := range androidABIs {
+		if a != abi && truthy(p.Options["architectures/"+a]) {
+			others = append(others, a)
+		}
+	}
+	if len(others) > 0 || !truthy(p.Options["architectures/"+abi]) {
+		note := "only " + abi + " is exported: gdslim builds the engine for no other ABI yet"
+		if len(others) > 0 {
+			note += " (the preset also turns on " + strings.Join(others, ", ") + ")"
+		}
+		notes = append(notes, note)
+	}
+	if truthy(p.Options["gradle_build/export_format"]) {
+		notes = append(notes, "the export is an APK, not the preset's AAB")
+	}
+	if pkg != "" {
+		notes = append(notes, "the application id is "+pkg+" (-android-package), not the preset's "+p.Option("package/unique_name"))
+	}
+	if p.Option("custom_template/release") != "" || p.Option("custom_template/debug") != "" {
+		notes = append(notes, "the preset's custom templates are replaced by the official one and gdslim's")
+	}
+	if truthy(p.Settings["encrypt_pck"]) || truthy(p.Settings["encrypt_directory"]) {
+		notes = append(notes, "encryption is turned off: gdslim's templates are built without an encryption key")
+	}
+	return notes
+}
+
+// rewriteZip copies the archive src to dst, entry by entry as stored,
+// leaving out the entries drop names and writing the file replace[name] in
+// place of each entry it names, compressed as that entry was. Every name in
+// replace must be in src.
+func rewriteZip(src, dst string, replace map[string]string, drop func(name string) bool) (err error) {
+	r, err := zip.OpenReader(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = r.Close() }()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			_ = os.Remove(dst)
+		}
+	}()
+	w := zip.NewWriter(out)
+	replaced := map[string]bool{}
+	for _, f := range r.File {
+		with, ok := replace[f.Name]
+		switch {
+		case ok:
+			if replaced[f.Name] {
+				return fmt.Errorf("%s holds %s twice", src, f.Name)
+			}
+			replaced[f.Name] = true
+			e, err := w.CreateHeader(&zip.FileHeader{Name: f.Name, Method: f.Method, Modified: f.Modified})
+			if err != nil {
+				return err
+			}
+			in, err := os.Open(with)
+			if err != nil {
+				return err
+			}
+			_, err = io.Copy(e, in)
+			_ = in.Close()
+			if err != nil {
+				return err
+			}
+		case drop != nil && drop(f.Name):
+		case strings.HasSuffix(f.Name, "/"):
+			// A folder's entry, which some archivers store as an empty
+			// deflated stream: two bytes that cannot be copied into a
+			// folder entry as they are.
+			if _, err := w.CreateHeader(&zip.FileHeader{Name: f.Name, Method: zip.Store, Modified: f.Modified}); err != nil {
+				return err
+			}
+		default:
+			if err := w.Copy(f); err != nil {
+				return err
+			}
+		}
+	}
+	for name := range replace {
+		if !replaced[name] {
+			return fmt.Errorf("%s holds no %s to replace", src, name)
+		}
+	}
+	return w.Close()
+}
+
+// AndroidTemplate writes dst, an APK template for exports without Gradle
+// (custom_template/release): the official template official
+// (android_release.apk) with the engine library of abi replaced by engine,
+// and without the libraries of every other ABI, so an export can never mix
+// gdslim's engine for one ABI with the official one for another.
+// Everything else (the Java side, the manifest, the resources and
+// libc++_shared.so) is the official template's; the export signs the APK
+// it makes from it.
+func AndroidTemplate(official, engine, abi, engineName, dst string) error {
+	lib := "lib/" + abi + "/"
+	return rewriteZip(official, dst, map[string]string{lib + engineName: engine}, func(name string) bool {
+		return strings.HasPrefix(name, "lib/") && !strings.HasPrefix(name, lib)
+	})
+}
+
+// GradleEngineAAR is the release engine archive of Godot's Gradle build
+// template, relative to the project's android/build folder.
+const GradleEngineAAR = "libs/release/godot-lib.template_release.aar"
+
+// SetGradleEngine puts engine in place of the engine library of abi in the
+// release AAR of the Gradle build template installed in buildDir (the
+// project's android/build). A Gradle export ignores custom_template: the
+// library the Gradle project links is the one in this archive.
+func SetGradleEngine(buildDir, engine, abi, engineName string) error {
+	aar := filepath.Join(buildDir, filepath.FromSlash(GradleEngineAAR))
+	tmp := aar + ".gdslim"
+	if err := rewriteZip(aar, tmp, map[string]string{"jni/" + abi + "/" + engineName: engine}, nil); err != nil {
+		return fmt.Errorf("putting the engine into the Gradle build template: %w", err)
+	}
+	return os.Rename(tmp, aar)
+}
+
+// APK is what gdslim reads back from an exported APK.
+type APK struct {
+	// Engine is the engine library's entry, as its part of the APK's
+	// sizes: Raw is the bytes it takes in the APK. Of an entry the APK
+	// stores as it is, as a Gradle export does, Gzip and Brotli are the
+	// library compressed on its own. Of an entry the APK holds deflated,
+	// as the prebuilt template does, they are Raw: compressing the APK
+	// gains nothing on it.
+	Engine File `json:"engine"`
+	// EngineSize and EngineSHA256 are of the library as the APK holds it.
+	// A Gradle export strips the library again, so it can differ from the
+	// one built by a few hundred bytes.
+	EngineSize   int64  `json:"engine_size"`
+	EngineSHA256 string `json:"engine_sha256"`
+	// Libraries are the other native libraries of the ABI, such as
+	// libc++_shared.so and a GDExtension's.
+	Libraries []string `json:"libraries"`
+}
+
+// InspectAPK reads the engine library of abi and the names of the other
+// native libraries from an exported APK. It fails if the APK has no engine
+// library for the ABI.
+func InspectAPK(ctx context.Context, apk, abi, engineName, brotli, cacheDir string) (APK, error) {
+	r, err := zip.OpenReader(apk)
+	if err != nil {
+		return APK{}, fmt.Errorf("%s: %w", apk, err)
+	}
+	defer func() { _ = r.Close() }()
+	lib := "lib/" + abi + "/"
+	var info APK
+	found := false
+	for _, f := range r.File {
+		if !strings.HasPrefix(f.Name, lib) {
+			continue
+		}
+		if path.Base(f.Name) != engineName {
+			info.Libraries = append(info.Libraries, path.Base(f.Name))
+			continue
+		}
+		found = true
+		rc, err := f.Open()
+		if err != nil {
+			return APK{}, err
+		}
+		data, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			return APK{}, fmt.Errorf("%s: %s: %w", apk, f.Name, err)
+		}
+		sum := sha256.Sum256(data)
+		id := hex.EncodeToString(sum[:])
+		info.EngineSize, info.EngineSHA256 = int64(len(data)), id
+		info.Engine = File{Name: f.Name, Raw: int64(f.CompressedSize64)}
+		if f.Method != zip.Store {
+			info.Engine.Gzip = info.Engine.Raw
+			if brotli != "" {
+				info.Engine.Brotli = info.Engine.Raw
+			}
+			continue
+		}
+		if info.Engine.Gzip, err = cached(cacheDir, "gzip-"+id, func() (int64, error) { return gzipSize(data) }); err != nil {
+			return APK{}, err
+		}
+		if brotli != "" {
+			if info.Engine.Brotli, err = cached(cacheDir, "brotli-"+id, func() (int64, error) { return brotliBytes(ctx, brotli, data) }); err != nil {
+				return APK{}, err
+			}
+		}
+	}
+	if !found {
+		return APK{}, fmt.Errorf("%s holds no %s%s: the export has no engine for %s", apk, lib, engineName, abi)
+	}
+	slices.Sort(info.Libraries)
+	return info, nil
+}
+
+// brotliBytes is brotliSize for bytes in memory, over the tool's standard
+// input.
+func brotliBytes(ctx context.Context, brotli string, data []byte) (int64, error) {
+	var n counter
+	cmd := exec.CommandContext(ctx, brotli, "-q", "11", "-c")
+	cmd.Stdin = bytes.NewReader(data)
+	cmd.Stdout = &n
+	if err := cmd.Run(); err != nil {
+		return 0, fmt.Errorf("%s -q 11: %w", brotli, err)
+	}
+	return int64(n), nil
+}
+
+// InstallGradleTemplate unpacks Godot's Gradle build template (the official
+// android_source.zip) into the project's android/build folder, replacing
+// what is there, and records the editor's version beside it, as the
+// editor's "Install Android Build Template" does. version is the template
+// folder's name, such as 4.8.stable.
+func InstallGradleTemplate(sourceZip, project, version string) error {
+	android := filepath.Join(project, "android")
+	build := filepath.Join(android, "build")
+	if err := os.RemoveAll(build); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(build, 0o755); err != nil {
+		return err
+	}
+	r, err := zip.OpenReader(sourceZip)
+	if err != nil {
+		return fmt.Errorf("%s: %w", sourceZip, err)
+	}
+	defer func() { _ = r.Close() }()
+	for _, f := range r.File {
+		if !filepath.IsLocal(filepath.FromSlash(f.Name)) {
+			return fmt.Errorf("%s: the entry %q leaves the archive's folder", sourceZip, f.Name)
+		}
+		target := filepath.Join(build, filepath.FromSlash(f.Name))
+		if strings.HasSuffix(f.Name, "/") {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		mode := os.FileMode(0o644)
+		if f.Mode()&0o111 != 0 || path.Base(f.Name) == "gradlew" {
+			mode = 0o755
+		}
+		if err := extract(f, target, mode); err != nil {
+			return fmt.Errorf("%s: %s: %w", sourceZip, f.Name, err)
+		}
+	}
+	// The editor keeps its file system out of the Gradle project, and
+	// checks the template's version before a Gradle export.
+	if err := os.WriteFile(filepath.Join(build, ".gdignore"), nil, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(android, ".build_version"), []byte(version+"\n"), 0o644)
+}
+
+func extract(f *zip.File, target string, mode os.FileMode) error {
+	in, err := f.Open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// ErrNoAndroidPreset is ProjectAndroidPreset's error for a project without
+// an Android preset.
+var ErrNoAndroidPreset = errors.New("the project has no Android export preset: add one in the editor (Project > Export), since an Android export needs the project's own application id, icons and permissions")

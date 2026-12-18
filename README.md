@@ -7,6 +7,7 @@ template that leaves out the engine features your game doesn't use, drops
 files the game doesn't need, plays the result in a headless browser, and
 compares it with the official build. You get a slimmer build and a
 before-and-after report, or a clear reason why a preset was refused.
+Web is the first target; Android APKs build too, without a `verify` yet.
 
 **Status: prototype.** The [spike](spike/) proved the idea on one game. The Go
 CLI is being built in small steps; see [the design](docs/design.md).
@@ -178,6 +179,103 @@ A preset with GDExtension support is refused: it needs a dynamically linked
 (dlink) template, and an extension can call any engine class, which
 analyzing the project can't see.
 
+### Build for Android
+
+```sh
+./gdslim build -platform android -preset safe -o out path/to/project
+```
+
+The same three exports as for Web, as APKs for arm64-v8a
+(`out/official/game.apk`, `out/baseline/game.apk`, `out/slim/game.apk`),
+with the same analysis, template cache, source tree lock and `build.json`.
+Release only, and one ABI, so far.
+
+What gdslim compiles for Android is the engine library,
+`libgodot_android.so`: the baseline with every class and module, and the
+slim one from the profile, each with the NDK that Godot's source tree names
+(29.0.14206865 for 4.8), from `-android-sdk` (or `ANDROID_HOME`). Everything
+else in the APK is the official template's: the Java side, the manifest,
+`libc++_shared.so`. The cache holds the two libraries, keyed like the Web
+templates, with the NDK version in place of Emscripten's.
+
+It exports with the project's own Android preset (the one the editor runs,
+or `-export-preset <name>`; a project without one is refused), and
+`build.json` lists what it changes: only arm64-v8a is turned on, the export
+is an APK even if the preset asks for an AAB, encryption is off, and
+`-android-package` replaces the application id in all three exports, so they
+install beside the game instead of over it.
+
+- A preset that exports with the **prebuilt APK template** gets a copy of
+  the official `android_release.apk` with the engine library replaced, and
+  no other ABI's libraries, as its custom template (`out/templates/`).
+- A preset that exports with **Gradle** (`gradle_build/use_gradle_build`)
+  ignores custom templates and builds the project's `android/build`. gdslim
+  installs the official build template (`android_source.zip`) in the copy,
+  replacing whatever the project had there, and puts its engine library
+  into the template's release AAR before the baseline and the slim export.
+  Android plugins (AARs) are built in as in any Gradle export. It needs the
+  editor's Android SDK and Java SDK settings.
+
+A signed release export needs the keystore in the environment
+(`GODOT_ANDROID_KEYSTORE_RELEASE_PATH`, `_USER`, `_PASSWORD`); a debug
+keystore will do for an APK that is only measured or tried on a phone.
+
+`build.json`'s `sizes` compare the three APKs, raw, gzip and brotli (an app
+store compresses what it delivers). An APK is one file, so the profile's
+part is read from the engine library's entry in the baseline and the slim
+APK, and the rest of the difference goes to `-exclude`. Its `android`
+section has each APK's engine library (size and SHA-256) and its other
+native libraries. An APK that lacks a native library the official APK has
+is an error, as is, without Gradle, an engine that is not byte for byte the
+one built; Gradle strips the library again, so there only its size is
+checked.
+
+#### Projects with a GDExtension
+
+On Android a GDExtension is an ordinary shared library in the APK, loaded by
+the same engine library as any other export, so gdslim builds for it (on the
+Web it needs another kind of template, which gdslim refuses). The project
+builds its own library first; gdslim never does.
+
+Native code can call any engine class, and no scan of scenes and scripts
+sees which. So with `-platform android`, `analyze` (and `build`) also reads
+the library the `.gdextension` file lists for the export (`android`,
+`arm64`, `release`, and the preset's custom features, picked as the engine
+picks it) and the files under `[dependencies]`, and **keeps every engine
+class whose name is anywhere in them**. A binding reaches the engine by
+name: it asks for a class's method, or makes an object, with the class's
+name as text, so the name is in the library. The report lists the classes
+under `extensions`; the build options and modules follow from them as from
+any kept class. A library the file lists but the project lacks is an error:
+build it first.
+
+The rule keeps too much rather than too little. A name inside a longer word
+counts (compilers store text end to end), so does a word in a message, and a
+binding that names every class it knows keeps every class, which is what it
+needs. Of an ELF library, only the sections loaded as code and data are
+read; symbol tables are not, since a Rust or C++ symbol spells out every
+type linked in, used or not.
+
+What it can miss, and `gdslim.keep` is for:
+
+- a class the library names only at run time: a name it puts together, or
+  reads from a file or the network;
+- a library whose text is packed or encrypted, or not ASCII or UTF-8;
+- a library the extension loads itself that `[dependencies]` doesn't list;
+- an Android plugin's own native code (gdslim reads no AAR);
+- an object the library only receives from the engine and passes on: that
+  needs no class by name, but a script that then asks for the class would
+  not find it.
+
+Two things an extension has to do itself, because the slim engine has fewer
+classes than its binding was generated for: not look up every class when it
+loads (godot-rust's `lazy-function-tables` feature; godot-cpp looks a class
+up when it is first used), and fail clearly if a class it needs is gone,
+since a missing class otherwise shows up only when the call is made.
+
+There is no `gdslim verify` for Android yet: try the slim APK on a phone
+before shipping it.
+
 ### Excluding files
 
 `-exclude` works the same in `analyze` and `build`: it takes the editor's
@@ -299,7 +397,9 @@ which warns loudly. See [the design](docs/design.md#the-job-sandbox-linux).
   would save 0.22 MB more.
 - `gdslim serve`: a sandbox per job, retention, webhooks and resuming a job
   from its last finished stage.
-- Targets after Web: Android, desktop, retro handhelds.
+- Android: `gdslim verify` on a phone or an emulator, the other ABIs, AAB
+  and debug exports.
+- Targets after Android: desktop, retro handhelds.
 
 ## License
 

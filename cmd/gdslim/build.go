@@ -69,6 +69,44 @@ and Emscripten (the version Godot's CI uses, 6.0.12 for 4.8):
   emsdk/emsdk install 6.0.12 && emsdk/emsdk activate 6.0.12
   pip install scons
 
+Android (-platform android)
+
+The same three exports, as APKs (official/game.apk, baseline/game.apk,
+slim/game.apk), for arm64-v8a, release only. What gdslim builds is the
+engine library, libgodot_android.so, with the NDK the source tree names
+(platform/android/detect.py), from -android-sdk; everything else in each
+APK is the official template's. It exports with the project's own Android
+preset (the one the editor runs, or -export-preset), with these changes:
+arm64-v8a alone, an APK even if the preset asks for an AAB, encryption off,
+and the application id -android-package gives, if any.
+
+A preset that exports with the prebuilt APK template gets, as its custom
+template, a copy of the official android_release.apk with the engine
+library replaced. A preset that exports with Gradle
+(gradle_build/use_gradle_build) builds the copy's android/build project,
+whatever its custom template says: gdslim installs the official build
+template (android_source.zip) there, and replaces the engine library in its
+release AAR before the baseline and the slim export. Gradle needs the
+editor's Android SDK and Java SDK settings, as any Gradle export does.
+
+A signed release export needs the release keystore in the environment:
+GODOT_ANDROID_KEYSTORE_RELEASE_PATH, GODOT_ANDROID_KEYSTORE_RELEASE_USER and
+GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD (a debug keystore will do for an
+APK that is only measured or tried on a phone).
+
+A project with a GDExtension builds its own library first: gdslim reads the
+library the .gdextension file lists for android, arm64 and release, and its
+dependencies, and keeps every engine class named anywhere in it, since
+native code reaches the engine by class name and no scan of scenes and
+scripts sees which (analyze.json lists them under extensions). A class the
+library names only at run time is for gdslim.keep. build.json's sizes take
+the profile's part from the engine library's entry in the baseline and the
+slim APK, and its android section has each APK's engine library and the
+other native libraries; an APK that lacks one the official APK has is an
+error.
+
+  sdkmanager "ndk;29.0.14206865"   # the NDK Godot 4.8 builds with
+
 Flags:
 `
 
@@ -81,6 +119,11 @@ type buildReport struct {
 	Variant    template.Variant `json:"variant"`
 	Godot      string           `json:"godot"`
 	Emscripten string           `json:"emscripten"`
+	// NDK is the Android NDK version that built the engines (Android).
+	NDK string `json:"ndk,omitempty"`
+	// Android is what an Android build adds: how it exported, and each
+	// APK's engine library.
+	Android *androidReport `json:"android,omitempty"`
 	// ProjectGodot is the Godot version project.godot names in
 	// config/features; empty if it names none.
 	ProjectGodot string `json:"project_godot,omitempty"`
@@ -156,20 +199,22 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprint(stderr, buildUsage)
 		flags.PrintDefaults()
 	}
-	platform := flags.String("platform", "web", "the platform to export for (only web so far)")
+	platform := flags.String("platform", platformWeb, platformUsage+" (gdslim build -platform android -h\nsays what an Android build needs)")
+	androidPackage := flags.String("android-package", "", "android: the application id of all three exports, such as com.example.game.gdslim,\nto install them beside the game itself (default: the preset's)")
 	presetName := flags.String("preset", "safe", "safe (nothing a player can see changes) or smallest (also the simpler text server)")
 	profile := flags.String("profile", "", "a build profile gdslim analyze wrote\n(default: analyze the project, as gdslim analyze does)")
 	var excludes repeated
 	flags.Var(&excludes, "exclude", excludeUsage+";\nthe slim export and the analysis leave them out, the official export doesn't")
 	exportPreset := flags.String("export-preset", "", exportPresetUsage)
-	out := flags.String("o", "gdslim-web", "the output folder")
+	out := flags.String("o", "gdslim-web", "the output folder (gdslim-android for -platform android)")
 	version := flags.String("godot", "", godotVersionUsage)
 	godot := flags.String("editor", envOr("GODOT", "godot"), "the Godot editor (env GODOT)")
 	debug := flags.Bool("debug", false, "export with debug templates (official, baseline and slim) and --export-debug")
-	official := flags.String("official-template", "", "the official template of the variant, such as web_nothreads_release.zip,\nor web_release.zip for a preset with thread support, or web_nothreads_debug.zip with -debug;\nor a folder of Godot's export templates, to take the variant's from\n(default: the one installed for the editor's version)")
+	official := flags.String("official-template", "", "android: android_release.apk, or android_source.zip for a Gradle preset, or the folder.\nweb: the official template of the variant, such as web_nothreads_release.zip,\nor web_release.zip for a preset with thread support, or web_nothreads_debug.zip with -debug;\nor a folder of Godot's export templates, to take the variant's from\n(default: the one installed for the editor's version)")
 	tc := template.Toolchain{}
 	flags.StringVar(&tc.GodotSrc, "godot-src", os.Getenv("GODOT_SRC"), "the Godot source tree at the editor's version (env GODOT_SRC)")
 	flags.StringVar(&tc.Emsdk, "emsdk", os.Getenv("EMSDK"), "the emsdk folder; empty if emcc is on PATH (env EMSDK)")
+	flags.StringVar(&tc.AndroidSDK, "android-sdk", envOr("ANDROID_HOME", os.Getenv("ANDROID_SDK_ROOT")), "android: the Android SDK folder, with the NDK Godot's source tree\nbuilds with under ndk/ (env ANDROID_HOME)")
 	flags.StringVar(&tc.SCons, "scons", envOr("SCONS", "scons"), "the scons command (env SCONS)")
 	flags.IntVar(&tc.Jobs, "j", 0, "compile jobs at once (default: one per CPU)")
 	cache := flags.String("cache", envOr("GDSLIM_CACHE", defaultCache()), "where templates are kept (env GDSLIM_CACHE)")
@@ -184,8 +229,25 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		flags.Usage()
 		return 2
 	}
-	if *platform != "web" {
-		_, _ = fmt.Fprintf(stderr, "gdslim build: -platform %q: only web is supported so far\n", *platform)
+	switch *platform {
+	case platformWeb:
+		if *androidPackage != "" {
+			_, _ = fmt.Fprintln(stderr, "gdslim build: -android-package is for -platform android")
+			return 2
+		}
+	case platformAndroid:
+		if msg := androidFlagError(*debug, *fromCache, *androidPackage); msg != "" {
+			_, _ = fmt.Fprintf(stderr, "gdslim build: %s\n", msg)
+			return 2
+		}
+		tc.Platform = template.Android
+		outSet := false
+		flags.Visit(func(f *flag.Flag) { outSet = outSet || f.Name == "o" })
+		if !outSet {
+			*out = "gdslim-android"
+		}
+	default:
+		_, _ = fmt.Fprintf(stderr, "gdslim build: -platform %q: want web or android\n", *platform)
 		return 2
 	}
 	preset, ok := template.Presets[*presetName]
@@ -219,7 +281,8 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := interruptible(ctx)
 	defer stop()
 	tc.Progress = stderr
-	b := builder{tc: tc, godot: *godot, cache: *cache, official: *official, debug: *debug, analyzeOpts: opts, stderr: stderr}
+	b := builder{tc: tc, godot: *godot, cache: *cache, official: *official, debug: *debug, analyzeOpts: opts, stderr: stderr,
+		platform: *platform, androidPackage: *androidPackage}
 	if *fromCache != "" {
 		data, err := os.ReadFile(*fromCache)
 		if err == nil {
@@ -265,7 +328,13 @@ type builder struct {
 	// the cache only.
 	identity *template.Identity
 	stderr   io.Writer
+	// platform is -platform: "web" (or empty) or "android".
+	platform string
+	// androidPackage is -android-package.
+	androidPackage string
 }
+
+func (b builder) android() bool { return b.platform == platformAndroid }
 
 // exitNeedTemplates is gdslim build's exit status when -from-cache finds
 // a template missing from the cache.
@@ -280,19 +349,31 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	if err != nil {
 		return buildReport{}, fmt.Errorf("%s: no project.godot, so not a Godot project", project)
 	}
-	webPreset, err := projectPreset(project, presetName)
+	webPreset, err := platformPreset(project, presetName, b.platform)
 	if err != nil {
 		return buildReport{}, err
 	}
-	if err := webPreset.Check(); err != nil {
-		return buildReport{}, err
+	var variant template.Variant
+	if b.android() {
+		variant = template.AndroidVariant()
+		b.analyzeOpts.Target = analysisTarget(b.platform, webPreset)
+	} else {
+		if err := webPreset.Check(); err != nil {
+			return buildReport{}, err
+		}
+		threads, err := webPreset.Threads()
+		if err != nil {
+			return buildReport{}, err
+		}
+		variant = template.Variant{Threads: threads, Debug: b.debug}
 	}
-	threads, err := webPreset.Threads()
-	if err != nil {
-		return buildReport{}, err
-	}
-	variant := template.Variant{Threads: threads, Debug: b.debug}
-	if webPreset.Stock() {
+	if b.android() {
+		how := "the prebuilt APK template"
+		if webPreset.Gradle() {
+			how = "the Gradle build template"
+		}
+		_, _ = fmt.Fprintf(b.stderr, "Export: with the project's Android export preset %q (%s)\n", webPreset.Name, how)
+	} else if webPreset.Stock() {
 		_, _ = fmt.Fprintln(b.stderr, "Export: the project has no Web export preset; exporting with gdslim's stock preset")
 	} else {
 		_, _ = fmt.Fprintf(b.stderr, "Export: with the project's Web export preset %q\n", webPreset.Name)
@@ -369,7 +450,11 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 			b.godot, strings.TrimSpace(editorVersion), version, suggestGodotFlag(godotVersion), version)
 	}
 	official := b.official
-	if official == "" {
+	if b.android() {
+		if official, err = androidOfficial(b.official, godotVersion, webPreset.Gradle()); err != nil {
+			return buildReport{}, err
+		}
+	} else if official == "" {
 		if official, err = export.OfficialTemplate(godotVersion, variant.TemplateName()); err != nil {
 			return buildReport{}, err
 		}
@@ -390,7 +475,7 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 	// It is imported before anything else: the analysis reads what the
 	// import writes, as gdslim analyze does on its own copy.
 	work := filepath.Join(out, "project")
-	for _, d := range []string{work, filepath.Join(out, "official"), filepath.Join(out, "baseline"), filepath.Join(out, "slim")} {
+	for _, d := range []string{work, filepath.Join(out, "official"), filepath.Join(out, "baseline"), filepath.Join(out, "slim"), filepath.Join(out, androidTemplates)} {
 		if err := os.RemoveAll(d); err != nil {
 			return buildReport{}, err
 		}
@@ -404,12 +489,16 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 		return buildReport{}, err
 	}
 	report := buildReport{
-		Platform: "web", Preset: preset.Name, Variant: variant, Godot: godotVersion, Emscripten: emscripten,
+		Platform: platformWeb, Preset: preset.Name, Variant: variant, Godot: godotVersion, Emscripten: emscripten,
 		Profile: profilePath, ProjectGodot: projectVersion, GodotOverride: override, ExcludeFilter: excluded.Filter(),
 		ExportPreset: presetReport{
 			Name: webPreset.Name, Stock: webPreset.Stock(), ExcludeFilter: webPreset.Setting("exclude_filter"),
 			Options: maps.Clone(webPreset.Options), Notes: webPreset.Notes(),
 		},
+	}
+	if b.android() {
+		report.Platform, report.Emscripten, report.NDK = platformAndroid, "", emscripten
+		report.ExportPreset.Notes = webPreset.AndroidNotes(variant.Arch, b.androidPackage)
 	}
 	delete(report.ExportPreset.Options, "custom_template/debug")
 	delete(report.ExportPreset.Options, "custom_template/release")
@@ -426,6 +515,9 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 		return buildReport{}, err
 	}
 	report.Template, report.BaselineTemplate = tmpl, base
+	if b.android() {
+		return b.exportAndroid(ctx, editor, editorLog.Name(), work, out, official, godotVersion, webPreset, report)
+	}
 
 	presets := filepath.Join(work, "export_presets.cfg")
 	cfg, err := os.ReadFile(presets)
@@ -477,7 +569,7 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 
 // outputFolders are the folders gdslim build replaces or writes into in
 // its output folder.
-var outputFolders = []string{"project", "official", "baseline", "slim", "logs"}
+var outputFolders = []string{"project", "official", "baseline", "slim", "logs", androidTemplates}
 
 // checkOutput refuses an output folder that would remove or overwrite the
 // project: the project folder itself, or a folder holding the project in
@@ -517,7 +609,11 @@ func checkOutput(project, out string) error {
 // from the cache; with -from-cache, only takes them, and writes a
 // template.Request in out for those the cache lacks.
 func (b builder) templates(ctx context.Context, logs string, profile []byte, preset template.Preset, variant template.Variant, godotVersion, emscripten, out string) (tmpl, base template.Result, err error) {
-	_, _ = fmt.Fprintf(b.stderr, "Template: Godot %s, Emscripten %s, preset %s, %s...\n", godotVersion, emscripten, preset.Name, variant)
+	compiler := "Emscripten"
+	if variant.IsAndroid() {
+		compiler = "NDK"
+	}
+	_, _ = fmt.Fprintf(b.stderr, "Template: Godot %s, %s %s, preset %s, %s...\n", godotVersion, compiler, emscripten, preset.Name, variant)
 	if b.identity != nil {
 		req := template.Request{Godot: godotVersion, Preset: preset.Name, Variant: variant}
 		if tmpl, err = template.Lookup(b.cache, *b.identity, profile, preset, variant); errors.Is(err, fs.ErrNotExist) {
