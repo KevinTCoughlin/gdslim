@@ -3,7 +3,8 @@
 Godot 4 projects that gdslim is measured against. Each one must be
 MIT-licensed (checked in the project's own LICENSE file at the pinned commit),
 open the current Godot version without errors, and export to Web. Together
-they cover 2D physics, audio, particles, shaders, tilemaps and 3D.
+they cover 2D physics, audio, particles, shaders, tilemaps and 3D. Two more,
+with a native extension, are measured [for Android](#android-with-a-gdextension).
 
 The projects are listed in [projects.tsv](projects.tsv) and fetched at run
 time; none of their files are committed here.
@@ -97,5 +98,65 @@ names no class but `PhysicsServer3D`, and GDScript needs `get_world_3d()`'s
 Its profile changes by that one class (220 bytes raw); the other five
 projects' profiles are byte-identical, so their sizes are unchanged.
 
-Next: the Android and GDExtension benchmarks (#17),
-cascadiacollections/saltline and racer.
+## Android, with a GDExtension
+
+Two Godot 4.8 Compatibility games with a Rust GDExtension and a Kotlin
+plugin, listed in [android.tsv](android.tsv): both MIT-licensed, checked in
+each repository's own LICENSE file at the pinned commit. Neither has a Web
+preset; both export for Android with Godot's Gradle build template.
+
+```sh
+benchmarks/android.sh   # fetch, check the license, build the extension, gdslim build -platform android
+```
+
+`android.sh` builds each project's extension with cargo (for this machine,
+which the editor's import loads, and for Android arm64), then runs `gdslim
+build -platform android` with the project's own "Android" preset under a
+scratch application id, and writes one row per project, as in
+[android-results.tsv](android-results.tsv). The APKs hold one ABI,
+arm64-v8a, and are signed with a debug key.
+
+Measured on 2026-12-17 with Godot 4.8-stable, NDK 29.0.14206865, preset
+`safe`. Sizes in MB (10^6 bytes) of the APK, raw and compressed with brotli
+(a Gradle export stores the native libraries uncompressed in the APK, so
+brotli is the better guide to a download):
+
+| Project  | Official raw | brotli | Baseline raw | brotli | Slim raw | brotli | Slim against official (brotli) |
+|----------|-------------:|-------:|-------------:|-------:|---------:|-------:|-------------------------------:|
+| saltline | 84.98 | 24.70 | 68.77 | 21.85 | 48.72 | 16.99 | 31.2 % smaller |
+| racer    | 74.72 | 18.89 | 58.51 | 16.05 | 38.51 | 11.19 | 40.8 % smaller |
+
+The engine library alone (`lib/arm64-v8a/libgodot_android.so`, as the APK
+holds it) and how `build.json` splits each saving (brotli):
+
+| Project  | Official engine | Baseline engine | Slim engine | Saved | Toolchain and flags | Profile | Rest |
+|----------|----------------:|----------------:|------------:|------:|--------------------:|--------:|-----:|
+| saltline | 65.17 | 48.96 | 28.91 | 7.71 | 2.84 | 4.86 | 0.00 |
+| racer    | 65.17 | 48.96 | 28.96 | 7.70 | 2.84 | 4.85 | 0.01 |
+
+The official template holds everything; the baseline is the same engine
+built with gdslim's flags (`production=yes lto=full optimize=size_extra`,
+no Swappy) and no profile; the slim one adds the project's build profile.
+"Rest" is what the engine library's entry does not account for: a few
+kilobytes elsewhere in the APK.
+
+How the extension is handled: analyze reads the library the `.gdextension`
+file lists for Android arm64 and keeps every engine class named in its
+loaded code and data. For racer that is 49 classes and for saltline
+53, of which the scenes and scripts name only some. Both profiles set
+`disable_physics_2d`, `disable_physics_3d`, `disable_navigation_2d`,
+`disable_navigation_3d` and `disable_xr`.
+
+What has been checked, and what has not (nothing has run on a phone yet):
+
+- Each APK holds the engine built for it (size within 1 % after Gradle
+  strips it), the extension's library and `libc++_shared.so`.
+- Off the phone, each game's pack ran 900 frames headless on a Linux engine
+  built with the same profile (`platform=linuxbsd`, the extension built for
+  Linux): the extension initialised, and the log was the same, line for
+  line, as on the same engine built without the profile. That shows the
+  profile keeps what the extension asks the engine for at start-up; it
+  draws nothing.
+
+Next: `gdslim verify -platform android` (#44), and on #17 the other
+ABIs, AAB exports and the Android-only engine modules.
