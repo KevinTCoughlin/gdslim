@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -405,11 +406,27 @@ func TestAnalyzeReportsWhatKeepsEachOption(t *testing.T) {
 		Import  string  `json:"import"`
 		Option  string  `json:"option"`
 	}
+	type saving struct {
+		Raw    int64 `json:"raw"`
+		Brotli int64 `json:"brotli"`
+	}
 	var r struct {
 		Tips []struct {
-			Option string   `json:"option"`
-			KeptBy []keeper `json:"kept_by"`
+			Option     string   `json:"option"`
+			Group      string   `json:"group"`
+			KeptBy     []keeper `json:"kept_by"`
+			Kept       []string `json:"kept"`
+			ByProject  *bool    `json:"by_project"`
+			Saving     *saving  `json:"saving"`
+			Unmeasured string   `json:"unmeasured"`
 		} `json:"tips"`
+		Savings struct {
+			Godot    string `json:"godot"`
+			Platform string `json:"platform"`
+			Preset   string `json:"preset"`
+			Baseline saving `json:"baseline"`
+			Note     string `json:"note"`
+		} `json:"savings"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
 		t.Fatal(err)
@@ -417,6 +434,30 @@ func TestAnalyzeReportsWhatKeepsEachOption(t *testing.T) {
 	tips := map[string][]keeper{}
 	for _, tip := range r.Tips {
 		tips[tip.Option] = tip.KeptBy
+		// Every tip has a measured saving or says why it has none.
+		if (tip.Saving == nil) == (tip.Unmeasured == "") {
+			t.Errorf("%s: saving %+v, unmeasured %q", tip.Option, tip.Saving, tip.Unmeasured)
+		}
+		if tip.Saving != nil && (tip.Saving.Raw >= r.Savings.Baseline.Raw || tip.Saving.Brotli >= r.Savings.Baseline.Brotli) {
+			t.Errorf("%s saves %+v of a baseline of %+v", tip.Option, tip.Saving, r.Savings.Baseline)
+		}
+		// The advanced GUI classes are a group: the project names none, and
+		// the ones the editor always keeps are in the build all the same.
+		if tip.Group != "" {
+			if tip.Group != "advanced_gui" || tip.Option != "disable_advanced_gui" || tip.ByProject == nil || *tip.ByProject ||
+				!slices.Contains(tip.Kept, "PopupMenu") || len(tip.KeptBy) == 0 || tip.KeptBy[0].Chain[0].How != "always" {
+				t.Errorf("group tip %+v", tip)
+			}
+		} else if tip.ByProject != nil || tip.Kept != nil {
+			t.Errorf("%s is no group, but has by_project or kept", tip.Option)
+		}
+	}
+	if _, ok := tips["disable_advanced_gui"]; !ok {
+		t.Error("no tip for the advanced GUI class group")
+	}
+	if s := r.Savings; s.Godot != "4.8.stable" || s.Platform != "web" || s.Preset != "safe" || s.Baseline.Raw <= s.Baseline.Brotli ||
+		s.Baseline.Brotli <= 0 || !strings.Contains(s.Note, "don't add up") {
+		t.Errorf("savings = %+v", s)
 	}
 
 	// 3D stays for Node3D, which MeshInstance3D inherits from; level.tscn
@@ -487,13 +528,35 @@ func TestAnalyzePrintsTipsWithTheFlag(t *testing.T) {
 	if ja, jb := mustJSON(t, a), mustJSON(t, b); ja != jb {
 		t.Errorf("-tips changed the report:\n%s\n%s", ja, jb)
 	}
+	if want := "Tips: what in the project keeps each build option the build keeps, and what a template without it saves\n"; !strings.Contains(withTips, want) {
+		t.Errorf("stderr lacks %q:\n%s", want, withTips)
+	}
+	// Each option's line says what a template without it saves, or that
+	// nothing measured it; then what keeps it.
+	for option, keeper := range map[string]string{
+		"disable_3d":                     "level.tscn:3 uses MeshInstance3D, which inherits from GeometryInstance3D, which inherits from VisualInstance3D, which inherits from Node3D",
+		"module_text_server_adv_enabled": "main.gd:1 uses Control, which inherits from CanvasItem",
+		"module_freetype_enabled":        "it goes with module_text_server_adv_enabled, which the build keeps",
+		"opengl3":                        `project.godot sets rendering/renderer/rendering_method to "gl_compatibility"`,
+		"module_msdfgen_enabled":         "fonts/title.ttf.import asks for it",
+		`disable_advanced_gui \(class group advanced_gui: keeps [A-Za-z, ]*FileDialog[A-Za-z, ]*\)`: "the editor always keeps AcceptDialog, ConfirmationDialog, FileDialog, PopupMenu",
+	} {
+		name := option
+		if !strings.Contains(option, `\(`) {
+			name = regexp.QuoteMeta(option)
+		}
+		want := regexp.MustCompile(`(?m)^` + name + `: (saves |no measured saving \()[^\n]+\n  ` + regexp.QuoteMeta(keeper) + `\n`)
+		if !want.MatchString(withTips) {
+			t.Errorf("stderr lacks %s:\n%s", want, withTips)
+		}
+	}
+	// The project names no advanced GUI class, and the tip says how the
+	// group's option gets into a build; the last line says how to read the
+	// savings.
 	for _, want := range []string{
-		"Tips: what in the project keeps each build option the build keeps\n",
-		"disable_3d:\n  level.tscn:3 uses MeshInstance3D, which inherits from GeometryInstance3D, which inherits from VisualInstance3D, which inherits from Node3D\n",
-		"module_text_server_adv_enabled:\n  main.gd:1 uses Control, which inherits from CanvasItem\n",
-		"module_freetype_enabled:\n  it goes with module_text_server_adv_enabled, which the build keeps\n",
-		"opengl3:\n  project.godot sets rendering/renderer/rendering_method to \"gl_compatibility\"\n",
-		"module_msdfgen_enabled:\n  fonts/title.ttf.import asks for it\n",
+		`  nothing the project names keeps it, but gdslim never sets this option: to drop the group, add "disable_advanced_gui": true to the profile's disabled_build_options and build with -profile` + "\n",
+		"\nSavings: measured on Godot 4.8.stable Web templates (safe preset, no threads, release) of ",
+		"Savings overlap, so they don't add up",
 	} {
 		if !strings.Contains(withTips, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, withTips)
@@ -511,6 +574,78 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestWriteTips(t *testing.T) {
+	yes, no := true, false
+	always := func(class string) analyze.Keeper {
+		return analyze.Keeper{Class: class, Chain: []analyze.Link{{Class: class, How: "always"}}}
+	}
+	option := analyze.Keeper{Class: "OptionButton", Source: &analyze.Source{Path: "game.gd", Line: 40},
+		Chain: []analyze.Link{{Class: "OptionButton", How: "used"}}}
+	size := func(raw, brotli int64) analyze.Size { return analyze.Size{Raw: raw, Brotli: brotli} }
+	tips := []analyze.Tip{
+		{Option: "disable_3d", Saving: &analyze.Saving{Size: size(3_456_789, 912_345)},
+			KeptBy: []analyze.Keeper{{Class: "Node3D", Chain: []analyze.Link{{Class: "Node3D", How: "used"}}}}},
+		{Option: "module_text_server_adv_enabled", KeptBy: []analyze.Keeper{always("CanvasItem")},
+			Saving: &analyze.Saving{Size: size(1_500_000, 400_000), With: map[string]bool{"module_text_server_fb_enabled": true}}},
+		{Option: "module_ogg_enabled", KeptBy: []analyze.Keeper{{Import: "a.ogg.import"}},
+			Saving: &analyze.Saving{Size: size(90_000, 40_000), With: map[string]bool{"module_vorbis_enabled": false, "disable_xr": true}}},
+		{Option: "wayland", Saving: &analyze.Saving{Together: []string{"x11"}}, KeptBy: []analyze.Keeper{{Setting: "a/b", Value: "default", Default: true}}},
+		{Option: "vulkan", Saving: &analyze.Saving{Size: size(4_153, 5_386), Together: []string{"d3d12", "metal"}}, KeptBy: []analyze.Keeper{{Option: "forward_plus_renderer"}}},
+		{Option: "graphite", Saving: &analyze.Saving{Size: size(-12, 3)}, KeptBy: []analyze.Keeper{{Option: "module_text_server_adv_enabled"}}},
+		{Option: "opengl3", Unmeasured: "not measured: the only renderer", KeptBy: []analyze.Keeper{{Setting: "r/m", Value: "gl_compatibility"}}},
+		{Option: "disable_advanced_gui", Group: "advanced_gui", Kept: []string{"FileDialog", "OptionButton", "PopupMenu"}, ByProject: &yes,
+			Saving: &analyze.Saving{Size: size(1_050_000, 220_000)}, KeptBy: []analyze.Keeper{always("FileDialog"), option, always("PopupMenu")}},
+		{Option: "disable_fancy", Group: "fancy", Kept: []string{"Fancy"}, ByProject: &no, Unmeasured: "no reference build has measured it",
+			KeptBy: []analyze.Keeper{always("Fancy")}},
+		{Option: "disable_plain", Group: "plain", Kept: []string{"Plain"}, ByProject: &no,
+			Saving: &analyze.Saving{Size: size(1_533_253, 326_339), EveryClass: true}, KeptBy: []analyze.Keeper{always("Plain")}},
+	}
+	from := savingsReport{Godot: "4.8.stable", Emscripten: "6.0.12", Platform: "web", Preset: "safe", Variant: "no threads, release",
+		Baseline: size(29_100_000, 7_800_000), Note: savingsNote}
+	var out bytes.Buffer
+	writeTips(&out, tips, from)
+	want := `Tips: what in the project keeps each build option the build keeps, and what a template without it saves
+disable_3d: saves 3.46 MB raw, 0.91 MB brotli
+  the project uses Node3D
+module_text_server_adv_enabled: saves 1.50 MB raw, 0.40 MB brotli, measured with module_text_server_fb_enabled on
+  the editor always keeps CanvasItem
+module_ogg_enabled: saves 90.0 kB raw, 40.0 kB brotli, measured with disable_xr off, module_vorbis_enabled off
+  a.ogg.import asks for it
+wayland: saves nothing: the template is the same without it
+  a/b is "default" by default (project.godot leaves it out)
+vulkan: saves at most 4.2 kB raw, 5.4 kB brotli: that is what a template without it and 2 other options saves
+  it goes with forward_plus_renderer, which the build keeps
+graphite: saves nothing (measured -12 bytes raw, +3 brotli)
+  it goes with module_text_server_adv_enabled, which the build keeps
+opengl3: no measured saving (not measured: the only renderer)
+  project.godot sets r/m to "gl_compatibility"
+disable_advanced_gui (class group advanced_gui: keeps FileDialog, OptionButton, PopupMenu): saves 1.05 MB raw, 0.22 MB brotli
+  game.gd:40 uses OptionButton
+  the editor always keeps FileDialog, PopupMenu
+  gdslim never sets this option, and the classes the editor always keeps stay in every profile: to drop the group, do without the classes above, then add "disable_advanced_gui": true to the profile's disabled_build_options and build with -profile
+disable_fancy (class group fancy: keeps Fancy): no measured saving (no reference build has measured it)
+  the editor always keeps Fancy
+  nothing the project names keeps it, but gdslim never sets this option: to drop the group, add "disable_fancy": true to the profile's disabled_build_options and build with -profile
+disable_plain (class group plain: keeps Plain): saves at most 1.53 MB raw, 0.33 MB brotli: measured against a build with every class of the group, and the profile already disables the rest
+  the editor always keeps Plain
+  nothing the project names keeps it, but gdslim never sets this option: to drop the group, add "disable_plain": true to the profile's disabled_build_options and build with -profile
+Savings: measured on Godot 4.8.stable Web templates (safe preset, no threads, release) of 29.10 MB raw, 7.80 MB brotli with everything in. ` + savingsNote + "\n"
+	if out.String() != want {
+		t.Errorf("writeTips:\n%s\nwant:\n%s", out.String(), want)
+	}
+
+	out.Reset()
+	writeTips(&out, tips[:1], savingsReport{})
+	if !strings.HasSuffix(out.String(), "\nSavings: no reference builds have been measured for this platform and Godot version\n") {
+		t.Errorf("writeTips without a table:\n%s", out.String())
+	}
+	out.Reset()
+	writeTips(&out, nil, from)
+	if out.String() != "Tips: the project keeps no build option the profile could turn off\n" {
+		t.Errorf("writeTips without tips: %s", out.String())
+	}
 }
 
 func TestDescribeKeeper(t *testing.T) {

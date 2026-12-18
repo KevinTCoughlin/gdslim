@@ -14,6 +14,10 @@ func TestCheckProfile(t *testing.T) {
 	if err := CheckProfile("4.8", good); err != nil {
 		t.Fatalf("a profile analyze writes: %v", err)
 	}
+	// A class group's option, added by hand as the tips say.
+	if err := CheckProfile("4.8", []byte(`{"type": "build_profile", "disabled_classes": [], "disabled_build_options": {"disable_advanced_gui": true}}`)); err != nil {
+		t.Errorf("a profile with a class group's option: %v", err)
+	}
 	for _, c := range []struct{ name, data, want string }{
 		{"not json", `{`, "build profile"},
 		{"wrong type", `{"type": "feature_profile", "disabled_classes": [], "disabled_build_options": {}}`, "type"},

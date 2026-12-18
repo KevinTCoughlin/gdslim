@@ -11,8 +11,10 @@ import (
 // CheckProfile checks that data is a build profile analyze could have
 // written for Godot version (major.minor): a build_profile whose disabled
 // classes are all in that version's class tree, and whose build options
-// are all in its build option table or turn one of its modules on or off
-// (module_<name>_enabled). Nothing else may be in it.
+// are all in its build option table, turn one of its modules on or off
+// (module_<name>_enabled), or are a class group's option
+// (disable_advanced_gui), which analyze's tips say how to add by hand.
+// Nothing else may be in it.
 //
 // gdslim serve checks the profile a sandboxed job wrote before it builds a
 // template from it outside the sandbox: Godot's SConstruct applies a
@@ -54,6 +56,13 @@ func CheckProfile(version string, data []byte) error {
 	}
 	for name := range modules {
 		known["module_"+name+"_enabled"] = true
+	}
+	groups, err := loadClassGroups(version)
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		known[g.Option] = true
 	}
 	for o := range p.DisabledBuildOptions {
 		if !known[o] {

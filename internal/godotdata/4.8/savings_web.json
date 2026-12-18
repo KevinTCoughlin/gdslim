@@ -1,0 +1,357 @@
+{
+  "about": "Measured by go run ./internal/godotdata/gensavings; do not edit. Each entry is what a Web template built with only that option off is smaller by than the reference (an empty build profile: everything in), in bytes: every file of the template, raw, and compressed with brotli -q 11. The savings overlap, so they don't add up.",
+  "godot": "4.8.stable",
+  "emscripten": "6.0.12",
+  "platform": "web",
+  "preset": "safe",
+  "variant": "no threads, release",
+  "flags": [
+    "lto=full",
+    "optimize=size_extra",
+    "platform=web",
+    "production=yes",
+    "target=template_release",
+    "threads=no"
+  ],
+  "baseline": {
+    "raw": 27614440,
+    "brotli": 6385943
+  },
+  "options": {
+    "accesskit": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "sdl",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "rendering_device",
+        "forward_plus_renderer",
+        "forward_mobile_renderer",
+        "vulkan",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "alsa": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "rendering_device",
+        "forward_plus_renderer",
+        "forward_mobile_renderer",
+        "vulkan",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "brotli": {
+      "raw": 241208,
+      "brotli": 120499
+    },
+    "d3d12": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "rendering_device",
+        "forward_plus_renderer",
+        "forward_mobile_renderer",
+        "vulkan",
+        "metal"
+      ]
+    },
+    "disable_2d": {
+      "raw": 1720544,
+      "brotli": 284748
+    },
+    "disable_3d": {
+      "raw": 5787909,
+      "brotli": 1197670
+    },
+    "disable_advanced_gui": {
+      "raw": 1533253,
+      "brotli": 326339,
+      "keeping": [
+        {
+          "kept": [
+            "AcceptDialog",
+            "ConfirmationDialog",
+            "FileDialog",
+            "OptionButton",
+            "PopupMenu",
+            "TextEdit",
+            "Tree"
+          ],
+          "raw": 689695,
+          "brotli": 150973
+        }
+      ]
+    },
+    "disable_navigation_2d": {
+      "raw": 293457,
+      "brotli": 44055
+    },
+    "disable_navigation_3d": {
+      "raw": 318279,
+      "brotli": 65974
+    },
+    "disable_physics_2d": {
+      "raw": 809181,
+      "brotli": 118929
+    },
+    "disable_physics_3d": {
+      "raw": 2891624,
+      "brotli": 591823,
+      "with": {
+        "module_csg_enabled": false
+      }
+    },
+    "disable_xr": {
+      "raw": 226961,
+      "brotli": 45351
+    },
+    "forward_mobile_renderer": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "rendering_device",
+        "forward_plus_renderer",
+        "vulkan",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "forward_plus_renderer": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "rendering_device",
+        "forward_mobile_renderer",
+        "vulkan",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "graphite": {
+      "raw": 73344,
+      "brotli": 25341
+    },
+    "metal": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "rendering_device",
+        "forward_plus_renderer",
+        "forward_mobile_renderer",
+        "vulkan",
+        "d3d12"
+      ]
+    },
+    "module_freetype_enabled": {
+      "raw": 839102,
+      "brotli": 293502
+    },
+    "module_godot_physics_2d_enabled": {
+      "raw": 270948,
+      "brotli": 46957
+    },
+    "module_godot_physics_3d_enabled": {
+      "raw": 348868,
+      "brotli": 84894
+    },
+    "module_jolt_physics_enabled": {
+      "raw": 1348708,
+      "brotli": 276108
+    },
+    "module_msdfgen_enabled": {
+      "raw": 41148,
+      "brotli": 12536
+    },
+    "module_openxr_enabled": {
+      "raw": 0,
+      "brotli": 0
+    },
+    "module_text_server_adv_enabled": {
+      "raw": 1566795,
+      "brotli": 452697,
+      "with": {
+        "module_text_server_fb_enabled": true
+      }
+    },
+    "pulseaudio": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "x11",
+        "alsa",
+        "rendering_device",
+        "forward_plus_renderer",
+        "forward_mobile_renderer",
+        "vulkan",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "rendering_device": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "forward_plus_renderer",
+        "forward_mobile_renderer",
+        "vulkan",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "sdl": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "rendering_device",
+        "forward_plus_renderer",
+        "forward_mobile_renderer",
+        "vulkan",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "vulkan": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "rendering_device",
+        "forward_plus_renderer",
+        "forward_mobile_renderer",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "wayland": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "x11",
+        "pulseaudio",
+        "alsa",
+        "rendering_device",
+        "forward_plus_renderer",
+        "forward_mobile_renderer",
+        "vulkan",
+        "d3d12",
+        "metal"
+      ]
+    },
+    "x11": {
+      "raw": 0,
+      "brotli": 0,
+      "together": [
+        "accesskit",
+        "sdl",
+        "wayland",
+        "pulseaudio",
+        "alsa",
+        "rendering_device",
+        "forward_plus_renderer",
+        "forward_mobile_renderer",
+        "vulkan",
+        "d3d12",
+        "metal"
+      ]
+    }
+  },
+  "unmeasured": {
+    "module_astcenc_enabled": "not measured yet (gensavings -only module_astcenc_enabled)",
+    "module_basis_universal_enabled": "not measured yet (gensavings -only module_basis_universal_enabled)",
+    "module_bcdec_enabled": "not measured yet (gensavings -only module_bcdec_enabled)",
+    "module_bmp_enabled": "not measured yet (gensavings -only module_bmp_enabled)",
+    "module_csg_enabled": "not measured yet (gensavings -only module_csg_enabled)",
+    "module_dds_enabled": "not measured yet (gensavings -only module_dds_enabled)",
+    "module_enet_enabled": "not measured yet (gensavings -only module_enet_enabled)",
+    "module_etcpak_enabled": "not measured yet (gensavings -only module_etcpak_enabled)",
+    "module_fbx_enabled": "not measured yet (gensavings -only module_fbx_enabled)",
+    "module_gdscript_enabled": "not measured yet (gensavings -only module_gdscript_enabled)",
+    "module_gltf_enabled": "not measured yet (gensavings -only module_gltf_enabled)",
+    "module_gridmap_enabled": "not measured yet (gensavings -only module_gridmap_enabled)",
+    "module_hdr_enabled": "not measured yet (gensavings -only module_hdr_enabled)",
+    "module_interactive_music_enabled": "not measured yet (gensavings -only module_interactive_music_enabled)",
+    "module_jpg_enabled": "not measured yet (gensavings -only module_jpg_enabled)",
+    "module_jsonrpc_enabled": "not measured yet (gensavings -only module_jsonrpc_enabled)",
+    "module_ktx_enabled": "not measured yet (gensavings -only module_ktx_enabled)",
+    "module_mbedtls_enabled": "not measured yet (gensavings -only module_mbedtls_enabled)",
+    "module_meshoptimizer_enabled": "not measured yet (gensavings -only module_meshoptimizer_enabled)",
+    "module_mobile_vr_enabled": "not measured yet (gensavings -only module_mobile_vr_enabled)",
+    "module_mp3_enabled": "not measured yet (gensavings -only module_mp3_enabled)",
+    "module_multiplayer_enabled": "not measured yet (gensavings -only module_multiplayer_enabled)",
+    "module_noise_enabled": "not measured yet (gensavings -only module_noise_enabled)",
+    "module_ogg_enabled": "not measured yet (gensavings -only module_ogg_enabled)",
+    "module_svg_enabled": "not measured yet (gensavings -only module_svg_enabled)",
+    "module_text_server_fb_enabled": "not measured: it is off unless it replaces the advanced text server, whose entry is measured with it in",
+    "module_tga_enabled": "not measured yet (gensavings -only module_tga_enabled)",
+    "module_theora_enabled": "not measured yet (gensavings -only module_theora_enabled)",
+    "module_tilemap_enabled": "not measured yet (gensavings -only module_tilemap_enabled)",
+    "module_tinyexr_enabled": "not measured yet (gensavings -only module_tinyexr_enabled)",
+    "module_upnp_enabled": "not measured yet (gensavings -only module_upnp_enabled)",
+    "module_vhacd_enabled": "not measured yet (gensavings -only module_vhacd_enabled)",
+    "module_visual_shader_enabled": "not measured yet (gensavings -only module_visual_shader_enabled)",
+    "module_vorbis_enabled": "not measured yet (gensavings -only module_vorbis_enabled)",
+    "module_webp_enabled": "not measured yet (gensavings -only module_webp_enabled)",
+    "module_webrtc_enabled": "not measured yet (gensavings -only module_webrtc_enabled)",
+    "module_websocket_enabled": "not measured yet (gensavings -only module_websocket_enabled)",
+    "module_webxr_enabled": "not measured yet (gensavings -only module_webxr_enabled)",
+    "module_zip_enabled": "not measured yet (gensavings -only module_zip_enabled)",
+    "opengl3": "not measured: the Web template has no other renderer, so a template without it draws nothing"
+  }
+}

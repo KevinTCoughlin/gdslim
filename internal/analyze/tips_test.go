@@ -48,30 +48,30 @@ func TestTips(t *testing.T) {
 			reasons, "[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\n",
 			map[string]string{"module_msdfgen_enabled": "fonts/title.ttf.import"},
 			[]Tip{
-				{"disable_3d", []Keeper{{Class: "Node3D", Source: &Source{"main.tscn", 3}, Chain: []Link{
+				{Option: "disable_3d", KeptBy: []Keeper{{Class: "Node3D", Source: &Source{"main.tscn", 3}, Chain: []Link{
 					link("Node3D", "ancestor"), link("VisualInstance3D", "ancestor"),
 					link("GeometryInstance3D", "ancestor"), link("MeshInstance3D", "used")}}}},
-				{"disable_physics_3d", []Keeper{{Class: "CollisionObject3D", Source: &Source{"main.tscn", 3}, Chain: []Link{
+				{Option: "disable_physics_3d", KeptBy: []Keeper{{Class: "CollisionObject3D", Source: &Source{"main.tscn", 3}, Chain: []Link{
 					{"CollisionObject3D", "member", "get_body"}, link("Node3D", "ancestor"), link("VisualInstance3D", "ancestor"),
 					link("GeometryInstance3D", "ancestor"), link("MeshInstance3D", "used")}}}},
 				// The physics engine setting asks for Jolt only when it is
 				// "Jolt Physics"; the default asks for nothing in this table.
-				{"opengl3", []Keeper{{Setting: "rendering/renderer/rendering_method", Value: "gl_compatibility"}}},
-				{"module_text_server_adv_enabled", []Keeper{{Class: "CanvasItem", Source: &Source{"ui/menu.tscn", 7}, Chain: []Link{
+				{Option: "opengl3", KeptBy: []Keeper{{Setting: "rendering/renderer/rendering_method", Value: "gl_compatibility"}}},
+				{Option: "module_text_server_adv_enabled", KeptBy: []Keeper{{Class: "CanvasItem", Source: &Source{"ui/menu.tscn", 7}, Chain: []Link{
 					link("CanvasItem", "ancestor"), link("Control", "ancestor"), link("BaseButton", "ancestor"), link("Button", "used")}}}},
-				{"module_msdfgen_enabled", []Keeper{{Import: "fonts/title.ttf.import"}}},
-				{"module_freetype_enabled", []Keeper{{Option: "module_text_server_adv_enabled"}}},
+				{Option: "module_msdfgen_enabled", KeptBy: []Keeper{{Import: "fonts/title.ttf.import"}}},
+				{Option: "module_freetype_enabled", KeptBy: []Keeper{{Option: "module_text_server_adv_enabled"}}},
 			}},
 		{"a default setting is marked; Jolt is asked for by its setting",
 			map[string]Why{"CanvasItem": {How: "always"}, "CollisionObject3D": {How: "used"}},
 			"[physics]\n3d/physics_engine=\"Jolt Physics\"\n[gui]\ntheme/default_font_multichannel_signed_distance_field=true\n", nil,
 			[]Tip{
-				{"disable_physics_3d", []Keeper{{Class: "CollisionObject3D", Chain: []Link{link("CollisionObject3D", "used")}}}},
-				{"module_jolt_physics_enabled", []Keeper{{Setting: "physics/3d/physics_engine", Value: "Jolt Physics"}}},
+				{Option: "disable_physics_3d", KeptBy: []Keeper{{Class: "CollisionObject3D", Chain: []Link{link("CollisionObject3D", "used")}}}},
+				{Option: "module_jolt_physics_enabled", KeptBy: []Keeper{{Setting: "physics/3d/physics_engine", Value: "Jolt Physics"}}},
 				// Always kept: no place in the project to point at.
-				{"module_text_server_adv_enabled", []Keeper{{Class: "CanvasItem", Chain: []Link{link("CanvasItem", "always")}}}},
-				{"module_msdfgen_enabled", []Keeper{{Setting: "gui/theme/default_font_multichannel_signed_distance_field", Value: true}}},
-				{"module_freetype_enabled", []Keeper{{Option: "module_text_server_adv_enabled"}}},
+				{Option: "module_text_server_adv_enabled", KeptBy: []Keeper{{Class: "CanvasItem", Chain: []Link{link("CanvasItem", "always")}}}},
+				{Option: "module_msdfgen_enabled", KeptBy: []Keeper{{Setting: "gui/theme/default_font_multichannel_signed_distance_field", Value: true}}},
+				{Option: "module_freetype_enabled", KeptBy: []Keeper{{Option: "module_text_server_adv_enabled"}}},
 			}},
 		{"nothing kept: every decided option is off, and so is what requires them",
 			map[string]Why{}, "", nil, []Tip{}},

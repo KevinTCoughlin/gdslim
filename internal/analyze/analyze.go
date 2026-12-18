@@ -51,11 +51,16 @@ type Result struct {
 	// them, and scripts may call or read it: each with the member that
 	// reached it, or reached a class that keeps it, as "Node3D.get_world_3d".
 	Reached map[string]string
-	// Tips say what in the project keeps each build option the build keeps.
+	// Tips say what in the project keeps each build option the build keeps,
+	// then each class group it keeps part of, each with the measured saving
+	// for dropping it (see Savings).
 	Tips []Tip
 	// Extensions are the GDExtensions whose libraries were read for the
 	// engine classes they name (Options.Target), which are kept.
 	Extensions []ExtensionUse
+	// Savings is the table the tips' savings are from: Web templates. It is
+	// empty for any other target (Options.Target), and no tip has a saving.
+	Savings Savings
 }
 
 // Options change how Analyze keeps classes.
@@ -174,7 +179,20 @@ func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options)
 	}
 	settings := ConfigValues(projectGodot)
 	buildOptions := options.Disabled(keep, settings, buildDeps)
-	tips := options.Tips(reasons, sources, settings, buildDeps)
+	groups, err := loadClassGroups(version)
+	if err != nil {
+		return Result{}, err
+	}
+	savings, err := loadSavings(version)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(opts.Target.Features) > 0 {
+		// The table is of Web templates: no other target is measured.
+		savings = Savings{}
+	}
+	tips := append(options.Tips(reasons, sources, settings, buildDeps), GroupTips(groups, reasons, sources)...)
+	savings.Annotate(tips)
 	facts.Keep = map[string]string{}
 	for _, m := range keepList.Modules {
 		where := fmt.Sprintf("%s:%d", KeepFile, m.Line)
@@ -197,6 +215,7 @@ func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options)
 		Reached:         reached(reasons, KeepReasons(used, db, deps, Reach{})),
 		Tips:            tips,
 		Extensions:      extensions,
+		Savings:         savings,
 	}, nil
 }
 
