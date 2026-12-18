@@ -24,7 +24,15 @@
 //   - <version>/member_classes.json: the classes each class's methods and
 //     properties use (return values, arguments, property getters), from the
 //     extension API that version's editor dumps, written by genmodules
-//     -editor; see analyze.MemberClasses.
+//     -editor; see analyze.MemberClasses;
+//   - <version>/class_groups.json: the classes the engine registers only
+//     without a define an SCons option sets and the editor's build profile
+//     has no option for (disable_advanced_gui), written from that version's
+//     source by genmodules; see analyze.ClassGroups;
+//   - <version>/savings_web.json: what leaving each build option, module
+//     and class group out of a Web template saves, measured on reference
+//     builds by gensavings (go run ./internal/godotdata/gensavings -h); see
+//     analyze.Savings.
 //
 // A version is Godot's major.minor, as project.godot's config/features names it.
 package godotdata
@@ -80,6 +88,13 @@ func ImportExtensions(version string) ([]byte, error) {
 // MemberClasses returns the classes each class's members use, for a Godot
 // version.
 func MemberClasses(version string) ([]byte, error) { return read(version, "member_classes.json") }
+
+// ClassGroups returns the class groups of a Godot version.
+func ClassGroups(version string) ([]byte, error) { return read(version, "class_groups.json") }
+
+// SavingsWeb returns the measured savings table for a Godot version's Web
+// templates.
+func SavingsWeb(version string) ([]byte, error) { return read(version, "savings_web.json") }
 
 func read(version, name string) ([]byte, error) {
 	if !slices.Contains(Versions(), version) {

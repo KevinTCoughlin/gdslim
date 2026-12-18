@@ -11,6 +11,9 @@
 //	  - <version>/compat_classes.json: the old class names the runtime still
 //	    resolves, the ClassDB::add_compatibility_class calls; see
 //	    analyze.CompatibilityClasses.
+//	  - <version>/class_groups.json: the classes the engine registers only
+//	    without a define that an SCons option outside the editor's build
+//	    options sets (disable_advanced_gui); see analyze.ClassGroups.
 //	  - <version>/import_extensions.json, with -editor: the extensions of the
 //	    files the editor imports, which it lists only once its importers are
 //	    registered. They are the extensions the editor's resource loaders
@@ -43,7 +46,7 @@ import (
 )
 
 func main() {
-	src := flag.String("src", os.Getenv("GODOT_SRC"), "the Godot source tree, for modules.json and compat_classes.json (env GODOT_SRC; default: leave them as they are)")
+	src := flag.String("src", os.Getenv("GODOT_SRC"), "the Godot source tree, for modules.json, compat_classes.json and class_groups.json (env GODOT_SRC; default: leave them as they are)")
 	editor := flag.String("editor", os.Getenv("GODOT"), "the Godot editor at that version, for import_extensions.json and member_classes.json (env GODOT; default: leave them as they are)")
 	version := flag.String("version", "4.8", "the Godot version, as godotdata names it")
 	out := flag.String("o", "", "the folder to write the tables to (default: internal/godotdata/<version>)")
@@ -86,6 +89,21 @@ func run(src, editor, version, out string) error {
 			return fmt.Errorf("%s registers no compatibility classes: is it a Godot source tree?", src)
 		}
 		if tables["compat_classes.json"], err = analyze.MarshalCompatibilityClasses(compat); err != nil {
+			return err
+		}
+		optionTable, err := godotdata.BuildOptions(version)
+		if err != nil {
+			return err
+		}
+		options, err := analyze.LoadBuildOptions(optionTable)
+		if err != nil {
+			return err
+		}
+		groups, err := analyze.ClassGroups(os.DirFS(src), options, db)
+		if err != nil {
+			return err
+		}
+		if tables["class_groups.json"], err = analyze.MarshalClassGroups(groups); err != nil {
 			return err
 		}
 	}

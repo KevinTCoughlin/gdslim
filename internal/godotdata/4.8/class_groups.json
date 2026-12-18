@@ -1,0 +1,38 @@
+{
+  "advanced_gui": {
+    "option": "disable_advanced_gui",
+    "define": "ADVANCED_GUI_DISABLED",
+    "classes": [
+      "AcceptDialog",
+      "CharFXTransform",
+      "CodeEdit",
+      "CodeHighlighter",
+      "ColorPicker",
+      "ColorPickerButton",
+      "ConfirmationDialog",
+      "FileDialog",
+      "FoldableContainer",
+      "FoldableGroup",
+      "GraphEdit",
+      "GraphElement",
+      "GraphFrame",
+      "GraphNode",
+      "HSplitContainer",
+      "MenuBar",
+      "MenuButton",
+      "OptionButton",
+      "PopupMenu",
+      "RichTextEffect",
+      "RichTextLabel",
+      "SpinBox",
+      "SplitContainer",
+      "SubViewportContainer",
+      "SyntaxHighlighter",
+      "TextEdit",
+      "Tree",
+      "TreeItem",
+      "VSplitContainer",
+      "VirtualJoystick"
+    ]
+  }
+}

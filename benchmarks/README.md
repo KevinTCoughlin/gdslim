@@ -170,5 +170,65 @@ end in `.gdslim` and must not be installed), changes no setting, reads the
 log with `logcat -d` and uninstalls its app after each run. Exit status: 0
 accepted, 3 refused, 4 inconclusive (locked), 1 could not run.
 
+## Tips: the savings table against real builds
+
+`gdslim analyze`'s tips quote
+[savings_web.json](../internal/godotdata/4.8/savings_web.json): what a
+reference template (everything in) loses with one option off. A project's
+own build keeps less than the reference, so the table was checked against
+builds of the corpus. Sizes are the engine's `.wasm`, raw / `brotli -q 11`,
+in bytes.
+
+**The advanced text server** (`module_text_server_adv_enabled`, measured
+with the fallback one in its place): the table says 1,566,795 / 452,697.
+The smallest preset makes exactly that change to the safe build, so the
+results above already hold the answer for each project:
+
+| Project | Safe to smallest saves | Table is off by |
+|---|---:|---:|
+| magic-square | 1,570,194 / 447,048 | -0.2 % / +1.3 % |
+| physics-platformer | 1,572,154 / 452,681 | -0.3 % / 0.0 % |
+| isometric | 1,571,370 / 451,763 | -0.3 % / +0.2 % |
+| screen-space-shaders | 1,569,878 / 447,804 | -0.2 % / +1.1 % |
+| 3d-platformer | 1,574,841 / 442,649 | -0.5 % / +2.3 % |
+| starter-kit-3d-platformer | 1,572,686 / 429,635 | -0.4 % / +5.4 % |
+
+**The advanced GUI classes** (`disable_advanced_gui`, a class group): the
+tip was followed on a copy of magic-square. Its `OptionButton` (the only
+advanced GUI class the project names) became a plain `Button` that cycles
+through the difficulties, with its seed `LineEdit` left as it is.
+
+- **Taking the `OptionButton` out changes nothing by itself.** The profile
+  `gdslim analyze` writes for the copy is byte-identical to the original's:
+  the editor's rules keep `Window` and what inherits from it, so
+  `FileDialog` and `PopupMenu` stay, and `FileDialog` needs an
+  `OptionButton`, a `Tree` and a `TextEdit`. Both builds keep the same 7 of
+  the group's 30 classes.
+- **With `"disable_advanced_gui": true` added to that profile**, as the tip
+  says, the copy's `.wasm` went from 14,446,665 / 3,460,453 to 13,641,695 /
+  3,290,665: **804,970 / 169,788 saved**. `gdslim verify` accepted it
+  against its own baseline with 0 pixels differing in three screenshots
+  (seed typed into the `LineEdit`, the button pressed twice).
+- **The table says 689,695 / 150,973** for a build that keeps those 7
+  classes (the `keeping` entry), which is what the tip quotes for
+  magic-square: 14 % (raw) and 11 % (brotli) less than the copy saved. The
+  reference has every other feature in, and some of what the advanced GUI
+  classes use stays for those; magic-square's build has dropped them.
+- Against a build with all 30 classes in, the option saves 1,533,253 /
+  326,339. No profile gdslim writes is that build.
+- The spike measured 1.05 MB / 0.22 MB for the same option on its own safe
+  template for magic-square (a hand-made profile, 14.82 MB of engine). That
+  figure is not reproduced: today's safe build saves the 0.80 MB / 0.17 MB
+  above. Why the two differ was not looked into.
+
+**What isn't in the Web template saves nothing.** A build with the twelve
+desktop and RenderingDevice options off at once (`wayland`, `x11`,
+`vulkan`, `d3d12`, `metal`, ...) is the reference byte for byte, and so is
+one with `module_openxr_enabled` off. Two builds of one configuration give
+the same `.wasm`, so the raw figures have no noise; the reference itself is
+4,153 bytes smaller than the baseline template in the cache, built three
+days earlier from the same key with no build profile. Whether that is the
+missing profile or a build that doesn't reproduce was not looked into.
+
 Next: `gdslim verify -platform android` (#44), and on #17 the other
 ABIs, AAB exports and the Android-only engine modules.

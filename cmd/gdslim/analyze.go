@@ -58,8 +58,21 @@ kept classes that ask for it, each with the chain of classes back to one the
 project names and the file and line that name it; the project settings that
 ask for it (marked default when project.godot leaves them out); the
 imported file that asks for it; and, for an option no rule of its own
-decides (FreeType, say), the kept option it goes with. -tips also prints
-them on stderr, one line for each thing that keeps an option.
+decides (FreeType, say), the kept option it goes with. Each tip has what a
+Web template without the option saves (saving, in bytes, raw and brotli),
+from a table of reference builds measured once per Godot version, or why
+nothing measured it (unmeasured). Savings overlap, so they don't add up,
+and your own build can save more or less.
+
+After the options, the tips cover the class groups: classes the engine
+leaves out with an SCons option the editor's build profile doesn't have
+(the advanced GUI classes, disable_advanced_gui). The profile disables
+their classes one at a time and the editor always keeps some of them, so
+it never drops a whole group; the tip says what keeps the group, what its
+option saves, and how to add the option to the profile by hand.
+
+-tips also prints the tips on stderr, one line for each thing that keeps
+an option.
 
 Old class names Godot 4 still loads (Spatial, OpenSimplexNoise) keep the
 class they stand for. Classes the game makes from names it builds at run
@@ -137,8 +150,11 @@ type analyzeReport struct {
 	Reached      map[string]string `json:"reached"`
 	BuildOptions map[string]bool   `json:"build_options"`
 	// Tips say, for each build option the build keeps, what in the project
-	// keeps it.
-	Tips    []analyze.Tip `json:"tips"`
+	// keeps it, and what a reference build saves without it; then the same
+	// for each class group it keeps part of.
+	Tips []analyze.Tip `json:"tips"`
+	// Savings says which reference builds the tips' savings are from.
+	Savings savingsReport `json:"savings"`
 	Modules modulesReport `json:"modules"`
 	// NotImported are the files the editor would import before an export
 	// that were read without that import, so classes named only in what it
@@ -187,7 +203,7 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 	var opts analyze.Options
 	flags.BoolVar(&opts.AllMembers, "all-members", false, allMembersUsage)
 	platform := flags.String("platform", platformWeb, platformUsage+";\nfor android, also reads the GDExtension libraries the export ships\nfor the engine classes they name, and takes the Android preset")
-	tips := flags.Bool("tips", false, "also print the report's tips on stderr: what in the project keeps each build option the build keeps")
+	tips := flags.Bool("tips", false, "also print the report's tips on stderr: what in the project keeps each build option the build keeps,\nand what a template without it saves")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -270,7 +286,7 @@ func analyzeProject(dir, version, editor, presetName, platform string, extra ana
 		return err
 	}
 	if tips {
-		writeTips(stderr, report.Tips)
+		writeTips(stderr, report.Tips, report.Savings)
 	}
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
@@ -304,6 +320,7 @@ func profileProject(dir, version string, preset export.WebPreset, excluded analy
 		Reached:         result.Reached,
 		BuildOptions:    result.BuildOptions,
 		Tips:            result.Tips,
+		Savings:         newSavingsReport(result.Savings),
 		Modules:         newModulesReport(result.Modules),
 		NotImported:     notImported,
 		Extensions:      result.Extensions,
@@ -322,20 +339,121 @@ func writeAnalysis(report *analyzeReport, profile []byte, out string, stderr io.
 	return nil
 }
 
-// writeTips prints tips for people: each option the build keeps, then a
-// line for each thing in the project that keeps it.
-func writeTips(w io.Writer, tips []analyze.Tip) {
+// savingsNote says how to read the tips' savings.
+const savingsNote = "Each saving is what a reference template built with only that option off is smaller by than one with " +
+	"everything in. Savings overlap, so they don't add up, and a project's own build, which keeps less, can save more or less."
+
+// savingsReport says where the tips' savings are from: the reference
+// builds of analyze.Savings.
+type savingsReport struct {
+	Godot      string       `json:"godot"`
+	Emscripten string       `json:"emscripten"`
+	Platform   string       `json:"platform"`
+	Preset     string       `json:"preset"`
+	Variant    string       `json:"variant"`
+	Baseline   analyze.Size `json:"baseline"`
+	Note       string       `json:"note"`
+}
+
+func newSavingsReport(s analyze.Savings) savingsReport {
+	return savingsReport{Godot: s.Godot, Emscripten: s.Emscripten, Platform: s.Platform, Preset: s.Preset,
+		Variant: s.Variant, Baseline: s.Baseline, Note: savingsNote}
+}
+
+// writeTips prints tips for people: each option the build keeps with what
+// a reference build saves without it, then a line for each thing in the
+// project that keeps it, and last where the savings are from.
+func writeTips(w io.Writer, tips []analyze.Tip, from savingsReport) {
 	if len(tips) == 0 {
 		_, _ = fmt.Fprintln(w, "Tips: the project keeps no build option the profile could turn off")
 		return
 	}
-	_, _ = fmt.Fprintln(w, "Tips: what in the project keeps each build option the build keeps")
+	_, _ = fmt.Fprintln(w, "Tips: what in the project keeps each build option the build keeps, and what a template without it saves")
 	for _, tip := range tips {
-		_, _ = fmt.Fprintf(w, "%s:\n", tip.Option)
+		name := tip.Option
+		if tip.Group != "" {
+			name += fmt.Sprintf(" (class group %s: keeps %s)", tip.Group, strings.Join(tip.Kept, ", "))
+		}
+		_, _ = fmt.Fprintf(w, "%s: %s\n", name, describeSaving(tip))
+		var always []string
 		for _, k := range tip.KeptBy {
+			if tip.Group != "" && len(k.Chain) == 1 && k.Chain[0].How == "always" {
+				always = append(always, k.Class)
+				continue
+			}
 			_, _ = fmt.Fprintf(w, "  %s\n", describeKeeper(k))
 		}
+		if len(always) > 0 {
+			_, _ = fmt.Fprintf(w, "  the editor always keeps %s\n", strings.Join(always, ", "))
+		}
+		if tip.ByProject != nil {
+			_, _ = fmt.Fprintf(w, "  %s\n", describeGroupAction(tip))
+		}
 	}
+	if from.Godot == "" {
+		_, _ = fmt.Fprintln(w, "Savings: no reference builds have been measured for this platform and Godot version")
+		return
+	}
+	_, _ = fmt.Fprintf(w, "Savings: measured on Godot %s %s templates (%s preset, %s) of %s raw, %s brotli with everything in. %s\n",
+		from.Godot, platformName(from.Platform), from.Preset, from.Variant, megabytes(from.Baseline.Raw), megabytes(from.Baseline.Brotli), savingsNote)
+}
+
+func platformName(p string) string {
+	if p == "web" {
+		return "Web"
+	}
+	return p
+}
+
+// describeSaving says what a template without the tip's option saves, or
+// that no reference build measured it, and why.
+func describeSaving(tip analyze.Tip) string {
+	s := tip.Saving
+	switch {
+	case s == nil:
+		return "no measured saving (" + tip.Unmeasured + ")"
+	case s.Raw == 0 && s.Brotli == 0:
+		return "saves nothing: the template is the same without it"
+	case len(s.Together) > 0:
+		return fmt.Sprintf("saves at most %s raw, %s brotli: that is what a template without it and %s saves",
+			savedBytes(s.Raw), savedBytes(s.Brotli), plural(len(s.Together), "other option"))
+	case s.Raw <= 0:
+		return fmt.Sprintf("saves nothing (measured %+d bytes raw, %+d brotli)", s.Raw, s.Brotli)
+	}
+	out := fmt.Sprintf("saves %s raw, %s brotli", savedBytes(s.Raw), savedBytes(s.Brotli))
+	if s.EveryClass {
+		return "saves at most " + strings.TrimPrefix(out, "saves ") + ": measured against a build with every class of the group, and the profile already disables the rest"
+	}
+	if len(s.With) > 0 {
+		var with []string
+		for _, o := range slices.Sorted(maps.Keys(s.With)) {
+			state := "off"
+			if s.With[o] != strings.HasPrefix(o, "disable_") {
+				state = "on"
+			}
+			with = append(with, o+" "+state)
+		}
+		out += ", measured with " + strings.Join(with, ", ")
+	}
+	return out
+}
+
+// savedBytes is megabytes, or kilobytes for what would round to 0.0x MB.
+func savedBytes(n int64) string {
+	if n < 99_500 && n > -99_500 {
+		return fmt.Sprintf("%.1f kB", float64(n)/1e3)
+	}
+	return megabytes(n)
+}
+
+// describeGroupAction says how a class group's option gets into a build:
+// no profile gdslim writes sets it.
+func describeGroupAction(tip analyze.Tip) string {
+	set := fmt.Sprintf("add %q: true to the profile's disabled_build_options and build with -profile", tip.Option)
+	if *tip.ByProject {
+		return "gdslim never sets this option, and the classes the editor always keeps stay in every profile: to drop the group, do without the classes above, then " + set
+	}
+	return "nothing the project names keeps it, but gdslim never sets this option: to drop the group, " + set
 }
 
 // describeKeeper says in a line what keeps an option, from the project

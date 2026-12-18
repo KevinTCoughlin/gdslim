@@ -1,11 +1,28 @@
 package analyze
 
-// Tip is a build option whose feature the build keeps, and what in the
-// project keeps it. Any one of KeptBy is enough to keep it: to drop the
-// feature, a project would have to do without all of them.
+// Tip is a build option whose feature the build keeps, or a class group it
+// keeps part of, and what in the project keeps it. Any one of KeptBy is
+// enough to keep it: to drop the feature, a project would have to do without
+// all of them.
 type Tip struct {
-	Option string   `json:"option"`
+	// Option is the build option. For a class group it is the SCons option
+	// that leaves the group out, which no profile gdslim writes sets.
+	Option string `json:"option"`
+	// Group is the class group (see ClassGroup); empty for a build option
+	// of the editor's.
+	Group  string   `json:"group,omitempty"`
 	KeptBy []Keeper `json:"kept_by"`
+	// Kept are the classes of Group the build keeps, sorted.
+	Kept []string `json:"kept,omitempty"`
+	// ByProject, for a group, says whether a class the project names keeps
+	// one of the group's. When false, only classes the editor always keeps
+	// do, and the group's option can go in the profile as the project is.
+	ByProject *bool `json:"by_project,omitempty"`
+	// Saving is what a reference build measured for turning Option off
+	// (see Savings); nil when the table has no entry.
+	Saving *Saving `json:"saving,omitempty"`
+	// Unmeasured says why there is no Saving.
+	Unmeasured string `json:"unmeasured,omitempty"`
 }
 
 // Keeper is one thing that keeps an option's feature: a kept class from the
@@ -80,7 +97,7 @@ func (b BuildOptions) Tips(reasons map[string]Why, sources map[string]Source, se
 			}
 		}
 		if len(by) > 0 {
-			tips = append(tips, Tip{o.ID, by})
+			tips = append(tips, Tip{Option: o.ID, KeptBy: by})
 		}
 	}
 	return tips

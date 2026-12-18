@@ -71,12 +71,30 @@ text server, the SVG module, ...), the report says:
 - **what dropping it would save**, raw and compressed.
 
 The savings come from a table measured per Godot version on reference builds,
-not from a build of each project, so tips are free to compute. Example from
-the spike: magic-square's single `OptionButton` is the only thing keeping the
-advanced GUI classes, and dropping them saves 1.05 MB raw (0.22 MB brotli).
+not from a build of each project, so tips are free to compute: for each
+option, a Web template built with only that option off, against the baseline
+with everything in (`go run ./internal/godotdata/gensavings`). They overlap,
+so they are never summed, and a project's own build keeps less than the
+baseline, so what it saves can differ from the table either way.
+
+The advanced GUI classes are a **class group**: the engine leaves them out
+with `disable_advanced_gui`, an SCons option the editor's build profile has
+no setting for. A profile can only disable them one at a time, and the
+editor's rules always keep `Window` and what inherits from it (`FileDialog`,
+`PopupMenu`, and what those depend on), so a profile gdslim writes never
+drops the group. The tip reports what in the project keeps it and what the
+option saves, and says how to add the option to the profile by hand. The
+saving is measured for the build a profile leaves (the 7 classes every
+profile keeps: 0.69 MB raw, 0.15 MB brotli), not only for all 30 classes
+(1.53 MB raw). On a copy of magic-square without its `OptionButton`, the
+only advanced GUI class the project names, the option saved 0.80 MB raw
+(0.17 MB brotli); the spike's 1.05 MB (0.22 MB) was for its own hand-made
+profile.
 
 A tip never changes the project. The developer decides whether a dropdown is
-worth 0.22 MB.
+worth 0.17 MB. Whether gdslim should set a group's option itself, once the
+project names none of its classes, is open: it would change what the safe
+preset builds for every project.
 
 ### Presets
 

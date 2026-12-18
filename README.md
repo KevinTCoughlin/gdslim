@@ -80,18 +80,82 @@ keeps it, so you can decide whether that feature is worth its bytes:
 - for an option no rule of its own decides, such as FreeType, the kept
   option it goes with (the advanced text server).
 
+Each tip also has what dropping the option would save: `saving`, in bytes,
+raw and with brotli, or `unmeasured` with the reason when nothing measured
+it. The numbers come from a table measured once for each Godot version
+([savings_web.json](internal/godotdata/4.8/savings_web.json)), not from a
+build of your project: for each option, a reference Web template built with
+only that option off, against one with everything in (an empty build
+profile, with the safe preset's flags). So they are free to compute, and
+approximate:
+
+- **Savings don't add up.** `disable_3d` also leaves out 3D physics, 3D
+  navigation and XR, which have entries of their own, and features share
+  code that goes only with the last of them.
+- **Your build keeps less than the baseline**, so dropping a feature from it
+  can save more or less than the entry says.
+- An option for what the Web template never holds, such as Vulkan, Wayland
+  or OpenXR, saves nothing, and the tip says so.
+- The table is of Web templates. With `-platform android` no tip has a
+  saving yet.
+- What is not measured says so: the tip has `unmeasured` with the reason,
+  and the table lists those options under the same name.
+
+After the options come the **class groups**: classes the engine registers
+only without an SCons option that the editor's build profile has no setting
+for. Godot 4.8 has one, the advanced GUI classes (`disable_advanced_gui`:
+`OptionButton`, `PopupMenu`, `Tree`, `TextEdit`, `RichTextLabel`, `SpinBox`,
+`FileDialog`, ...; [class_groups.json](internal/godotdata/4.8/class_groups.json)).
+A group's tip lists the classes of the group the build keeps (`kept`), what
+keeps them, and the saving for the group's option. A profile disables a
+group's classes one at a time, like any other class, and the editor's rules
+always keep `Window` and what inherits from it (`FileDialog`, `PopupMenu`,
+and what those depend on: 7 of the 30 classes), so **no profile gdslim
+writes drops the whole group**: taking the `OptionButton` out of a game
+changes nothing by itself. The tip's `by_project` says whether a class the
+project names stands in the way. Once none does, add
+`"disable_advanced_gui": true` to `disabled_build_options` in the profile
+`gdslim analyze` wrote and build it with `gdslim build -profile`;
+`gdslim verify` then checks the result as any other.
+
+A group's saving is measured for the build a profile leaves, not only for
+the whole group: the table's `keeping` entries are reference builds whose
+profile had already disabled the group's other classes. A project whose
+build keeps exactly those classes gets that figure (0.69 MB raw for the 7
+classes every profile keeps, against 1.53 MB for all 30). For any other set
+the tip gives the whole group's saving as an upper bound (`every_class`).
+[benchmarks/](benchmarks/README.md#tips-the-savings-table-against-real-builds)
+has the table checked against real builds: following the advanced GUI tip
+on a copy of magic-square saved 0.80 MB raw (0.17 MB brotli).
+
 `-tips` also prints them on stderr, a line for each:
 
 ```
-disable_3d:
+disable_3d: saves 5.79 MB raw, 1.20 MB brotli
   level.tscn:3 uses MeshInstance3D, which inherits from GeometryInstance3D, which inherits from VisualInstance3D, which inherits from Node3D
-opengl3:
+vulkan: saves nothing: the template is the same without it
+  rendering/rendering_device/driver is "vulkan" by default (project.godot leaves it out)
+opengl3: no measured saving (not measured: the Web template has no other renderer, so a template without it draws nothing)
   project.godot sets rendering/renderer/rendering_method to "gl_compatibility"
+module_text_server_adv_enabled: saves 1.57 MB raw, 0.45 MB brotli, measured with module_text_server_fb_enabled on
+  main.gd:1 uses Control, which inherits from CanvasItem
+disable_advanced_gui (class group advanced_gui: keeps AcceptDialog, ConfirmationDialog, FileDialog, OptionButton, PopupMenu, TextEdit, Tree): saves 0.69 MB raw, 0.15 MB brotli
+  game.gd:40 uses OptionButton
+  the editor always keeps AcceptDialog, ConfirmationDialog, FileDialog, PopupMenu
+  gdslim never sets this option, and the classes the editor always keeps stay in every profile: to drop the group, do without the classes above, then add "disable_advanced_gui": true to the profile's disabled_build_options and build with -profile
+Savings: measured on Godot 4.8.stable Web templates (safe preset, no threads, release) of 27.61 MB raw, 6.39 MB brotli with everything in. Each saving is what a reference template built with only that option off is smaller by than one with everything in. Savings overlap, so they don't add up, and a project's own build, which keeps less, can save more or less.
 ```
 
 Options the profile turns off get no tip, and neither do those no rule
-decides, such as the platform's audio drivers. What dropping a feature
-would save is not in the tips yet.
+decides, such as the platform's audio drivers. Every option a tip can name
+is measured for Godot 4.8 but two: `opengl3`, the Web template's only
+renderer, and the fallback text server, which only comes in for the
+advanced one. 3D physics is measured with the csg module off, which does not
+compile without it. The modules gdslim decides by its own rules (SVG, audio
+codecs, networking, ...) have no tips yet and are not measured. The table is
+regenerated with `go run ./internal/godotdata/gensavings` (`-h` says how;
+`-list` what is measured and what is not): a build for each option, several
+minutes each on 6 cores (3 to 11 measured).
 
 What the game makes from a name it builds at run time, such as
 `ClassDB.instantiate(kind)` with `kind` read from level data, no scan can
@@ -395,10 +459,9 @@ which warns loudly. See [the design](docs/design.md#the-job-sandbox-linux).
 
 ## Planned
 
-- Project checks and **tips** in `gdslim analyze`: which of your nodes keep a
-  whole engine feature in the build, and what removing them would save. For
-  magic-square: one `OptionButton` keeps the advanced GUI classes; replacing it
-  would save 0.22 MB more.
+- Project checks in `gdslim analyze`.
+- Tips: savings for the modules gdslim decides (SVG, audio codecs,
+  networking, ...), and for targets other than Web.
 - `gdslim serve`: a sandbox per job, retention, webhooks and resuming a job
   from its last finished stage.
 - Android: `gdslim verify` on a phone or an emulator, the other ABIs, AAB
