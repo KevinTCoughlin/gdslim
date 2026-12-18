@@ -166,7 +166,7 @@ rendering_device/fallback_to_vulkan=true
 rendering_device/fallback_to_opengl3=true
 `
 
-// testdata/magic-square-clean-used.txt holds the 32 classes the scan finds in
+// testdata/magic-square-used.txt holds the 32 classes the scan finds in
 // a copy of magic-square without its tests, GUT and .godot caches. For that
 // copy, Godot 4.8's own "Detect from Project" (run headless through an editor
 // plugin) chose exactly these 12 options. The spike set 14 by hand: it kept
@@ -175,7 +175,7 @@ rendering_device/fallback_to_opengl3=true
 func TestDisabledBuildOptionsForMagicSquare(t *testing.T) {
 	db, deps := loadGodot(t, "4.8")
 	used := map[string]struct{}{}
-	for _, name := range strings.Fields(string(readFile(t, "testdata/magic-square-clean-used.txt"))) {
+	for _, name := range strings.Fields(string(readFile(t, "testdata/magic-square-used.txt"))) {
 		used[name] = struct{}{}
 	}
 	options, err := loadBuildOptions("4.8")
