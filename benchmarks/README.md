@@ -343,23 +343,47 @@ MB (10^6 bytes), beside the Web entry (raw / brotli):
 | `disable_xr` | 1.95 | 0.41 | 0.23 / 0.05 |
 | `module_text_server_adv_enabled` (with `module_text_server_fb_enabled` on) | 1.83 | 0.61 | 1.57 / 0.45 |
 | `module_openxr_enabled` | 1.57 | 0.33 | not built |
+| `disable_physics_2d` | 1.40 | 0.26 | 0.81 / 0.12 |
 | `module_jolt_physics_enabled` | 1.24 | 0.40 | 1.35 / 0.28 |
+| `disable_advanced_gui`, keeping the seven classes below | 1.19 | 0.26 | 0.69 / 0.15 |
 | `module_raycast_enabled` | 1.05 | 0.27 | not built |
+| `module_freetype_enabled` | 1.00 | 0.41 | 0.84 / 0.29 |
 | `opengl3` | 0.79 | 0.26 | not measured (its only renderer) |
 | `forward_plus_renderer` | 0.77 | 0.40 | not built |
+| `disable_navigation_3d` | 0.52 | 0.12 | 0.32 / 0.07 |
+| `disable_navigation_2d` | 0.52 | 0.10 | 0.29 / 0.04 |
+| `module_godot_physics_3d_enabled` | 0.44 | 0.14 | 0.35 / 0.08 |
+| `module_godot_physics_2d_enabled` | 0.39 | 0.08 | 0.27 / 0.05 |
+| `brotli` | 0.24 | 0.13 | 0.24 / 0.12 |
 | `forward_mobile_renderer` | 0.18 | 0.08 | not built |
+| `graphite` | 0.08 | 0.03 | 0.07 / 0.03 |
+| `module_msdfgen_enabled` | 0.04 | 0.01 | 0.04 / 0.01 |
 | `module_camera_enabled` | 0.02 | 0.01 | not built |
 
 Measured as zero, in one build with all of them off, because Android
 builds none of them: `accesskit`, `alsa`, `d3d12`, `metal`, `pulseaudio`, `sdl`, `wayland`, `x11`.
 
+The second `disable_advanced_gui` row is the option with `AcceptDialog`,
+`ConfirmationDialog`, `FileDialog`, `OptionButton`, `PopupMenu`, `TextEdit`
+and `Tree` kept: the classes of the group that the editor's build profile
+always keeps, and what they need. So 1.19 MB raw of the 2.67 MB is what a
+project that names none of the group can get. Both games' tips quoted the
+2.67 until this entry was measured, and quote 1.19 / 0.26 now.
+
+The last ten entries (2D and 3D navigation, 2D physics, the two built-in
+physics modules, FreeType, msdfgen, brotli, graphite and the keeping build)
+were measured in a second run the same day, while other builds ran on the
+machine; the reference build was the cache's, so they are differences from
+the same file as the rest. With them the table has every entry the Web
+table has, except one.
+
 Not measured: `vulkan` alone, because Godot 4.8 does not compile for
 Android with it off and RenderingDevice on
 (`platform/android/display_server_android.cpp` calls
-`free_vulkan_global_context` either way); the fallback text server, as on
-Web; `brotli`, `disable_navigation_2d`, `disable_navigation_3d`, `disable_physics_2d`, `graphite` (not built in this run), and the modules gdslim decides by
-its own rules, as on Web (`gensavings -platform android -list` says which).
-Each build took 4.5 to 9 minutes on 6 cores.
+`free_vulkan_global_context` either way; analyze keeps it for that reason
+since #53); the fallback text server, as on Web; and the modules gdslim
+decides by its own rules, as on Web (`gensavings -platform android -list`
+says which). Each build took 4.5 to 9 minutes on 6 cores.
 
 **Against a real build.** Both games keep RenderingDevice (neither sets
 `rendering/renderer/rendering_method.mobile`, whose default is the Mobile
