@@ -314,11 +314,19 @@ any kept class. A library the file lists but the project lacks is an error:
 build it first.
 
 The rule keeps too much rather than too little. A name inside a longer word
-counts (compilers store text end to end), so does a word in a message, and a
-binding that names every class it knows keeps every class, which is what it
-needs. Of an ELF library, only the sections loaded as code and data are
-read; symbol tables are not, since a Rust or C++ symbol spells out every
-type linked in, used or not.
+counts, so does a word in a message, and a binding that names every class it
+knows keeps every class, which is what it needs. Short names pay for this:
+`IP` is kept for "GRIP" (and for two bytes of machine code that happen to
+spell it), `Tree` for `SceneTree`, `Curve` for a game's own word. A stricter
+rule (the name as a whole word, or as a whole string with a NUL after it)
+would drop classes the game uses: a Rust binding stores its class names end
+to end, with nothing between them
+(`...LabelNode2DPerformanceRenderingServer...`). In the two benchmark games'
+libraries, 22 and 23 of the 53 and 49 classes found stand as a whole word
+anywhere, and 11 as a whole string; `Label`, `Button` and
+`AudioStreamPlayer` are not among them. Of an ELF library, only the sections
+loaded as code and data are read; symbol tables are not, since a Rust or C++
+symbol spells out every type linked in, used or not.
 
 What it can miss, and `gdslim.keep` is for:
 

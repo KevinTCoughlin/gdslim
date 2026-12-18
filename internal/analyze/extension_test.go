@@ -201,3 +201,16 @@ func FuzzProjectExtensions(f *testing.F) {
 		_, _ = ProjectExtensions(fsys, nil, Target{Features: AndroidFeatures()}, func(string) bool { return true }, []string{"Node"})
 	})
 }
+
+// Short names are kept for longer words (#17). A whole-word or whole-string
+// rule would not be safe: this is how a Rust binding's library holds the
+// names of classes a game uses, between method names and file names, with
+// no terminator.
+func TestLibraryClassesKeepsNamesStoredEndToEnd(t *testing.T) {
+	names := []string{"Button", "IP", "InputEventJoypadButton", "InputEventScreenTouch", "Label", "Node2D", "Performance", "SceneTree", "Tree", "Viewport"}
+	lib := []byte("\x00InputEventJoypadButtonInputEventScreenTouchLabelNode2DPerformanceset_text\x00" +
+		"CompressedTexture2DSceneTreereport.json\x00+7% GRIPNoLaunch\x01\x02Viewportq=\x00")
+	if got := LibraryClasses(lib, names); !slices.Equal(got, names) {
+		t.Errorf("LibraryClasses = %v, want %v", got, names)
+	}
+}

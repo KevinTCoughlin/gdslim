@@ -217,6 +217,29 @@ func extensionPath(gdextension, lib string) (string, error) {
 // library's text: its runs of letters, digits and underscores. A name
 // counts inside a longer run too, since compilers store text end to end
 // (Rust stores "Node2D" and "Performance" as Node2DPerformance).
+//
+// So a short name is kept for any longer word that holds it (IP for
+// "GRIP", Tree for SceneTree), for the game's own text (Curve, a field of
+// one game's tracks) and for machine code that happens to spell it (IP and
+// Sky, each in a few instructions). No stricter rule was found that cannot
+// miss a class. Checked on the Android arm64
+// libraries of two godot-rust games (gdext, Rust 1.100, release, stripped
+// of debug information), which name 53 and 49 classes this way:
+//   - a whole string (a NUL on both sides, as C stores text): 11 classes
+//     of each, the singletons. Label, Button, CanvasLayer and
+//     AudioStreamPlayer, which the games use, are not among them.
+//   - a whole word (no letter, digit or underscore on either side): 22 and
+//     23. The same classes are missing: Rust text has no terminator and no
+//     length beside it (the length is in the code or in another table), so
+//     a name's neighbours are the texts the linker put next to it, method
+//     names and file names included: ...ScreenTouchLabelNode2DPerformance,
+//     ...ImageTexturecreate_from_image, ...SceneTreereport.json.
+//   - a capital letter or a lower-case one before or after says nothing
+//     either, for the same reason.
+//
+// No library built with a C++ binding was at hand to read. C++ stores text
+// with a NUL after it, but a linker may keep "Tree" only as the end of
+// "SceneTree", and a library does not say which binding built it.
 func LibraryClasses(library []byte, classNames []string) []string {
 	text := identifierText(libraryText(library))
 	var out []string
