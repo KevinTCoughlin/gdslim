@@ -273,8 +273,12 @@ loads (godot-rust's `lazy-function-tables` feature; godot-cpp looks a class
 up when it is first used), and fail clearly if a class it needs is gone,
 since a missing class otherwise shows up only when the call is made.
 
-There is no `gdslim verify` for Android yet: try the slim APK on a phone
-before shipping it.
+There is no `gdslim verify` for Android yet.
+[benchmarks/android-check.sh](benchmarks/android-check.sh) is the check as a
+script: it installs the baseline and the slim APK on a phone under a scratch
+application id, starts each, taps through a short session, and refuses the
+slim one if it does not start, dies, or logs a crash or an error the
+baseline does not. It does not compare what is drawn.
 
 ### Excluding files
 
