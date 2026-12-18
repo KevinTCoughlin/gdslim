@@ -7,7 +7,7 @@ isometric	safe	36.27	10.57	31.57	10.22	19.78	7.56	accepted	0	9.78	9.40	7.13
 isometric	smallest	36.27	10.57	31.57	10.22	18.21	7.11	accepted	0	10.18	9.69	7.07
 screen-space-shaders	safe	34.98	9.29	30.29	8.94	17.92	6.28	accepted	0	8.30	7.99	5.76
 screen-space-shaders	smallest	34.98	9.29	30.29	8.94	16.35	5.83	accepted	11330	8.30	7.97	5.38
-3d-platformer	safe	33.49	7.70	28.79	7.35	20.35	5.42	accepted	0	9.37	8.78	7.09
-3d-platformer	smallest	33.49	7.70	28.79	7.35	18.77	4.98	accepted	0	8.76	8.51	6.42
+3d-platformer	safe	33.49	7.70	28.79	7.35	20.32	5.42	accepted	0	8.72	8.43	6.77
+3d-platformer	smallest	33.49	7.70	28.79	7.35	18.74	4.98	accepted	0	8.70	8.37	6.33
 starter-kit-3d-platformer	safe	41.25	8.60	36.55	8.25	27.62	6.26	accepted	0	8.72	8.30	6.78
 starter-kit-3d-platformer	smallest	41.25	8.60	36.55	8.25	26.05	5.83	accepted	0	8.71	8.34	6.30

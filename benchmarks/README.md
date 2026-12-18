@@ -81,8 +81,8 @@ shared the machine with other template builds).
 | isometric | smallest | 36.27 / 10.57 | 31.57 / 10.22 | 18.21 / 7.11 | 33 % | accepted, 0 px | 10.18 | 9.69 | 7.07 |
 | screen-space-shaders | safe | 34.98 / 9.29 | 30.29 / 8.94 | 17.92 / 6.28 | 32 % | accepted, 0 px | 8.30 | 7.99 | 5.76 |
 | screen-space-shaders | smallest | 34.98 / 9.29 | 30.29 / 8.94 | 16.35 / 5.83 | 37 % | accepted (11,330 px) | 8.30 | 7.97 | 5.38 |
-| 3d-platformer | safe | 33.49 / 7.70 | 28.79 / 7.35 | 20.35 / 5.42 | 30 % | accepted, 0 px | 9.37 | 8.78 | 7.09 |
-| 3d-platformer | smallest | 33.49 / 7.70 | 28.79 / 7.35 | 18.77 / 4.98 | 35 % | accepted, 0 px | 8.76 | 8.51 | 6.42 |
+| 3d-platformer | safe | 33.49 / 7.70 | 28.79 / 7.35 | 20.32 / 5.42 | 30 % | accepted, 0 px | 8.72 | 8.43 | 6.77 |
+| 3d-platformer | smallest | 33.49 / 7.70 | 28.79 / 7.35 | 18.74 / 4.98 | 35 % | accepted, 0 px | 8.70 | 8.37 | 6.33 |
 | starter-kit-3d-platformer | safe | 41.25 / 8.60 | 36.55 / 8.25 | 27.62 / 6.26 | 27 % | accepted, 0 px | 8.72 | 8.30 | 6.78 |
 | starter-kit-3d-platformer | smallest | 41.25 / 8.60 | 36.55 / 8.25 | 26.05 / 5.83 | 32 % | accepted, 0 px | 8.71 | 8.34 | 6.30 |
 
@@ -97,6 +97,13 @@ names no class but `PhysicsServer3D`, and GDScript needs `get_world_3d()`'s
 'World3D'`). analyze now keeps it, and its report lists it under `reached`.
 Its profile changes by that one class (220 bytes raw); the other five
 projects' profiles are byte-identical, so their sizes are unchanged.
+
+Its two rows were measured again after analyze stopped reading script
+comments (#46): a comment in `player/player.gd` ("instead of the more
+limited TextMesh") was all that kept `TextMesh`, so the profile now
+disables it, the export is 0.03 MB smaller, and `gdslim verify` accepts both
+presets with 0 pixels differing. The other five profiles are byte-identical
+with and without the change, and their rows are from the earlier run.
 
 ## Android, with a GDExtension
 
@@ -124,37 +131,51 @@ brotli is the better guide to a download):
 
 | Project  | Official raw | brotli | Baseline raw | brotli | Slim raw | brotli | Slim against official (brotli) |
 |----------|-------------:|-------:|-------------:|-------:|---------:|-------:|-------------------------------:|
-| saltline | 84.98 | 24.70 | 68.77 | 21.85 | 48.72 | 16.99 | 31.2 % smaller |
-| racer    | 74.72 | 18.89 | 58.51 | 16.05 | 38.51 | 11.19 | 40.8 % smaller |
+| saltline | 84.98 | 24.70 | 68.77 | 21.85 | 48.46 | 16.93 | 31.5 % smaller |
+| racer    | 74.72 | 18.89 | 58.51 | 16.05 | 38.26 | 11.12 | 41.1 % smaller |
 
 The engine library alone (`lib/arm64-v8a/libgodot_android.so`, as the APK
 holds it) and how `build.json` splits each saving (brotli):
 
 | Project  | Official engine | Baseline engine | Slim engine | Saved | Toolchain and flags | Profile | Rest |
 |----------|----------------:|----------------:|------------:|------:|--------------------:|--------:|-----:|
-| saltline | 65.17 | 48.96 | 28.91 | 7.71 | 2.84 | 4.86 | 0.00 |
-| racer    | 65.17 | 48.96 | 28.96 | 7.70 | 2.84 | 4.85 | 0.01 |
+| saltline | 65.17 | 48.96 | 28.65 | 7.77 | 2.84 | 4.93 | -0.01 |
+| racer    | 65.17 | 48.96 | 28.72 | 7.77 | 2.84 | 4.92 | 0.01 |
 
 The official template holds everything; the baseline is the same engine
 built with gdslim's flags (`production=yes lto=full optimize=size_extra`,
 no Swappy) and no profile; the slim one adds the project's build profile.
 "Rest" is what the engine library's entry does not account for: a few
-kilobytes elsewhere in the APK.
+kilobytes elsewhere in the APK, either way.
 
 How the extension is handled: analyze reads the library the `.gdextension`
 file lists for Android arm64 and keeps every engine class named in its
 loaded code and data. For racer that is 49 classes and for saltline
 53, of which the scenes and scripts name only some. Both profiles set
-`disable_physics_2d`, `disable_physics_3d`, `disable_navigation_2d`,
-`disable_navigation_3d` and `disable_xr`.
+`disable_3d`, `disable_physics_2d`, `disable_physics_3d`,
+`disable_navigation_2d`, `disable_navigation_3d` and `disable_xr`.
+
+`disable_3d` is new in these rows. Until #46 each game kept one 3D class
+for a word in a documentation comment of an addon ("Light throttling" kept
+`Light3D` in racer, "Portal-specific" kept `Node3D` in saltline: both are
+Godot 3 names the engine still loads), and one kept 3D class keeps the
+option. With comments no longer read, the slim engine library went from
+28.91 to 28.65 MB (saltline) and from 28.96 to 28.72 MB (racer), and the
+APK by 0.26 and 0.25 MB raw, 0.06 and 0.07 MB with brotli. That is far less
+than the 5.79 MB a Web template loses with the option: these profiles
+already disabled nearly every 3D class one by one,
+so the option only took out what no class list reaches. The official and
+baseline APKs were exported again for these rows and differ from the first
+run's by under 100 bytes raw.
 
 What has been checked, and what has not:
 
 - Each APK holds the engine built for it (size within 1 % after Gradle
   strips it), the extension's library and `libc++_shared.so`.
-- `android-check.sh` installed each game's baseline and slim APK on a Pixel
-  10 (API 37) under `<id>.gdslim`, started each and kept it for
-  20 seconds: all four started, loaded the engine and the Kotlin plugin,
+- `android-check.sh` installed each game's baseline and slim APK (the first
+  run's, built before `disable_3d` applied; the APKs in the table have not
+  been on a phone) on a Pixel 10 (API 37) under `<id>.gdslim`, started each
+  and kept it for 20 seconds: all four started, loaded the engine and the Kotlin plugin,
   stayed alive and logged no crash and no error. The phone was locked, so
   no frame was drawn and no tap sent: the script's verdict was
   "inconclusive". The check with the screen unlocked is still to do.
@@ -163,7 +184,12 @@ What has been checked, and what has not:
   Linux): the extension initialised, and the log was the same, line for
   line, as on the same engine built without the profile. That shows the
   profile keeps what the extension asks the engine for at start-up; it
-  draws nothing.
+  draws nothing. Run again with the `disable_3d` profiles: the same, for
+  both games. With `--verbose` the slim engine's log lacks five lines, each
+  from something the profile leaves out: `SceneTreeFTI: traversal method`
+  (3D), `Loaded system CA certificates` (the mbedTLS module) and three `XR:`
+  lines at exit. saltline warns of two objects leaked at exit in about five
+  runs of six, on either engine.
 
 `android-check.sh` never installs over another app (the application id must
 end in `.gdslim` and must not be installed), changes no setting, reads the

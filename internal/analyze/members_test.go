@@ -288,8 +288,8 @@ func TestKeepReasonsReach(t *testing.T) {
 func TestScriptWords(t *testing.T) {
 	project := fstest.MapFS{
 		"project.godot": {Data: []byte("")},
-		"player.gd":     {Data: []byte("extends Camera3D\nfunc _physics_process(delta):\n\tvar s := PhysicsServer3D.space_get_direct_state(get_world_3d().get_space())\n\tvar é_x = 2x3 # nö\n")},
-		"level.tscn":    {Data: []byte("[sub_resource type=\"GDScript\" id=1]\nscript/source = \"extends Node\nfunc _ready():\n\tget_tree().create_timer(1)\n\"\n[node name=\"A\" type=\"Node\"]\nposition = 3\n")},
+		"player.gd":     {Data: []byte("extends Camera3D\nfunc _physics_process(delta):\n\tvar s := PhysicsServer3D.space_get_direct_state(get_world_3d().get_space())\n\tvar é_x = 2x3 # nö: get_viewport\n\tcall(\"get_window\") # not get_parent\n\tprint(\"# get_index\")\n")},
+		"level.tscn":    {Data: []byte("[sub_resource type=\"GDScript\" id=1]\nscript/source = \"extends Node\nfunc _ready():\n\tget_tree().create_timer(1) # get_child\n\"\n[node name=\"A\" type=\"Node\"]\nposition = 3\n")},
 		"tests/t.gd":    {Data: []byte("func excluded_call(): pass")},
 		"notes.txt":     {Data: []byte("get_viewport")},
 	}
@@ -301,14 +301,14 @@ func TestScriptWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range []string{"extends", "Camera3D", "_physics_process", "space_get_direct_state", "get_world_3d", "get_space", "get_tree", "create_timer", "_ready"} {
+	for _, w := range []string{"extends", "Camera3D", "_physics_process", "space_get_direct_state", "get_world_3d", "get_space", "get_tree", "create_timer", "_ready", "get_window", "get_index"} {
 		if !words[w] {
 			t.Errorf("%q not found", w)
 		}
 	}
 	// Scene properties are not script text; excluded and non-script files,
-	// words with other letters and numbers are left out.
-	for _, w := range []string{"position", "excluded_call", "get_viewport", "é_x", "_x", "2x3", "x3", "nö", "1"} {
+	// words with other letters, numbers and comments are left out.
+	for _, w := range []string{"position", "excluded_call", "get_viewport", "é_x", "_x", "2x3", "x3", "nö", "1", "get_parent", "get_child"} {
 		if words[w] {
 			t.Errorf("%q found", w)
 		}

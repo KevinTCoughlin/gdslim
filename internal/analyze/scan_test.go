@@ -50,7 +50,7 @@ func TestScriptIdentifiers(t *testing.T) {
 		{"extends and calls", "extends Control\nvar t := Timer.new()", []string{"Control", "Timer"}},
 		{"lowercase skipped", "func _ready():\n\tpass", nil},
 		{"digits and underscores", "Node2D _Hidden Label_3", []string{"Node2D", "Label_3"}},
-		{"in a string or comment", `# uses Tween` + "\n" + `print("Label")`, []string{"Tween", "Label"}},
+		{"in a string, not in a comment", `# uses Tween` + "\n" + `print("Label")`, []string{"Label"}},
 		{"non-ASCII letter makes another name", "NodeÉ ÉNode Button", []string{"Button"}},
 		{"digit before", "3Label", nil},
 		{"invalid bytes are dropped", "But\xffton", []string{"Button"}},
@@ -230,11 +230,11 @@ func TestClassSources(t *testing.T) {
 		// the .godot cache; a line beats the file's own type.
 		"Button": {"main.tscn", 4}, // a byte that isn't UTF-8 still ends no line
 		"Image":  {"a.png.ctex", 0},
-		// The first mention wins, comments included: the scan over-detects.
-		"Timer": {"main.gd", 3},
+		// The first mention wins, but not one in a comment.
+		"Timer": {"main.gd", 4},
 		// main.gd's Control isn't a class here; the scene declares it.
 		"Control":     {"main.tscn", 2},
-		"Label":       {"z/label.gd", 1},
+		"Label":       {"z/menu.tscn", 1},
 		"GDScript":    {"main.gd", 0},
 		"PackedScene": {"main.tscn", 0},
 	}
@@ -329,6 +329,8 @@ func FuzzClassSources(f *testing.F) {
 		[]byte("[remap]\ntype=\"CompressedTexture2D\"\npath=\"res://.godot/imported/icon.ctex\"\n[deps]\ndest_files=[\"res://.godot/imported/icon.ctex\"]\n"),
 		[]byte("RSRC\x00Image\x00Node2D"))
 	f.Add("a.gd\nb.tres\nc.scn", []byte("extends Node\n# Timer\nvar x := Timer.new()\n"), []byte(`[gd_resource type="Theme"]`), []byte("RSRC\x00Sprite2D"))
+	f.Add("a.gd\nb.tscn\nc.gd", []byte("LIGHT = 1,  ## Light throttling: Abc.\nvar s := \"# Spatial\" # Viewport\n"),
+		[]byte("script/source = \"extends Node\n# Abc\nvar s = \\\"# Spatial\\\"\n\"\n"), []byte("\"\"\"\n# Abcd\n\"\"\" # Viewport"))
 	f.Add("old.tscn\nb.gd\nc.tres", []byte("[node type=\"Spatial\"]\n[node type=\"Viewport\"]\n"), []byte(`var v: Viewport = ClassDB.instantiate("Viewport")`),
 		[]byte("script/source = \"extends Node\n\\u0041bc\n\\\"Viewport\\\"\"\n"))
 	f.Add("x.png.import\nx.png.import\n.godot/imported/x", []byte("path.s3tc=\"res://.godot/imported/x\" ; \"res://.godot/imported/y\"\n"), []byte{}, []byte("RSRCImage"))
