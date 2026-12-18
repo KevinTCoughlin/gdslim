@@ -21,10 +21,10 @@
 #   - it reads the log with `adb logcat -d` only, and uninstalls its own app
 #     after each run, also when it fails.
 #
-# Exit status: 0 accepted, 3 refused, 4 inconclusive (the keyguard was up,
-# so nothing was drawn), 1 could not run.
+# Exit status: 0 accepted, 3 refused, 4 inconclusive (the app could not stay
+# in front or the session could not be completed), 1 could not run.
 #
-# Needs adb (ADB, or the SDK's in ANDROID_HOME, or on PATH) and jq. The
+# Needs adb, apkanalyzer (Android SDK command-line tools) and jq. The
 # phone is the one adb talks to (ANDROID_SERIAL picks one of several).
 set -euo pipefail
 
@@ -42,6 +42,18 @@ case "$pkg" in
 *.gdslim) ;;
 *) echo "error: the build's application id is $pkg: build with -android-package <id>.gdslim, so the check never touches the game itself" >&2; exit 1 ;;
 esac
+# Check the APKs themselves before installing either. A stale report must
+# never select the package to uninstall.
+analyzer=${APKANALYZER:-${ANDROID_HOME:-}/cmdline-tools/latest/bin/apkanalyzer}
+[ -x "$analyzer" ] || analyzer=apkanalyzer
+for variant in baseline slim; do
+	apk=$out/$variant/game.apk
+	actual=$("$analyzer" manifest application-id "$apk")
+	if [ "$actual" != "$pkg" ]; then
+		echo "error: $apk declares $actual, expected $pkg" >&2
+		exit 1
+	fi
+done
 results=$out/android-check
 rm -rf "$results" && mkdir -p "$results"
 
@@ -50,19 +62,21 @@ sh() { "$adb" shell "$@" </dev/null | tr -d '\r'; }
 # pipe could end the command early and, with pipefail, read as "not found".
 installed() {
 	local list
-	list=$(sh pm list packages "$pkg")
-	grep -qx "package:$pkg" <<<"$list"
+	list=$(sh pm list packages "$pkg") || { echo "error: cannot list installed packages" >&2; exit 1; }
+	grep -Fqx "package:$pkg" <<<"$list"
 }
-keyguard_up() {
-	local window
-	window=$(sh dumpsys window)
-	grep -q 'isKeyguardShowing=true' <<<"$window"
-}
+# Only a focused window of this exact package may receive input or be
+# captured. A focused activity can sit behind the lock screen or a dialog.
 in_front() {
 	local window
-	window=$(sh dumpsys window)
-	window=$(grep -E 'mCurrentFocus|mFocusedApp' <<<"$window" || true)
-	grep -q "$pkg" <<<"$window"
+	window=$(sh dumpsys window) || return 1
+	[[ "$window" == *isKeyguardShowing=false* && "$window" != *isKeyguardShowing=true* ]] || return 1
+	awk -v app="$pkg/" '/mCurrentFocus=/ {
+		for (i = 1; i <= NF; i++) if (index($i, app) == 1) found = 1
+	} END { exit !found }' <<<"$window"
+}
+cleanup() {
+	"$adb" uninstall "$pkg" >/dev/null
 }
 "$adb" start-server >/dev/null 2>&1 || true
 "$adb" get-state >/dev/null 2>&1 || { echo "error: adb sees no phone" >&2; exit 1; }
@@ -72,43 +86,68 @@ if installed; then
 fi
 # The crashes and errors a missing engine class or module shows up as.
 crash='FATAL EXCEPTION|Fatal signal|SIGSEGV|SIGABRT|SIGILL|SIGBUS|Process .* has died|ANR in|UnsatisfiedLinkError|java\.lang\.[A-Za-z]*Error'
-keyguard=no
+interrupted=no
 
 run() {
-	local name=$1 apk=$out/$1/game.apk dir=$results/$1 since pid status=ok locked=no
+	local name=$1 apk=$out/$1/game.apk dir=$results/$1 since pid status=ok focused=yes
 	mkdir -p "$dir"
+	: >"$dir/errors.txt"
 	echo "== $name: $apk"
-	trap '"$adb" shell am force-stop "$pkg" >/dev/null 2>&1; "$adb" uninstall "$pkg" >/dev/null 2>&1 || true' RETURN
 	since=$(sh date "'+%m-%d %H:%M:%S.000'")
-	if ! "$adb" install -g "$apk" >"$dir/install.txt" 2>&1; then
+	if ! "$adb" install -R "$apk" >"$dir/install.txt" 2>&1; then
 		echo "  install failed: $(tail -1 "$dir/install.txt")"
 		echo "install failed" >"$dir/status"
 		return
 	fi
-	if keyguard_up; then
-		locked=yes keyguard=yes
-	fi
+	# Arm cleanup only for an installation we own, including on early exit.
+	trap cleanup EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	trap 'exit 129' HUP
 	sh monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >"$dir/launch.txt" 2>&1 || true
 	local half=$((seconds / 2))
 	sleep "$half"
-	if [ "$locked" = no ]; then
+	if in_front; then
 		# A short session: taps down the middle of the screen, into this app
 		# only (it is the one in front).
 		local size w h
-		size=$(sh wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
+		# wm size reports natural orientation even for a landscape game.
+		size=$(sh dumpsys window displays | awk '
+			/Display: mDisplayId=/ { primary = ($2 == "mDisplayId=0") }
+			primary && / cur=/ {
+				for (i = 1; i <= NF; i++) if ($i ~ /^cur=[0-9]+x[0-9]+$/) {
+					split(substr($i, 5), dims, "x")
+					print dims[1], dims[2]
+				}
+			}')
+		[[ $size =~ ^[0-9]+[[:space:]][0-9]+$ ]] || { echo "error: cannot read screen dimensions" >&2; exit 1; }
 		w=${size% *} h=${size#* }
 		for y in 2 3 4; do
 			if in_front; then
-				sh input tap $((w / 2)) $((h * y / 6)) || true
+				sh input tap $((w / 2)) $((h * y / 6)) || focused=no
+			else
+				focused=no
+				break
 			fi
 			sleep 1
 		done
-		"$adb" exec-out screencap -p >"$dir/screen.png" 2>/dev/null </dev/null || true
+		if [ "$focused" = yes ] && in_front; then
+			"$adb" exec-out screencap -p >"$dir/screen.png" 2>/dev/null </dev/null || focused=no
+			[ -s "$dir/screen.png" ] || focused=no
+		else
+			focused=no
+		fi
+	else
+		focused=no
 	fi
 	sleep $((seconds - half))
+	in_front || focused=no
+	if [ "$focused" = no ]; then interrupted=yes; fi
 	pid=$(sh pidof "$pkg" || true)
 	sh dumpsys gfxinfo "$pkg" >"$dir/gfxinfo.txt" 2>&1 || true
-	"$adb" logcat -d -T "$since" >"$dir/logcat-all.txt" 2>/dev/null </dev/null || true
+	if ! "$adb" logcat -d -T "$since" >"$dir/logcat-all.txt" 2>/dev/null </dev/null; then
+		interrupted=yes
+	fi
 	# This app's lines: by its process id, and whatever names the package.
 	if [ -n "$pid" ]; then
 		grep -E "^[0-9-]+ +[0-9:.]+ +$pid +|$pkg" "$dir/logcat-all.txt" >"$dir/logcat.txt" || true
@@ -127,16 +166,19 @@ run() {
 	[ ! -s "$dir/crashes.txt" ] || status="crashed"
 	{
 		echo "status: $status"
-		echo "keyguard: $locked"
+		echo "focused: $focused"
 		echo "running after ${seconds} s: $([ -n "$pid" ] && echo yes || echo no)"
 		echo "frames (gfxinfo): ${frames:-unknown}"
 		echo "godot errors: $(wc -l <"$dir/errors.txt")"
 		echo "crash lines: $(wc -l <"$dir/crashes.txt")"
 	} | tee "$dir/summary.txt" | sed 's/^/  /'
 	echo "$status" >"$dir/status"
+	cleanup
+	trap - EXIT INT TERM HUP
 }
 
 run baseline
+[ "$(cat "$results/baseline/status")" = ok ] || { echo "error: the baseline APK did not run ($(cat "$results/baseline/status"))" >&2; exit 1; }
 run slim
 if installed; then
 	echo "error: $pkg is still installed; remove it with: adb uninstall $pkg" >&2
@@ -145,7 +187,6 @@ fi
 
 verdict=accepted code=0
 reasons=()
-[ "$(cat "$results/baseline/status")" = ok ] || { echo "error: the baseline APK itself did not run ($(cat "$results/baseline/status")): nothing to compare the slim one with" >&2; exit 1; }
 [ "$(cat "$results/slim/status")" = ok ] || reasons+=("the slim APK: $(cat "$results/slim/status")")
 comm -13 "$results/baseline/errors.txt" "$results/slim/errors.txt" >"$results/slim-only-errors.txt"
 if [ -s "$results/slim-only-errors.txt" ]; then
@@ -153,8 +194,8 @@ if [ -s "$results/slim-only-errors.txt" ]; then
 fi
 if [ ${#reasons[@]} -gt 0 ]; then
 	verdict=refused code=3
-elif [ "$keyguard" = yes ]; then
-	verdict="inconclusive: the phone was locked, so neither APK drew a frame or took a tap; both started and stayed alive with the same log. Unlock the phone and run again" code=4
+elif [ "$interrupted" = yes ]; then
+	verdict="inconclusive: could not complete the session. Keep the phone unlocked and the game in front, then run again" code=4
 fi
 {
 	echo "package: $pkg"
