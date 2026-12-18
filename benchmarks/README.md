@@ -203,13 +203,14 @@ What has been checked, and what has not:
 
 - Each APK holds the engine built for it (size within 1 % after Gradle
   strips it), the extension's library and `libc++_shared.so`.
-- `android-check.sh` installed each game's baseline and slim APK (the first
-  run's, built before `disable_3d` applied; the APKs in the table have not
-  been on a phone) on a Pixel 10 (API 37) under `<id>.gdslim`, started each
-  and kept it for 20 seconds: all four started, loaded the engine and the Kotlin plugin,
-  stayed alive and logged no crash and no error. The phone was locked, so
-  no frame was drawn and no tap sent: the script's verdict was
-  "inconclusive". The check with the screen unlocked is still to do.
+- On 2026-12-18, `android-check.sh` accepted both games on an unlocked
+  Pixel 10 (API 37). The baseline and slim APKs were rebuilt from the
+  pinned commits for arm64-v8a, with 3D, camera and raycast disabled in
+  the slim profiles. All four runs stayed in focus for the 20-second
+  check, initialized DevicePowerAndroid and logged no Godot errors or
+  crashes. The screenshots showed saltline at the aiming screen and
+  racer at its title screen on both builds. This checks startup and a
+  short interaction. It does not cover driving a race or compare pixels.
 - Off the phone, each game's pack ran 900 frames headless on a Linux engine
   built with the same profile (`platform=linuxbsd`, the extension built for
   Linux): the extension initialised, and the log was the same, line for
@@ -233,10 +234,19 @@ What has been checked, and what has not:
   anything, so no line of theirs is in either log: what this run shows is
   that both games start, load everything and run 900 frames without them.
 
-`android-check.sh` never installs over another app (the application id must
-end in `.gdslim` and must not be installed), changes no setting, reads the
-log with `logcat -d` and uninstalls its app after each run. Exit status: 0
-accepted, 3 refused, 4 inconclusive (locked), 1 could not run.
+Run `benchmarks/android-check.sh <build folder>` with adb, apkanalyzer
+(from the Android SDK command-line tools) and jq. Keep the phone unlocked
+with the game in front. The script checks both APKs against the report's
+`.gdslim` application id, refuses replacement and uninstalls each successful
+installation after its run. It uses the current display size for the taps,
+including when the game rotates to landscape. It saves the screenshot and
+filtered logs under `android-check/{baseline,slim}/`. Inspect the screenshots
+manually. The check does not compare pixels.
+
+Exit codes are 0 for accepted, 3 for refused, 4 for an incomplete session
+(such as a locked phone, lost focus or failed capture) and 1 if the check
+could not run. Run `bash benchmarks/android-check-test.sh` for the simulated
+device tests without a phone or SDK.
 
 ## AAB and a second ABI
 
