@@ -1,8 +1,10 @@
 // Package analyze finds the engine classes a Godot project uses.
 //
 // The scan follows spike/scripts/gen_build_profile.py. It reads text, so it
-// over-detects: a class name in a script comment still counts. Keeping an
-// unused class costs bytes; dropping a used one breaks the game.
+// over-detects: a class name in a script's string still counts, whatever
+// the string is for. Keeping an unused class costs bytes; dropping a used
+// one breaks the game. A script's comments are the exception (see
+// blankComments): nothing at run time reads them.
 package analyze
 
 import (
@@ -90,9 +92,90 @@ func typeDeclarations(s string) []span {
 // ScriptIdentifiers returns each identifier in GDScript source that could name
 // an engine class: ASCII letters, digits and underscores, starting with an
 // uppercase letter. GDScript identifiers may contain other letters; one that
-// does is a different name, so it is skipped whole.
+// does is a different name, so it is skipped whole. Words in strings count;
+// words in comments don't (see blankComments).
 func ScriptIdentifiers(text []byte) []string {
-	return names(scriptIdentifiers(decodeLossy(text)))
+	return names(scriptIdentifiers(blankComments(decodeLossy(text))))
+}
+
+// blankComments returns GDScript source with each comment, from its '#' up to
+// the end of its line, turned into spaces: every other byte, each line end
+// included, stays where it was, so offsets and lines in the result are the
+// source's.
+//
+// A comment is what GDScript's tokenizer skips as one (Godot 4.8,
+// GDScriptTokenizerText::_skip_whitespace): a '#' outside a string, up to the
+// next line feed. Documentation comments (##) and #region lines are
+// comments too. Nothing in an exported game reads them, so a class or member
+// named only there is not used.
+//
+// Strings are read as the tokenizer reads them (GDScriptTokenizerText::
+// string), so a '#' inside one starts no comment:
+//   - a string starts at " or ' wherever one stands outside a string and a
+//     comment (after r, &, ^, $ or % too) and ends at the next same quote;
+//   - three of the quote start a string that ends at the next three;
+//   - a backslash takes the character after it along, so \" ends nothing.
+//     A raw string (r"...") reads \" and \\ the same way and no other
+//     escape, which ends it at the same place;
+//   - a line end ends no string, of either kind.
+//
+// A string that never ends runs to the end of the source: GDScript refuses
+// such a script, and nothing after the quote is blanked.
+func blankComments(s string) string {
+	var out []byte // a copy of s, made at the first comment
+	for i := 0; i < len(s); {
+		switch s[i] {
+		case '#':
+			end := len(s)
+			if n := strings.IndexByte(s[i:], '\n'); n >= 0 {
+				end = i + n
+			}
+			if out == nil {
+				out = []byte(s)
+			}
+			for ; i < end; i++ {
+				out[i] = ' '
+			}
+		case '"', '\'':
+			i = stringEnd(s, i)
+		default:
+			i++
+		}
+	}
+	if out == nil {
+		return s
+	}
+	return string(out)
+}
+
+// stringEnd returns the offset after the GDScript string that starts with
+// the quote at s[at], or len(s) if it never ends.
+func stringEnd(s string, at int) int {
+	quote := s[at]
+	i := at + 1
+	multiline := i+1 < len(s) && s[i] == quote && s[i+1] == quote
+	if multiline {
+		i += 2
+	}
+	for i < len(s) {
+		switch s[i] {
+		case '\\':
+			// The escaped character is never the end. Past one that is no
+			// quote or backslash, a raw string goes on the same.
+			i += 2
+		case quote:
+			i++
+			if !multiline {
+				return i
+			}
+			if i+1 < len(s) && s[i] == quote && s[i+1] == quote {
+				return i + 2
+			}
+		default:
+			i++
+		}
+	}
+	return len(s)
 }
 
 func scriptIdentifiers(s string) []span {
@@ -236,6 +319,7 @@ func (s Source) rank(dataDir string) int {
 // their .import files name them. The rest of .godot is the editor's and the
 // export's caches, which also hold files the export leaves out. Built-in
 // scripts (script/source in a text scene or resource) are read as scripts.
+// A script's comments are not read (see blankComments); its strings are.
 //
 // An old class name (classes.Compat) also keeps the class it stands for
 // where the runtime would instantiate it: a declared type, a binary
@@ -312,7 +396,8 @@ func ClassSources(project fs.FS, classes Classes, excluded Excludes) (map[string
 			add(p, text, typeDeclarations(text), false, newLines(text).of)
 			for _, b := range builtinScripts(text) {
 				lines := newLines(text)
-				add(p, b.source, scriptIdentifiers(b.source), true, func(i int) int { return lines.of(b.at[i]) })
+				source := blankComments(b.source)
+				add(p, source, scriptIdentifiers(source), true, func(i int) int { return lines.of(b.at[i]) })
 			}
 		case ".import":
 			values := ConfigValues(data)
@@ -328,7 +413,7 @@ func ClassSources(project fs.FS, classes Classes, excluded Excludes) (map[string
 			add(p, text, typeDeclarations(text), false, newLines(text).of)
 		case ".gd":
 			add1("GDScript", Source{Path: p})
-			text := decodeLossy(data)
+			text := blankComments(decodeLossy(data))
 			add(p, text, scriptIdentifiers(text), true, newLines(text).of)
 		}
 		return nil

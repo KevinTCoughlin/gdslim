@@ -46,7 +46,10 @@ rules for each supported Godot version: the classes a project names, each
 file's own resource type, every class that keeps a hardcoded one, and the
 `ADD_CLASS_DEPENDENCY` table read from that version's source. Detection
 over-detects on purpose: keeping an unused class costs bytes, and dropping a
-used one breaks the game.
+used one breaks the game. A class named in a script's string counts,
+whatever the string is for. One named only in a script's comment does not:
+comments are told from strings as GDScript's tokenizer tells them, and
+nothing in an exported game reads them.
 
 Engine modules (`module_<name>_enabled`) get the same treatment. A table
 generated from that version's source lists the classes each module declares

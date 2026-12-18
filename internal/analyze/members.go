@@ -213,12 +213,12 @@ type Reach struct {
 // ScriptWords returns every identifier in the project's scripts: the .gd
 // files and the built-in scripts of text scenes and resources the export
 // ships (see walkProject). They are the engine members the scripts may call
-// or read, by name; words in comments and strings count too, which only
-// keeps more.
+// or read, by name; words in strings count too, which only keeps more.
+// Words in comments don't (see blankComments).
 func ScriptWords(project fs.FS, excluded Excludes) (map[string]bool, error) {
 	words := map[string]bool{}
 	add := func(text string) {
-		for _, w := range scriptWords(text) {
+		for _, w := range scriptWords(blankComments(text)) {
 			words[w] = true
 		}
 	}
