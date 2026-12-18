@@ -72,6 +72,34 @@ and `raycast`, which have rules: `camera` is kept for `CameraServer`,
 the Embree library) is turned off with `disable_3d`, although SCons would
 still build it.
 
+The editor's rules and the module rules each decide one option at a time,
+and Godot's SConstruct only checks some combinations: it turns `vulkan` off
+without RenderingDevice and 3D physics off without 3D, but not the reverse.
+So a fourth table, `option_needs.json`, by hand, lists what a version does
+not compile without, each entry with the line of the source that fails:
+
+- **An Android template with RenderingDevice needs `vulkan`**, its only
+  driver there (`platform/android/display_server_android.cpp`). The
+  editor's rules turn `vulkan` off for a project that names another driver
+  in every `rendering/rendering_device/driver` setting and turns
+  `fallback_to_vulkan` off, while its rendering method keeps
+  RenderingDevice.
+- **The csg module needs 3D physics** (`modules/csg/csg_shape.cpp`), on
+  every platform. A project that loads glTF at run time keeps the `gltf`
+  module, which uses `csg`; if it names no physics class, the editor's
+  rules set `disable_physics_3d`.
+
+After the options and the modules are decided, analyze looks for a need
+the build breaks, keeps the needed option, and decides both again with it
+kept (so the 3D physics module comes back with 3D physics), until none is
+left. The report lists what was kept this way under `needed`, the tip of
+such an option says what needs it, and a note goes to standard error. A
+need only ever keeps more. `genmodules -src` checks every entry's source
+line is still in the tree, so one fixed upstream is noticed with the next
+version's data. The table holds what has been seen to fail, not everything
+that could: no check short of compiling finds a combination nobody has
+built.
+
 A class used only by name at run time (`ClassDB.instantiate("Name")`) can't be
 seen by a scan. The project can list such classes, and the report states what
 verification exercised and what it didn't.

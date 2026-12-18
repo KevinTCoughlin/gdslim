@@ -671,9 +671,46 @@ func TestDescribeKeeper(t *testing.T) {
 			"project.godot sets xr/openxr/enabled to true"},
 		{analyze.Keeper{Import: "fonts/title.ttf.import"}, "fonts/title.ttf.import asks for it"},
 		{analyze.Keeper{Option: "module_text_server_adv_enabled"}, "it goes with module_text_server_adv_enabled, which the build keeps"},
+		{analyze.Keeper{Option: "rendering_device", Needs: "the Android display server does not compile without it"},
+			"the build keeps rendering_device: the Android display server does not compile without it"},
 	} {
 		if got := describeKeeper(tc.keeper); got != tc.want {
 			t.Errorf("describeKeeper(%+v) = %q, want %q", tc.keeper, got, tc.want)
 		}
+	}
+}
+
+// A profile that keeps an option only because the engine does not compile
+// without it says so: on stderr, and in the report under "needed".
+func TestAnalysisNamesNeededOptions(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("project.godot", "config_version=5\n\n[application]\n\nconfig/features=PackedStringArray(\"4.8\")\n\n[rendering]\n\nrenderer/rendering_method=\"gl_compatibility\"\n")
+	write("main.tscn", "[gd_scene format=3]\n\n[node name=\"Main\" type=\"Node3D\"]\n")
+	write("main.gd", "extends Node3D\n\nfunc _ready() -> void:\n\tGLTFDocument.new()\n")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"analyze", "-o", filepath.Join(dir, "out.gdbuild"), dir}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if want := "Note: the profile does not set disable_physics_3d, because the build keeps module_csg_enabled: "; !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
+	}
+	var report struct {
+		BuildOptions map[string]bool `json:"build_options"`
+		Needed       map[string]struct{ With, Why string }
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if need := report.Needed["disable_physics_3d"]; need.With != "module_csg_enabled" || need.Why == "" {
+		t.Errorf("needed = %+v", report.Needed)
+	}
+	if report.BuildOptions["disable_physics_3d"] {
+		t.Errorf("the profile sets disable_physics_3d: %v", report.BuildOptions)
 	}
 }

@@ -1,0 +1,18 @@
+{
+	"about": "By hand, in analyze.OptionNeeds' format: what the engine does not compile without. A build that has the feature of 'with' (a build option, or module_<name>_enabled for a module gdslim decides) needs the feature of 'option' too, on the platforms listed (all, when none are). Godot's SConstruct checks neither, so a profile that breaks one fails in the compiler. 'source' is the line that fails: genmodules -src checks it is still in the source tree.",
+	"needs": [
+		{
+			"platforms": ["android"],
+			"with": "rendering_device",
+			"option": "vulkan",
+			"why": "Vulkan is RenderingDevice's only driver in an Android template, and the Android display server does not compile with RenderingDevice and without it",
+			"source": {"file": "platform/android/display_server_android.cpp", "text": "\tfree_vulkan_global_context();\n#endif"}
+		},
+		{
+			"with": "module_csg_enabled",
+			"option": "disable_physics_3d",
+			"why": "the csg module's shapes are 3D physics bodies, and the module does not compile without 3D physics",
+			"source": {"file": "modules/csg/csg_shape.cpp", "text": "if (mode == MODE_PATH && !is_using_collision()) {"}
+		}
+	]
+}

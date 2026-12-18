@@ -152,6 +152,10 @@ type analyzeReport struct {
 	// "Node3D.get_world_3d".
 	Reached      map[string]string `json:"reached"`
 	BuildOptions map[string]bool   `json:"build_options"`
+	// Needed are the build options the profile keeps only because the
+	// engine does not compile without them, each with what needs it and
+	// why. The editor's own rules would turn them off.
+	Needed map[string]neededReport `json:"needed,omitempty"`
 	// Tips say, for each build option the build keeps, what in the project
 	// keeps it, and what a reference build saves without it; then the same
 	// for each class group it keeps part of.
@@ -166,6 +170,33 @@ type analyzeReport struct {
 	// Extensions are the GDExtensions whose libraries were read for the
 	// engine classes they name, which the profile keeps (Android).
 	Extensions []analyze.ExtensionUse `json:"extensions,omitempty"`
+}
+
+// neededReport is why the profile keeps a build option the engine does not
+// compile without.
+type neededReport struct {
+	With string `json:"with"`
+	Why  string `json:"why"`
+}
+
+func newNeededReport(needed map[string]analyze.OptionNeed) map[string]neededReport {
+	if len(needed) == 0 {
+		return nil
+	}
+	out := map[string]neededReport{}
+	for option, need := range needed {
+		out[option] = neededReport{With: need.With, Why: need.Why}
+	}
+	return out
+}
+
+// keepsOption says that a profile keeps a build option's feature: a
+// disable_ option is one it does not set.
+func keepsOption(option string) string {
+	if strings.HasPrefix(option, "disable_") {
+		return "does not set " + option
+	}
+	return "keeps " + option
 }
 
 // modulesReport says which engine modules the profile keeps, and why, and
@@ -322,6 +353,7 @@ func profileProject(dir, version string, preset export.WebPreset, excluded analy
 		DisabledClasses: result.DisabledClasses,
 		Reached:         result.Reached,
 		BuildOptions:    result.BuildOptions,
+		Needed:          newNeededReport(result.Needed),
 		Tips:            result.Tips,
 		Savings:         newSavingsReport(result.Savings),
 		Modules:         newModulesReport(result.Modules),
@@ -337,6 +369,10 @@ func writeAnalysis(report *analyzeReport, profile []byte, out string, stderr io.
 		return err
 	}
 	report.Profile = out
+	for _, option := range slices.Sorted(maps.Keys(report.Needed)) {
+		need := report.Needed[option]
+		_, _ = fmt.Fprintf(stderr, "Note: the profile %s, because the build keeps %s: %s\n", keepsOption(option), need.With, need.Why)
+	}
 	_, _ = fmt.Fprintf(stderr, "Godot %s: %d engine classes used, %d reached through members, %d disabled, %d modules disabled, %d build options set; wrote %s\n",
 		report.GodotVersion, len(report.UsedClasses), len(report.Reached), len(report.DisabledClasses), len(report.Modules.Disabled), len(report.BuildOptions), out)
 	return nil
@@ -527,6 +563,8 @@ func describeKeeper(k analyze.Keeper) string {
 		return fmt.Sprintf("project.godot sets %s to %s", k.Setting, value)
 	case k.Import != "":
 		return k.Import + " asks for it"
+	case k.Needs != "":
+		return fmt.Sprintf("the build keeps %s: %s", k.Option, k.Needs)
 	case k.Option != "":
 		return "it goes with " + k.Option + ", which the build keeps"
 	}

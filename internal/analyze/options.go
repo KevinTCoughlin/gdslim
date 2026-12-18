@@ -69,7 +69,11 @@ const (
 // rendering/rendering_device/driver reads driver.macos if the project sets
 // it. This reads each name as written, so the answer is the same everywhere.
 func (b BuildOptions) Disabled(kept map[string]bool, settings map[string]string, buildDeps map[string]string) map[string]bool {
-	off := b.off(kept, settings, buildDeps)
+	return b.values(b.off(kept, settings, buildDeps, nil))
+}
+
+// values returns what a profile sets for off (see Disabled).
+func (b BuildOptions) values(off map[string]bool) map[string]bool {
 	values := map[string]bool{}
 	for _, o := range b.Options {
 		if off[o.ID] != o.DisabledByDefault {
@@ -80,13 +84,18 @@ func (b BuildOptions) Disabled(kept map[string]bool, settings map[string]string,
 }
 
 // off says, for each option, whether the build goes without its feature, by
-// Disabled's rules.
-func (b BuildOptions) off(kept map[string]bool, settings map[string]string, buildDeps map[string]string) map[string]bool {
+// Disabled's rules. An option in needed stays whatever they say: the
+// engine does not compile without it (OptionNeed).
+func (b BuildOptions) off(kept map[string]bool, settings map[string]string, buildDeps map[string]string, needed map[string]OptionNeed) map[string]bool {
 	off := map[string]bool{}
 	for _, o := range b.Options {
 		off[o.ID] = o.DisabledByDefault
 	}
 	for _, o := range b.Options {
+		if _, ok := needed[o.ID]; ok {
+			off[o.ID] = false
+			continue
+		}
 		if len(o.Requires) > 0 && !slices.ContainsFunc(o.Requires, func(r string) bool { return !off[r] }) {
 			off[o.ID] = true
 			continue
