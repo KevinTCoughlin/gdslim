@@ -732,3 +732,55 @@ func TestBuildGivesUpOnAToolThatHangs(t *testing.T) {
 		}
 	}
 }
+
+// TestBuildCopyLeavesOutUnread: the copy the editor exports holds no
+// compiler output of a cargo target folder, build says so, and -copy-all
+// copies it.
+func TestBuildCopyLeavesOutUnread(t *testing.T) {
+	dir := writeProject(t, smallProject)
+	for name, text := range map[string]string{
+		"target/.rustc_info.json":        "{}",
+		"target/debug/deps/libdep.rlib":  "compiler output",
+		"target/debug/libgame.so":        "the library",
+		"game.gdextension":               "[configuration]\nentry_symbol = \"init\"\n[libraries]\nlinux.debug.x86_64 = \"res://target/debug/libgame.so\"\n",
+		"notes/.gdignore":                "",
+		"notes/plan.txt":                 "never read",
+		"target/debug/build/out/gen.png": "listed",
+	} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	profile := filepath.Join(t.TempDir(), "p.gdbuild")
+	if err := os.WriteFile(profile, []byte(`{"type":"build_profile"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tools := fakeTools(t, "4.8.stable.official.6b1d9928d")
+	for _, tt := range []struct {
+		flags []string
+		left  bool
+	}{{nil, true}, {[]string{"-copy-all"}, false}} {
+		out := filepath.Join(t.TempDir(), "out")
+		var stderr bytes.Buffer
+		args := append(append(append([]string{"build"}, tools...), tt.flags...), "-profile", profile, "-o", out, dir)
+		if code := run(args, &bytes.Buffer{}, &stderr); code != 0 {
+			t.Fatalf("%v: exit %d: %s", tt.flags, code, stderr.String())
+		}
+		for name, always := range map[string]bool{
+			"target/debug/deps/libdep.rlib": false, "notes/plan.txt": false,
+			"target/debug/libgame.so": true, "notes/.gdignore": true, "target/debug/build/out/gen.png": true,
+		} {
+			_, err := os.Stat(filepath.Join(out, "project", filepath.FromSlash(name)))
+			if want := always || !tt.left; (err == nil) != want {
+				t.Errorf("%v: %s in the copy: %v, want %v", tt.flags, name, err == nil, want)
+			}
+		}
+		if said := strings.Contains(stderr.String(), "Copy: left out 2 files"); said != tt.left {
+			t.Errorf("%v: stderr %q", tt.flags, stderr.String())
+		}
+	}
+}

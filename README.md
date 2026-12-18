@@ -179,6 +179,31 @@ is kept without one.
 ./gdslim verify -scenario my-game.txt out
 ```
 
+**What the copy holds.** The project is copied so the editor never writes
+to it. The copy leaves out what neither the editor nor an export reads, and
+says how much on stderr:
+
+- folders the editor never enters: one with a `.gdignore` file or another
+  `project.godot`, and hidden folders (`.venv`, `.cargo`). The file system
+  scan skips them, and so do a preset's include and exclude filters;
+- compiler output in a build tool's cache, such as a cargo `target` folder
+  of several GB: a folder with a `CACHEDIR.TAG` file or cargo's
+  `.rustc_info.json`, whatever its name. Only object files, libraries, Rust
+  metadata, dependency lists, debug information and files with no extension
+  are left out there; the editor lists none of them. An image or a JSON
+  file in such a folder is copied, since an export of all resources packs
+  it.
+
+A file in one of those folders is still copied if a `.gdextension` file
+lists it (the library the editor loads and the one the export ships), if a
+preset's `include_filter` matches it, or if its `res://` path, or a folder's
+above it, is written in `project.godot`, `export_presets.cfg`, another
+`.cfg` file or a script. `.godot` and the root's `android` folder are always
+copied whole (but a Gradle preset's `android/build`, which gdslim replaces
+with the official build template, is not). `-copy-all` copies everything,
+for a project whose export plugin reads such a file by a path it puts
+together at run time.
+
 `gdslim build` analyzes the project as `gdslim analyze` does (on a copy,
 imported first) and writes the profile and the analysis next to the build
 (`out/gdslim.gdbuild`, `out/analyze.json`); pass `-profile` to build from a

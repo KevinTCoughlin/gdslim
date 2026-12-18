@@ -68,7 +68,7 @@ func TestCopyProjectLeavesOutGit(t *testing.T) {
 		}
 	}
 	dst := filepath.Join(t.TempDir(), "copy")
-	if err := CopyProject(src, dst); err != nil {
+	if _, err := CopyProject(src, dst, CopyOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]bool{
@@ -192,7 +192,7 @@ func TestCopyProjectIntoItself(t *testing.T) {
 	}
 	out := filepath.Join(src, "gdslim-web")
 	dst := filepath.Join(out, "project")
-	if err := CopyProject(src, dst, out); err != nil {
+	if _, err := CopyProject(src, dst, CopyOptions{Skip: []string{out}}); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]bool{"project.godot": true, "main.tscn": true, "gdslim-web": false} {
@@ -202,7 +202,7 @@ func TestCopyProjectIntoItself(t *testing.T) {
 	}
 	// Without skip, dst itself is still left out.
 	dst2 := filepath.Join(src, "copy2")
-	if err := CopyProject(src, dst2); err != nil {
+	if _, err := CopyProject(src, dst2, CopyOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dst2, "copy2")); err == nil {
@@ -242,7 +242,7 @@ func TestCopyProjectSymlinks(t *testing.T) {
 		}
 	}
 	dst := filepath.Join(t.TempDir(), "copy")
-	if err := CopyProject(src, dst); err != nil {
+	if _, err := CopyProject(src, dst, CopyOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(filepath.Join(dst, "addons", "x", "plugin.cfg")); err != nil || string(data) != "[plugin]\n" {
@@ -254,5 +254,84 @@ func TestCopyProjectSymlinks(t *testing.T) {
 		if err != nil || real != want {
 			t.Errorf("%s in the copy leads to %s (%v), want %s", name, real, err, want)
 		}
+	}
+}
+
+// TestCopyProjectLeavesOutUnread: the copy has no compiler output of a
+// cargo target folder and nothing of a folder the editor never enters,
+// except what the project names; with All it has every file.
+func TestCopyProjectLeavesOutUnread(t *testing.T) {
+	src := t.TempDir()
+	files := map[string]bool{ // copied by default?
+		"project.godot":                      true,
+		"game.gdextension":                   true,
+		"scenes/main.tscn":                   true,
+		".godot/imported/a.ctex":             true,
+		"target/.rustc_info.json":            true,
+		"target/debug/libgame.so":            true,
+		"target/debug/deps/libgame-1a2b.so":  false,
+		"target/debug/deps/libserde.rlib":    false,
+		"target/debug/build/x/out/atlas.png": true,
+		"target/debug/incremental/a/b.o":     false,
+		"tools/.gdignore":                    true,
+		"tools/notes.txt":                    false,
+		"tools/deep/notes.txt":               false,
+		".venv/bin/python":                   false,
+		"android/build/build.gradle":         true,
+		"assets/target/model.o":              true,
+	}
+	for name := range files {
+		p := filepath.Join(src, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		text := name
+		if name == "game.gdextension" {
+			text = "[libraries]\nlinux.debug.x86_64 = \"res://target/debug/libgame.so\"\n"
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dst := filepath.Join(t.TempDir(), "copy")
+	unread, err := CopyProject(src, dst, CopyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := 0
+	for name, want := range files {
+		_, err := os.Stat(filepath.Join(dst, filepath.FromSlash(name)))
+		if (err == nil) != want {
+			t.Errorf("%s copied: %v, want %v", name, err == nil, want)
+		}
+		if !want {
+			left++
+		}
+	}
+	if len(unread.Files) != left {
+		t.Errorf("reported %d files left out, want %d: %v", len(unread.Files), left, unread.Files)
+	}
+	// No empty folders where everything was left out.
+	for _, dir := range []string{"target/debug/deps", "target/debug/incremental", "tools/deep", ".venv"} {
+		if _, err := os.Stat(filepath.Join(dst, filepath.FromSlash(dir))); err == nil {
+			t.Errorf("the copy has the folder %s, with nothing to hold", dir)
+		}
+	}
+	all := filepath.Join(t.TempDir(), "all")
+	if unread, err = CopyProject(src, all, CopyOptions{All: true}); err != nil || len(unread.Files) != 0 {
+		t.Fatalf("All: %v, left out %v", err, unread.Files)
+	}
+	for name := range files {
+		if _, err := os.Stat(filepath.Join(all, filepath.FromSlash(name))); err != nil {
+			t.Errorf("All: %v", err)
+		}
+	}
+	// A folder the caller replaces is left out whole.
+	skipped := filepath.Join(t.TempDir(), "skipped")
+	if _, err = CopyProject(src, skipped, CopyOptions{Skip: []string{filepath.Join(src, "android", "build")}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(skipped, "android", "build")); err == nil {
+		t.Error("the copy has android/build, which Skip names")
 	}
 }

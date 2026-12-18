@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -75,26 +76,44 @@ func AddPresets(cfg []byte, presets ...Preset) []byte {
 	return out
 }
 
-// CopyProject copies a project to dst, leaving out .git, so that adding
-// presets and importing never touch the original. It also leaves out dst
-// and each folder in skip, such as an output folder inside the project.
+// CopyOptions say what CopyProject leaves out.
+type CopyOptions struct {
+	// Skip are folders left out whole, such as an output folder inside the
+	// project, or one the caller replaces in the copy.
+	Skip []string
+	// All copies the files neither the editor nor an export reads as well
+	// (analyze.ProjectUnread).
+	All bool
+}
+
+// CopyProject copies a project to dst, so that adding presets and importing
+// never touch the original. It leaves out .git, dst, each folder in
+// opt.Skip and, unless opt.All is set, the files the editor never reads
+// (analyze.ProjectUnread: what is in folders the editor does not enter, and
+// compiler output in a build tool's cache), which it returns.
 // A symbolic link to a path outside the project still points there from the
 // copy; one inside the project points inside the copy.
-func CopyProject(src, dst string, skip ...string) error {
+func CopyProject(src, dst string, opt CopyOptions) (*analyze.Unread, error) {
 	src, err := filepath.Abs(src)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if dst, err = filepath.Abs(dst); err != nil {
-		return err
+		return nil, err
 	}
 	leave := map[string]bool{dst: true}
-	for _, s := range skip {
+	for _, s := range opt.Skip {
 		abs, err := filepath.Abs(s)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		leave[abs] = true
+	}
+	unread := &analyze.Unread{}
+	if !opt.All {
+		if unread, err = analyze.ProjectUnread(os.DirFS(src)); err != nil {
+			return nil, err
+		}
 	}
 	inside := func(p string) (string, bool) {
 		rel, err := filepath.Rel(src, p)
@@ -103,7 +122,7 @@ func CopyProject(src, dst string, skip ...string) error {
 		}
 		return rel, true
 	}
-	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+	return unread, filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -112,13 +131,25 @@ func CopyProject(src, dst string, skip ...string) error {
 			return err
 		}
 		target := filepath.Join(dst, rel)
+		slash := filepath.ToSlash(rel)
 		switch {
 		case d.IsDir() && leave[p]:
 			return filepath.SkipDir
 		case d.IsDir() && d.Name() == ".git" && rel != ".":
 			return filepath.SkipDir
+		case d.IsDir() && unread.Sparse(slash):
+			return nil // made for the first file kept in it, if any
 		case d.IsDir():
 			return os.MkdirAll(target, 0o755)
+		case unread.LeftOut(slash):
+			return nil
+		}
+		if unread.Sparse(path.Dir(slash)) {
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+		}
+		switch {
 		case d.Type()&fs.ModeSymlink != 0:
 			link, err := os.Readlink(p)
 			if err != nil {

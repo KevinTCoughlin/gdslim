@@ -554,9 +554,11 @@ func importCopy(dir, work, editorPath, version, state string, stderr io.Writer) 
 			strings.TrimSpace(editorVersion), version, version)
 	}
 	project := filepath.Join(work, "project")
-	if err := export.CopyProject(dir, project); err != nil {
+	unread, err := export.CopyProject(dir, project, export.CopyOptions{})
+	if err != nil {
 		return fmt.Errorf("copying the project: %w", err)
 	}
+	noteLeftOut(stderr, unread)
 	_, _ = fmt.Fprintf(stderr, "%s %s: importing a copy with %s...\n", dir, state, editorPath)
 	start := time.Now()
 	if err := editor.Import(ctx, project); err != nil {
@@ -574,4 +576,20 @@ func importCopy(dir, work, editorPath, version, state string, stderr io.Writer) 
 func lastLines(text string, n int) string {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	return strings.Join(lines[max(0, len(lines)-n):], "\n")
+}
+
+// noteLeftOut says which files the project's copy leaves out.
+func noteLeftOut(stderr io.Writer, unread *analyze.Unread) {
+	if unread == nil || len(unread.Files) == 0 {
+		return
+	}
+	var folders []string
+	for _, f := range unread.Folders[:min(4, len(unread.Folders))] {
+		folders = append(folders, fmt.Sprintf("%s (%.1f MB)", f.Path, float64(f.Bytes)/1e6))
+	}
+	if n := len(unread.Folders) - len(folders); n > 0 {
+		folders = append(folders, fmt.Sprintf("%d more", n))
+	}
+	_, _ = fmt.Fprintf(stderr, "Copy: left out %s (%.1f MB) the editor does not read, in %s\n",
+		plural(len(unread.Files), "file"), float64(unread.Bytes)/1e6, strings.Join(folders, ", "))
 }
