@@ -53,6 +53,9 @@ type Result struct {
 	Reached map[string]string
 	// Tips say what in the project keeps each build option the build keeps.
 	Tips []Tip
+	// Extensions are the GDExtensions whose libraries were read for the
+	// engine classes they name (Options.Target), which are kept.
+	Extensions []ExtensionUse
 }
 
 // Options change how Analyze keeps classes.
@@ -60,6 +63,9 @@ type Options struct {
 	// AllMembers keeps the classes every member of every kept class uses,
 	// not only the members the project's scripts name.
 	AllMembers bool
+	// Target says which native libraries the project loads; see
+	// ProjectExtensions. The zero value reads none.
+	Target Target
 }
 
 // Analyze scans a project and computes its build profile with the given Godot
@@ -122,6 +128,18 @@ func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options)
 			}
 		}
 	}
+	extensions, err := ProjectExtensions(project, excluded, opts.Target, isClass, slices.Sorted(maps.Keys(db)))
+	if err != nil {
+		return Result{}, err
+	}
+	for _, e := range extensions {
+		for _, name := range e.Classes {
+			used[name] = struct{}{}
+			if _, ok := sources[name]; !ok {
+				sources[name] = Source{Path: e.Libraries[0]}
+			}
+		}
+	}
 	buildDeps, err := BuildDependencies(project, excluded)
 	if err != nil {
 		return Result{}, err
@@ -178,6 +196,7 @@ func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options)
 		Modules:         modules,
 		Reached:         reached(reasons, KeepReasons(used, db, deps, Reach{})),
 		Tips:            tips,
+		Extensions:      extensions,
 	}, nil
 }
 
