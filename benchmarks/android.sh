@@ -67,19 +67,13 @@ grep -v -e '^#' -e '^[[:space:]]*$' "$here/android.tsv" | while IFS=$'\t' read -
 			--config "target.aarch64-linux-android.linker=\"$clang/aarch64-linux-android24-clang\""
 		"$clang/llvm-strip" --strip-debug "target/aarch64-linux-android/release/$lib"
 	) >&2
-	# gdslim copies the project it builds: only the two libraries of the
-	# cargo target folder, not the gigabytes of intermediate files.
-	project="$dest/android/$name-project"
-	rm -rf "$project"
-	mkdir -p "$project"
-	(cd "$src" && tar --exclude=.git --exclude=./target -cf - .) | tar -xf - -C "$project"
-	mkdir -p "$project/target/debug" "$project/target/aarch64-linux-android/release"
-	cp "$src/target/debug/$lib" "$project/target/debug/"
-	cp "$src/target/aarch64-linux-android/release/$lib" "$project/target/aarch64-linux-android/release/"
+	# gdslim's copy of the project leaves out cargo's intermediate files
+	# (target/*/deps and the like): it keeps the two libraries the
+	# .gdextension file names.
 	out="$dest/android/$name"
 	# shellcheck disable=SC2086 # BUILD_FLAGS is a list of flags
 	"$gdslim" build -platform android -editor "$godot" -export-preset "$preset" -android-package "$id" \
-		${BUILD_FLAGS:-} -o "$out" "$project" >/dev/null 2>"$out.build.log" || {
+		${BUILD_FLAGS:-} -o "$out" "$src" >/dev/null 2>"$out.build.log" || {
 		echo "$name: build failed, see $out.build.log" >&2
 		continue
 	}

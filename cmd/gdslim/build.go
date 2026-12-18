@@ -221,6 +221,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	var opts analyze.Options
 	flags.BoolVar(&opts.AllMembers, "all-members", false, allMembersUsage+"\n(when build analyzes the project)")
 	fromCache := flags.String("from-cache", "", "take both templates from the cache only, never build them: the toolchain's\nidentity that keys them, as gdslim template -identify printed it, is read\nfrom this file, and the toolchain itself is not needed. A template the cache\ndoesn't have makes build write "+template.RequestName+" and exit 4\n(gdslim serve's sandboxed jobs)")
+	copyAll := flags.Bool("copy-all", false, "copy every file of the project. By default the copy leaves out what the editor\nnever reads: folders with a .gdignore file, hidden folders and nested projects, and\ncompiler output in a build tool's cache (a cargo target folder), except the files a\n.gdextension file, a setting or a script names by path. For a project whose\nexport reads such a file by a path it puts together at run time")
 	timeout := flags.Duration("timeout", time.Hour, "the longest the whole build may take, waiting for\nanother build in the same source tree included")
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -282,7 +283,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	tc.Progress = stderr
 	b := builder{tc: tc, godot: *godot, cache: *cache, official: *official, debug: *debug, analyzeOpts: opts, stderr: stderr,
-		platform: *platform, androidPackage: *androidPackage}
+		platform: *platform, androidPackage: *androidPackage, copyAll: *copyAll}
 	if *fromCache != "" {
 		data, err := os.ReadFile(*fromCache)
 		if err == nil {
@@ -332,6 +333,8 @@ type builder struct {
 	platform string
 	// androidPackage is -android-package.
 	androidPackage string
+	// copyAll is -copy-all: the copy also holds what the editor never reads.
+	copyAll bool
 }
 
 func (b builder) android() bool { return b.platform == platformAndroid }
@@ -480,10 +483,17 @@ func (b builder) run(ctx context.Context, project, override, profilePath, preset
 			return buildReport{}, err
 		}
 	}
-	// Not the output folder itself, when it is inside the project.
-	if err := export.CopyProject(project, work, out); err != nil {
+	// Not the output folder itself, when it is inside the project, nor a
+	// Gradle project that InstallGradleTemplate replaces.
+	skip := []string{out}
+	if b.android() && webPreset.Gradle() {
+		skip = append(skip, filepath.Join(project, "android", "build"))
+	}
+	unread, err := export.CopyProject(project, work, export.CopyOptions{Skip: skip, All: b.copyAll})
+	if err != nil {
 		return buildReport{}, fmt.Errorf("copying the project: %w", err)
 	}
+	noteLeftOut(b.stderr, unread)
 	_, _ = fmt.Fprintln(b.stderr, "Export: importing a copy...")
 	if err := editor.Import(ctx, work); err != nil {
 		return buildReport{}, err
