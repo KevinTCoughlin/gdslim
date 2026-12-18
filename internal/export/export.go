@@ -40,6 +40,12 @@ type Preset struct {
 	// Debug makes Template the debug template (custom_template/debug), for
 	// Editor.Export with debug; else it is the release one.
 	Debug bool
+	// Platform is the preset's platform as export_presets.cfg names it;
+	// empty means "Web".
+	Platform string
+	// Set are options written over Base's and the template, each value as
+	// export_presets.cfg holds it (a string in quotes).
+	Set map[string]string
 }
 
 // quote writes s as a Godot config string.
@@ -61,7 +67,7 @@ func AddPresets(cfg []byte, presets ...Preset) []byte {
 			next++
 		}
 		stray := sectionValues(values, "preset."+strconv.Itoa(next)+".options")
-		out = append(out, presetConfig(next, p.Base, p.Name, p.Template, p.Debug, p.ExcludeFilter, stray)...)
+		out = append(out, presetConfig(next, p.Base, p.Platform, p.Name, p.Template, p.Debug, p.ExcludeFilter, p.Set, stray)...)
 		// Taken: the next preset goes after it.
 		values["preset."+strconv.Itoa(next)+"/name"] = quote(p.Name)
 		next++
@@ -160,11 +166,15 @@ func copyFile(src, dst string) error {
 type Editor struct {
 	Path string
 	Log  io.Writer
+	// Env is the environment the editor runs with (default: this
+	// process's).
+	Env []string
 }
 
 func (e Editor) run(ctx context.Context, args ...string) error {
 	cmd := proc.Command(ctx, e.Path, append([]string{"--headless"}, args...)...)
 	cmd.Stdout, cmd.Stderr = e.Log, e.Log
+	cmd.Env = e.Env
 	return cmd.Run()
 }
 
@@ -188,6 +198,30 @@ func (e Editor) Import(ctx context.Context, project string) error {
 	// logs errors for files it has yet to generate. The export checks.
 	_ = e.run(ctx, "--path", project, "--import")
 	return ctx.Err()
+}
+
+// ExportFile exports a project with the named preset to file, with the
+// preset's release template. args go before the export option, such as
+// --install-android-build-template. It fails if the editor wrote no file.
+func (e Editor) ExportFile(ctx context.Context, project, preset, file string, args ...string) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	abs, err := filepath.Abs(file)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(abs); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	runErr := e.run(ctx, append(append([]string{"--path", project}, args...), "--export-release", preset, abs)...)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if st, err := os.Stat(abs); err != nil || st.Size() == 0 {
+		return fmt.Errorf("exporting %q wrote no %s (editor: %v)", preset, filepath.Base(abs), runErr)
+	}
+	return nil
 }
 
 // Export exports a project with the named preset to dir/index.html, with

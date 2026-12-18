@@ -28,6 +28,14 @@ engine classes the project does not use and sets the build options (2D, 3D,
 physics, XR, ...) and turns off the engine modules it does not need. Prints a
 JSON report on stdout.
 
+With -platform android, it also reads the native library of each GDExtension
+the Android export ships (the one its .gdextension file lists for android,
+arm64 and release, and its dependencies) and keeps every engine class named
+anywhere in it: native code reaches the engine by class name, and no scan of
+scenes and scripts sees which. The report lists them under extensions. A
+class the library names only at run time is for gdslim.keep. The library
+must be built first.
+
 Some classes are only named in the files the editor writes when it imports
 the project. For a project that was never imported, such as a fresh clone,
 or one with files the editor would import again first (added, changed or
@@ -136,6 +144,9 @@ type analyzeReport struct {
 	// that were read without that import, so classes named only in what it
 	// writes may be missing from the profile.
 	NotImported []analyze.Unimported `json:"not_imported"`
+	// Extensions are the GDExtensions whose libraries were read for the
+	// engine classes they name, which the profile keeps (Android).
+	Extensions []analyze.ExtensionUse `json:"extensions,omitempty"`
 }
 
 // modulesReport says which engine modules the profile keeps, and why, and
@@ -175,6 +186,7 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 	editor := flags.String("editor", os.Getenv("GODOT"), "the Godot editor, at the project's version, to import a never-imported project with, on a copy (env GODOT)")
 	var opts analyze.Options
 	flags.BoolVar(&opts.AllMembers, "all-members", false, allMembersUsage)
+	platform := flags.String("platform", platformWeb, platformUsage+";\nfor android, also reads the GDExtension libraries the export ships\nfor the engine classes they name, and takes the Android preset")
 	tips := flags.Bool("tips", false, "also print the report's tips on stderr: what in the project keeps each build option the build keeps")
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -192,14 +204,18 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "gdslim analyze: %v\n", err)
 		return 2
 	}
-	if err := analyzeProject(flags.Arg(0), *version, *editor, *presetName, extra, opts, *out, *tips, stdout, stderr); err != nil {
+	if *platform != platformWeb && *platform != platformAndroid {
+		_, _ = fmt.Fprintf(stderr, "gdslim analyze: -platform %q: want web or android\n", *platform)
+		return 2
+	}
+	if err := analyzeProject(flags.Arg(0), *version, *editor, *presetName, *platform, extra, opts, *out, *tips, stdout, stderr); err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim analyze: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func analyzeProject(dir, version, editor, presetName string, extra analyze.Excludes, opts analyze.Options, out string, tips bool, stdout, stderr io.Writer) error {
+func analyzeProject(dir, version, editor, presetName, platform string, extra analyze.Excludes, opts analyze.Options, out string, tips bool, stdout, stderr io.Writer) error {
 	projectGodot, err := os.ReadFile(filepath.Join(dir, "project.godot"))
 	if err != nil {
 		return fmt.Errorf("%s: no project.godot, so not a Godot project", dir)
@@ -210,10 +226,11 @@ func analyzeProject(dir, version, editor, presetName string, extra analyze.Exclu
 			return errors.New("cannot read the Godot version from config/features in project.godot; pass -godot")
 		}
 	}
-	preset, err := projectPreset(dir, presetName)
+	preset, err := platformPreset(dir, presetName, platform)
 	if err != nil {
 		return err
 	}
+	opts.Target = analysisTarget(platform, preset)
 	excluded := exportExcludes(preset, extra)
 	notImported, err := analyze.StaleImports(os.DirFS(dir), version, excluded)
 	if err != nil {
@@ -289,6 +306,7 @@ func profileProject(dir, version string, preset export.WebPreset, excluded analy
 		Tips:            result.Tips,
 		Modules:         newModulesReport(result.Modules),
 		NotImported:     notImported,
+		Extensions:      result.Extensions,
 	}, profile, nil
 }
 

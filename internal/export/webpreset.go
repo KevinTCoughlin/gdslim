@@ -60,12 +60,18 @@ func (p WebPreset) Stock() bool { return p.Index < 0 }
 // presets, so no export with any of them, or with one gdslim adds, would
 // run.
 func ProjectWebPreset(cfg []byte, name string) (p WebPreset, ok bool, err error) {
+	return ProjectPreset(cfg, "Web", name)
+}
+
+// ProjectPreset is ProjectWebPreset for the presets of another platform, by
+// the name export_presets.cfg gives it, such as "Android".
+func ProjectPreset(cfg []byte, platformName, name string) (p WebPreset, ok bool, err error) {
 	values, err := analyze.ParseConfig(cfg)
 	if err != nil {
 		return WebPreset{}, false, fmt.Errorf("export_presets.cfg does not parse at %w, so the Godot editor loads none of its export presets: "+
 			"fix it, or pass -export-preset none to export with gdslim's stock preset", err)
 	}
-	runnable, _ := analyze.ConfigString(values["runnable_presets/Web"])
+	runnable, _ := analyze.ConfigString(values["runnable_presets/"+platformName])
 	var web []WebPreset
 	var legacy = -1
 	for i := 0; ; i++ {
@@ -74,7 +80,7 @@ func ProjectWebPreset(cfg []byte, name string) (p WebPreset, ok bool, err error)
 		if settings == nil {
 			break
 		}
-		if platform, _ := analyze.ConfigString(settings["platform"]); platform != "Web" {
+		if platform, _ := analyze.ConfigString(settings["platform"]); platform != platformName {
 			continue
 		}
 		n, _ := analyze.ConfigString(settings["name"])
@@ -101,9 +107,9 @@ func ProjectWebPreset(cfg []byte, name string) (p WebPreset, ok bool, err error)
 			names[i] = strconv.Quote(w.Name)
 		}
 		if len(names) == 0 {
-			return WebPreset{}, false, fmt.Errorf("the project has no Web export preset named %q, and no Web preset at all", name)
+			return WebPreset{}, false, fmt.Errorf("the project has no %s export preset named %q, and no %s preset at all", platformName, name, platformName)
 		}
-		return WebPreset{}, false, fmt.Errorf("the project has no Web export preset named %q (it has %s)", name, strings.Join(names, ", "))
+		return WebPreset{}, false, fmt.Errorf("the project has no %s export preset named %q (it has %s)", platformName, name, strings.Join(names, ", "))
 	case len(web) == 0:
 		return WebPreset{}, false, nil
 	}
@@ -235,9 +241,15 @@ func (p WebPreset) Notes() []string {
 // the debug one if debug is set, else the release one; the other is empty.
 // The keys of stray, options already at that index, that base doesn't set
 // are erased.
-func presetConfig(i int, base WebPreset, name, template string, debug bool, exclude string, stray map[string]string) string {
+//
+// platform is the preset's platform ("" is Web), and set are options
+// written last, over base's and the templates.
+func presetConfig(i int, base WebPreset, platform, name, template string, debug bool, exclude string, set, stray map[string]string) string {
 	if base.Settings == nil && base.Options == nil {
 		base = StockWebPreset()
+	}
+	if platform == "" {
+		platform = "Web"
 	}
 	settings := maps.Clone(base.Settings)
 	if settings == nil {
@@ -245,7 +257,7 @@ func presetConfig(i int, base WebPreset, name, template string, debug bool, excl
 	}
 	for k, v := range map[string]string{
 		"name":              quote(name),
-		"platform":          `"Web"`,
+		"platform":          quote(platform),
 		"runnable":          "false",
 		"export_path":       `""`,
 		"exclude_filter":    quote(exclude),
@@ -267,6 +279,7 @@ func presetConfig(i int, base WebPreset, name, template string, debug bool, excl
 	if debug {
 		options["custom_template/debug"], options["custom_template/release"] = quote(template), `""`
 	}
+	maps.Copy(options, set)
 
 	n := strconv.Itoa(i)
 	var b strings.Builder

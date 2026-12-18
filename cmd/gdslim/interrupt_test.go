@@ -24,6 +24,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv("GDSLIM_TEST_RUN_MAIN") == "1" {
 		main()
 	}
+	if os.Getenv(fakeAndroidEditorEnv) != "" {
+		os.Exit(fakeAndroidEditor(os.Args[1:]))
+	}
 	os.Exit(m.Run())
 }
 

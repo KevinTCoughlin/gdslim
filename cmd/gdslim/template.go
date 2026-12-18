@@ -18,7 +18,9 @@ const templateUsage = `usage: gdslim template [flags]
 Builds the Web export template for a build profile (-profile) and the
 baseline (the same toolchain and flags, no profile), or takes them from the
 cache, as gdslim build does, but without a project. Prints both as JSON.
-Without -profile, only the baseline.
+Without -profile, only the baseline. With -platform android, they are the
+Android release engine library for arm64-v8a (libgodot_android.so), built
+with the NDK the source tree names, from -android-sdk.
 
 gdslim serve runs it, outside a job's sandbox, when the job's build needs a
 template the cache doesn't have: a sandboxed build only takes templates
@@ -55,6 +57,8 @@ func runTemplate(args []string, stdout, stderr io.Writer) int {
 	tc := template.Toolchain{}
 	flags.StringVar(&tc.GodotSrc, "godot-src", os.Getenv("GODOT_SRC"), "the Godot source tree (env GODOT_SRC)")
 	flags.StringVar(&tc.Emsdk, "emsdk", os.Getenv("EMSDK"), "the emsdk folder; empty if emcc is on PATH (env EMSDK)")
+	flags.StringVar(&tc.AndroidSDK, "android-sdk", envOr("ANDROID_HOME", os.Getenv("ANDROID_SDK_ROOT")), "android: the Android SDK folder (env ANDROID_HOME)")
+	platform := flags.String("platform", platformWeb, platformUsage+": for android, the release engine\nlibrary for arm64-v8a")
 	flags.StringVar(&tc.SCons, "scons", envOr("SCONS", "scons"), "the scons command (env SCONS)")
 	flags.IntVar(&tc.Jobs, "j", 0, "compile jobs at once (default: one per CPU)")
 	cache := flags.String("cache", envOr("GDSLIM_CACHE", defaultCache()), "where templates are kept (env GDSLIM_CACHE)")
@@ -71,6 +75,19 @@ func runTemplate(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "gdslim template: -preset %q: want one of %s\n", *presetName, strings.Join(template.PresetNames(), ", "))
 		return 2
 	}
+	variant := template.Variant{Threads: *threads, Debug: *debug}
+	switch *platform {
+	case platformWeb:
+	case platformAndroid:
+		if *threads || *debug {
+			_, _ = fmt.Fprintln(stderr, "gdslim template: -threads and -debug are Web variants: gdslim builds the Android release engine only so far")
+			return 2
+		}
+		tc.Platform, variant = template.Android, template.AndroidVariant()
+	default:
+		_, _ = fmt.Fprintf(stderr, "gdslim template: -platform %q: want web or android\n", *platform)
+		return 2
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	ctx, stop := interruptible(ctx)
@@ -85,7 +102,7 @@ func runTemplate(args []string, stdout, stderr io.Writer) int {
 		defer func() { _ = f.Close() }()
 		tc.Log = f
 	}
-	report, err := buildTemplates(ctx, tc, *cache, *profile, preset, template.Variant{Threads: *threads, Debug: *debug}, *identify, stderr)
+	report, err := buildTemplates(ctx, tc, *cache, *profile, preset, variant, *identify, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "gdslim template: %v\n", err)
 		return 1
@@ -114,7 +131,11 @@ func buildTemplates(ctx context.Context, tc template.Toolchain, cache, profilePa
 		if err != nil {
 			return report, err
 		}
-		_, _ = fmt.Fprintf(stderr, "Template: Godot %s, Emscripten %s, preset %s, %s...\n", report.Toolchain.Godot, report.Toolchain.Emscripten, preset.Name, v)
+		compiler := "Emscripten " + report.Toolchain.Emscripten
+		if v.IsAndroid() {
+			compiler = "NDK " + report.Toolchain.NDK
+		}
+		_, _ = fmt.Fprintf(stderr, "Template: Godot %s, %s, preset %s, %s...\n", report.Toolchain.Godot, compiler, preset.Name, v)
 		r, err := template.Build(ctx, tc, cache, profile, preset, v)
 		if err != nil {
 			return report, err
