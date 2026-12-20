@@ -511,7 +511,7 @@ func TestAnalyzePrintsTipsWithTheFlag(t *testing.T) {
 	}
 
 	plainOut, plain := analyzeWith()
-	if strings.Contains(plain, "Tips:") {
+	if strings.Contains(plain, "Tips:") || strings.Contains(plain, "Modules (savings") {
 		t.Errorf("tips without -tips:\n%s", plain)
 	}
 	tipsOut, withTips := analyzeWith("-tips")
@@ -530,6 +530,19 @@ func TestAnalyzePrintsTipsWithTheFlag(t *testing.T) {
 	}
 	if want := "Tips: what in the project keeps each build option the build keeps, and what a template without it saves\n"; !strings.Contains(withTips, want) {
 		t.Errorf("stderr lacks %q:\n%s", want, withTips)
+	}
+	var report struct{ Modules modulesReport }
+	if err := json.Unmarshal([]byte(tipsOut), &report); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Modules (savings not measured):\n",
+		"  disabled: " + strings.Join(report.Modules.Disabled, ", ") + "\n",
+		"  keeps svg: " + report.Modules.Kept["svg"] + "\n",
+	} {
+		if !strings.Contains(withTips, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, withTips)
+		}
 	}
 	// Each option's line says what a template without it saves, or that
 	// nothing measured it; then what keeps it.
