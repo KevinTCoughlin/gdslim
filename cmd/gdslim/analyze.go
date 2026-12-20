@@ -75,7 +75,7 @@ it never drops a whole group; the tip says what keeps the group, what its
 option saves, and how to add the option to the profile by hand.
 
 -tips also prints the tips on stderr, one line for each thing that keeps
-an option.
+an option. It also lists disabled modules and why the profile keeps others.
 
 Old class names Godot 4 still loads (Spatial, OpenSimplexNoise) keep the
 class they stand for. Classes the game makes from names it builds at run
@@ -331,6 +331,7 @@ func analyzeProject(dir, version, editor, presetName, platform, androidABI strin
 		return err
 	}
 	if tips {
+		writeModuleTips(stderr, report.Modules)
 		writeTips(stderr, report.Tips, report.Savings)
 	}
 	data, err := json.MarshalIndent(report, "", "  ")
@@ -415,6 +416,19 @@ func newSavingsReport(s analyze.Savings) savingsReport {
 		r.Unit = savingsUnit(s.Platform)
 	}
 	return r
+}
+
+func writeModuleTips(w io.Writer, modules modulesReport) {
+	if len(modules.Disabled) == 0 && len(modules.Kept) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintln(w, "Modules (savings not measured):")
+	if len(modules.Disabled) > 0 {
+		_, _ = fmt.Fprintf(w, "  disabled: %s\n", strings.Join(modules.Disabled, ", "))
+	}
+	for _, name := range slices.Sorted(maps.Keys(modules.Kept)) {
+		_, _ = fmt.Fprintf(w, "  keeps %s: %s\n", name, modules.Kept[name])
+	}
 }
 
 // writeTips prints tips for people: each option the build keeps with what
