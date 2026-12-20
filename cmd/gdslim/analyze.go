@@ -205,15 +205,19 @@ func keepsOption(option string) string {
 type modulesReport struct {
 	Kept     map[string]string `json:"kept"`
 	Disabled []string          `json:"disabled"`
+	keepers  map[string]analyze.Keeper
 }
 
 func newModulesReport(choices map[string]analyze.ModuleChoice) modulesReport {
-	r := modulesReport{Kept: map[string]string{}, Disabled: []string{}}
+	r := modulesReport{Kept: map[string]string{}, Disabled: []string{}, keepers: make(map[string]analyze.Keeper)}
 	for _, name := range slices.Sorted(maps.Keys(choices)) {
 		c := choices[name]
 		switch {
 		case c.Keep:
 			r.Kept[name] = c.Why
+			if c.ClassKeeper != nil {
+				r.keepers[name] = *c.ClassKeeper
+			}
 		case !c.Leave:
 			r.Disabled = append(r.Disabled, name)
 		}
@@ -427,7 +431,11 @@ func writeModuleTips(w io.Writer, modules modulesReport) {
 		_, _ = fmt.Fprintf(w, "  disabled: %s\n", strings.Join(modules.Disabled, ", "))
 	}
 	for _, name := range slices.Sorted(maps.Keys(modules.Kept)) {
-		_, _ = fmt.Fprintf(w, "  keeps %s: %s\n", name, modules.Kept[name])
+		why := modules.Kept[name]
+		if k, ok := modules.keepers[name]; ok {
+			why = describeKeeper(k)
+		}
+		_, _ = fmt.Fprintf(w, "  keeps %s: %s\n", name, why)
 	}
 }
 

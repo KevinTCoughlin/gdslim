@@ -229,6 +229,11 @@ func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options)
 			return Result{}, fmt.Errorf("%s:%d: module %s is not built with %s, which the profile sets; keep a class that needs it instead", KeepFile, m.Line, m.Name, o)
 		}
 	}
+	for _, m := range modules {
+		if k := m.ClassKeeper; k != nil {
+			*k = keeperOf(k.Class, reasons, sources)
+		}
+	}
 	tips := append(options.Tips(reasons, sources, settings, buildDeps, needed), GroupTips(groups, reasons, sources)...)
 	savings.Annotate(tips)
 	maps.Copy(buildOptions, DisabledModules(modules))

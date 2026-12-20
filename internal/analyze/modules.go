@@ -294,6 +294,9 @@ type ModuleChoice struct {
 	Leave bool `json:"leave,omitempty"`
 	// Why the module is kept or left alone.
 	Why string `json:"why,omitempty"`
+	// ClassKeeper explains the class that triggered a module rule, with
+	// its chain and source filled in by AnalyzeWith.
+	ClassKeeper *Keeper `json:"-"`
 }
 
 // DeriveModules decides, for each module in the table, whether the project
@@ -332,8 +335,7 @@ func DeriveModules(table map[string]Module, rules ModuleRules, options map[strin
 		case facts.Keep[name] != "":
 			choices[name] = ModuleChoice{Keep: true, Why: facts.Keep[name]}
 		default:
-			why := rule.needs(table[name], kept, facts, project)
-			choices[name] = ModuleChoice{Keep: why != "", Why: why}
+			choices[name] = rule.choose(table[name], kept, facts, project)
 		}
 	}
 	// Dependencies of every module that may be built, kept or left alone. A
@@ -371,24 +373,24 @@ func DeriveModules(table map[string]Module, rules ModuleRules, options map[strin
 	return choices
 }
 
-// needs returns why a project needs a module by its rule, or "".
-func (r ModuleRule) needs(m Module, kept map[string]bool, facts ModuleFacts, project fs.FS) string {
+// choose evaluates the project's use of a module after unconditional rules.
+func (r ModuleRule) choose(m Module, kept map[string]bool, facts ModuleFacts, project fs.FS) ModuleChoice {
 	for _, c := range append(slices.Clone(m.Classes), r.Classes...) {
 		if kept[c] {
-			return "class " + c + " is kept"
+			return ModuleChoice{Keep: true, Why: "class " + c + " is kept", ClassKeeper: &Keeper{Class: c}}
 		}
 	}
 	for _, ext := range r.Files {
 		if p, ok := facts.Files[ext]; ok {
-			return "the project has " + p
+			return ModuleChoice{Keep: true, Why: "the project has " + p}
 		}
 	}
 	if len(r.RawFiles) > 0 && len(facts.RawFiles[unresolvedRaw]) > 0 {
-		return "the project icon or boot splash is a uid gdslim cannot resolve"
+		return ModuleChoice{Keep: true, Why: "the project icon or boot splash is a uid gdslim cannot resolve"}
 	}
 	for _, ext := range r.RawFiles {
 		if ps := facts.RawFiles[ext]; len(ps) > 0 {
-			return "the game loads " + ps[0] + " as it is"
+			return ModuleChoice{Keep: true, Why: "the game loads " + ps[0] + " as it is"}
 		}
 	}
 	if rc := r.RawContains; rc != nil {
@@ -396,11 +398,11 @@ func (r ModuleRule) needs(m Module, kept map[string]bool, facts ModuleFacts, pro
 			for _, p := range facts.RawFiles[ext] {
 				data, err := fs.ReadFile(project, p)
 				if err != nil {
-					return "the game loads " + p + " as it is, and gdslim cannot read it"
+					return ModuleChoice{Keep: true, Why: "the game loads " + p + " as it is, and gdslim cannot read it"}
 				}
 				for _, text := range rc.Text {
 					if strings.Contains(strings.ToLower(decodeLossy(data)), text) {
-						return fmt.Sprintf("the game loads %s as it is, and it holds %q", p, text)
+						return ModuleChoice{Keep: true, Why: fmt.Sprintf("the game loads %s as it is, and it holds %q", p, text)}
 					}
 				}
 			}
@@ -408,13 +410,13 @@ func (r ModuleRule) needs(m Module, kept map[string]bool, facts ModuleFacts, pro
 	}
 	for _, w := range r.Words {
 		if p, ok := facts.Words[w]; ok {
-			return fmt.Sprintf("%s says %q", p, w)
+			return ModuleChoice{Keep: true, Why: fmt.Sprintf("%s says %q", p, w)}
 		}
 	}
 	if r.Imports && facts.Import != "" {
-		return facts.Import + " may hold VRAM-compressed images"
+		return ModuleChoice{Keep: true, Why: facts.Import + " may hold VRAM-compressed images"}
 	}
-	return ""
+	return ModuleChoice{}
 }
 
 // DisabledModules returns the build options that turn off the modules
