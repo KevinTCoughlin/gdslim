@@ -47,6 +47,8 @@ type Result struct {
 	BuildOptions map[string]bool
 	// Modules is what the profile does with each engine module, and why.
 	Modules map[string]ModuleChoice
+	// ModuleKeepers trace class-based module decisions to their sources.
+	ModuleKeepers map[string]Keeper
 	// Reached are the classes kept only because a kept class's member uses
 	// them, and scripts may call or read it: each with the member that
 	// reached it, or reached a class that keeps it, as "Node3D.get_world_3d".
@@ -229,6 +231,12 @@ func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options)
 			return Result{}, fmt.Errorf("%s:%d: module %s is not built with %s, which the profile sets; keep a class that needs it instead", KeepFile, m.Line, m.Name, o)
 		}
 	}
+	moduleKeepers := map[string]Keeper{}
+	for name, m := range modules {
+		if m.class != "" {
+			moduleKeepers[name] = keeperOf(m.class, reasons, sources)
+		}
+	}
 	tips := append(options.Tips(reasons, sources, settings, buildDeps, needed), GroupTips(groups, reasons, sources)...)
 	savings.Annotate(tips)
 	maps.Copy(buildOptions, DisabledModules(modules))
@@ -238,6 +246,7 @@ func AnalyzeWith(project fs.FS, version string, excluded Excludes, opts Options)
 		DisabledClasses: disabledClasses(keep, db),
 		BuildOptions:    buildOptions,
 		Modules:         modules,
+		ModuleKeepers:   moduleKeepers,
 		Reached:         reached(reasons, KeepReasons(used, db, deps, Reach{})),
 		Tips:            tips,
 		Extensions:      extensions,

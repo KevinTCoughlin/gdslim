@@ -259,7 +259,7 @@ func TestDeriveModulesClosure(t *testing.T) {
 	rules := ModuleRules{Modules: map[string]ModuleRule{"a": {}, "b": {}, "c": {}, "d": {}}}
 	choices := DeriveModules(table, rules, nil, map[string]bool{"A": true}, ModuleFacts{}, fstest.MapFS{})
 	want := map[string]ModuleChoice{
-		"a": {Keep: true, Why: "class A is kept"},
+		"a": {Keep: true, Why: "class A is kept", class: "A"},
 		"b": {Keep: true, Why: "module a requires it"},
 		"c": {Keep: true, Why: "module b uses it"},
 		"d": {},

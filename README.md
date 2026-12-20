@@ -162,7 +162,8 @@ advanced one. 3D physics is measured with the csg module off, which does not
 compile without it. The modules gdslim decides by its own rules (SVG, audio
 codecs, networking, ...) have no measured savings yet. Before the option tips,
 `-tips` lists the modules the profile disables and why it keeps each remaining
-module from the report’s `modules` section. The table is
+module. When a class keeps a module, the tip traces the class back to its
+source file and line when available. The table is
 regenerated with `go run ./internal/godotdata/gensavings` (`-h` says how;
 `-list` what is measured and what is not): a build for each option, several
 minutes each on 6 cores (3 to 11 measured). The Android table

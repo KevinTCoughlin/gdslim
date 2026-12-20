@@ -497,7 +497,7 @@ func TestAnalyzeReportsWhatKeepsEachOption(t *testing.T) {
 
 func TestAnalyzePrintsTipsWithTheFlag(t *testing.T) {
 	files := maps.Clone(smallProject)
-	files["level.tscn"] = "[gd_scene format=3]\n\n[node name=\"Mesh\" type=\"MeshInstance3D\"]\n"
+	files["level.tscn"] = "[gd_scene format=3]\n\n[sub_resource type=\"FastNoiseLite\" id=\"Noise\"]\n\n[node name=\"Mesh\" type=\"MeshInstance3D\"]\n"
 	files["fonts/title.ttf.import"] = "[remap]\n\nimporter=\"font_data_dynamic\"\n\n[params]\n\nmultichannel_signed_distance_field=true\n"
 	dir := writeProject(t, files)
 	analyzeWith := func(flags ...string) (stdout, stderr string) {
@@ -535,10 +535,14 @@ func TestAnalyzePrintsTipsWithTheFlag(t *testing.T) {
 	if err := json.Unmarshal([]byte(tipsOut), &report); err != nil {
 		t.Fatal(err)
 	}
+	if why := report.Modules.Kept["noise"]; why != "class FastNoiseLite is kept" {
+		t.Errorf("modules.kept.noise = %q, want the class-based reason", why)
+	}
 	for _, want := range []string{
 		"Modules (savings not measured):\n",
 		"  disabled: " + strings.Join(report.Modules.Disabled, ", ") + "\n",
 		"  keeps svg: " + report.Modules.Kept["svg"] + "\n",
+		"  keeps noise: level.tscn:3 uses FastNoiseLite\n",
 	} {
 		if !strings.Contains(withTips, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, withTips)
@@ -547,7 +551,7 @@ func TestAnalyzePrintsTipsWithTheFlag(t *testing.T) {
 	// Each option's line says what a template without it saves, or that
 	// nothing measured it; then what keeps it.
 	for option, keeper := range map[string]string{
-		"disable_3d":                     "level.tscn:3 uses MeshInstance3D, which inherits from GeometryInstance3D, which inherits from VisualInstance3D, which inherits from Node3D",
+		"disable_3d":                     "level.tscn:5 uses MeshInstance3D, which inherits from GeometryInstance3D, which inherits from VisualInstance3D, which inherits from Node3D",
 		"module_text_server_adv_enabled": "main.gd:1 uses Control, which inherits from CanvasItem",
 		"module_freetype_enabled":        "it goes with module_text_server_adv_enabled, which the build keeps",
 		"opengl3":                        `project.godot sets rendering/renderer/rendering_method to "gl_compatibility"`,

@@ -205,10 +205,11 @@ func keepsOption(option string) string {
 type modulesReport struct {
 	Kept     map[string]string `json:"kept"`
 	Disabled []string          `json:"disabled"`
+	keepers  map[string]analyze.Keeper
 }
 
-func newModulesReport(choices map[string]analyze.ModuleChoice) modulesReport {
-	r := modulesReport{Kept: map[string]string{}, Disabled: []string{}}
+func newModulesReport(choices map[string]analyze.ModuleChoice, keepers map[string]analyze.Keeper) modulesReport {
+	r := modulesReport{Kept: map[string]string{}, Disabled: []string{}, keepers: keepers}
 	for _, name := range slices.Sorted(maps.Keys(choices)) {
 		c := choices[name]
 		switch {
@@ -368,7 +369,7 @@ func profileProject(dir, version string, preset export.WebPreset, excluded analy
 		Needed:          newNeededReport(result.Needed),
 		Tips:            result.Tips,
 		Savings:         newSavingsReport(result.Savings),
-		Modules:         newModulesReport(result.Modules),
+		Modules:         newModulesReport(result.Modules, result.ModuleKeepers),
 		NotImported:     notImported,
 		Extensions:      result.Extensions,
 	}, profile, nil
@@ -427,7 +428,11 @@ func writeModuleTips(w io.Writer, modules modulesReport) {
 		_, _ = fmt.Fprintf(w, "  disabled: %s\n", strings.Join(modules.Disabled, ", "))
 	}
 	for _, name := range slices.Sorted(maps.Keys(modules.Kept)) {
-		_, _ = fmt.Fprintf(w, "  keeps %s: %s\n", name, modules.Kept[name])
+		why := modules.Kept[name]
+		if k, ok := modules.keepers[name]; ok {
+			why = describeKeeper(k)
+		}
+		_, _ = fmt.Fprintf(w, "  keeps %s: %s\n", name, why)
 	}
 }
 
