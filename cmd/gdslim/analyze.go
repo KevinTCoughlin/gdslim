@@ -208,16 +208,13 @@ type modulesReport struct {
 	keepers  map[string]analyze.Keeper
 }
 
-func newModulesReport(choices map[string]analyze.ModuleChoice) modulesReport {
-	r := modulesReport{Kept: map[string]string{}, Disabled: []string{}, keepers: make(map[string]analyze.Keeper)}
+func newModulesReport(choices map[string]analyze.ModuleChoice, keepers map[string]analyze.Keeper) modulesReport {
+	r := modulesReport{Kept: map[string]string{}, Disabled: []string{}, keepers: keepers}
 	for _, name := range slices.Sorted(maps.Keys(choices)) {
 		c := choices[name]
 		switch {
 		case c.Keep:
 			r.Kept[name] = c.Why
-			if c.ClassKeeper != nil {
-				r.keepers[name] = *c.ClassKeeper
-			}
 		case !c.Leave:
 			r.Disabled = append(r.Disabled, name)
 		}
@@ -372,7 +369,7 @@ func profileProject(dir, version string, preset export.WebPreset, excluded analy
 		Needed:          newNeededReport(result.Needed),
 		Tips:            result.Tips,
 		Savings:         newSavingsReport(result.Savings),
-		Modules:         newModulesReport(result.Modules),
+		Modules:         newModulesReport(result.Modules, result.ModuleKeepers),
 		NotImported:     notImported,
 		Extensions:      result.Extensions,
 	}, profile, nil

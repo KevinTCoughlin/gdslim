@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -260,12 +259,12 @@ func TestDeriveModulesClosure(t *testing.T) {
 	rules := ModuleRules{Modules: map[string]ModuleRule{"a": {}, "b": {}, "c": {}, "d": {}}}
 	choices := DeriveModules(table, rules, nil, map[string]bool{"A": true}, ModuleFacts{}, fstest.MapFS{})
 	want := map[string]ModuleChoice{
-		"a": {Keep: true, Why: "class A is kept", ClassKeeper: &Keeper{Class: "A"}},
+		"a": {Keep: true, Why: "class A is kept", class: "A"},
 		"b": {Keep: true, Why: "module a requires it"},
 		"c": {Keep: true, Why: "module b uses it"},
 		"d": {},
 	}
-	if !reflect.DeepEqual(choices, want) {
+	if !maps.Equal(choices, want) {
 		t.Errorf("DeriveModules = %v\nwant %v", choices, want)
 	}
 }

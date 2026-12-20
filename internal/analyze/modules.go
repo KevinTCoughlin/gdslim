@@ -294,9 +294,8 @@ type ModuleChoice struct {
 	Leave bool `json:"leave,omitempty"`
 	// Why the module is kept or left alone.
 	Why string `json:"why,omitempty"`
-	// ClassKeeper explains the class that triggered a module rule, with
-	// its chain and source filled in by AnalyzeWith.
-	ClassKeeper *Keeper `json:"-"`
+	// class is the engine class that triggered the module's rule, if any.
+	class string
 }
 
 // DeriveModules decides, for each module in the table, whether the project
@@ -377,7 +376,7 @@ func DeriveModules(table map[string]Module, rules ModuleRules, options map[strin
 func (r ModuleRule) choose(m Module, kept map[string]bool, facts ModuleFacts, project fs.FS) ModuleChoice {
 	for _, c := range append(slices.Clone(m.Classes), r.Classes...) {
 		if kept[c] {
-			return ModuleChoice{Keep: true, Why: "class " + c + " is kept", ClassKeeper: &Keeper{Class: c}}
+			return ModuleChoice{Keep: true, Why: "class " + c + " is kept", class: c}
 		}
 	}
 	for _, ext := range r.Files {
