@@ -29,7 +29,7 @@ heavier games gain. Details and the scripts are in [spike/](spike/).
 
 ## Use
 
-From a clone, with Go 1.26 or later:
+From a clone, with Go 1.28rc1 or later:
 
 ```sh
 go build ./cmd/gdslim
