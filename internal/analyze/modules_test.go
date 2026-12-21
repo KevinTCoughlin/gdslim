@@ -276,7 +276,7 @@ func TestDeriveModulesClosure(t *testing.T) {
 func TestModulesForMagicSquare(t *testing.T) {
 	db, deps := loadGodot(t, "4.8")
 	used := map[string]struct{}{}
-	for _, name := range strings.Fields(string(readFile(t, "testdata/magic-square-used.txt"))) {
+	for name := range strings.FieldsSeq(string(readFile(t, "testdata/magic-square-used.txt"))) {
 		used[name] = struct{}{}
 	}
 	options, err := loadBuildOptions("4.8")

@@ -19,7 +19,7 @@ type Excludes []string
 // empty patterns dropped. It never fails: the editor takes any text.
 func SplitFilter(filter string) Excludes {
 	var out Excludes
-	for _, p := range strings.Split(filter, ",") {
+	for p := range strings.SplitSeq(filter, ",") {
 		if p = stripEdges(p); p != "" {
 			out = append(out, p)
 		}

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -231,12 +232,8 @@ func EffectiveProfile(profile []byte, p Preset) ([]byte, error) {
 		return nil, fmt.Errorf("build profile: type is %q, want \"build_profile\"", bp.Type)
 	}
 	options := map[string]bool{}
-	for k, v := range bp.DisabledBuildOptions {
-		options[k] = v
-	}
-	for k, v := range p.Options {
-		options[k] = v
-	}
+	maps.Copy(options, bp.DisabledBuildOptions)
+	maps.Copy(options, p.Options)
 	classes := slices.Clone(bp.DisabledClasses)
 	slices.Sort(classes)
 	return analyze.NewBuildProfile(slices.Compact(classes), options).Marshal()

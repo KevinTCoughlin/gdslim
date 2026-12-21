@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -230,7 +231,7 @@ type jobEnvPipeline struct{ p *ExecPipeline }
 
 func (w jobEnvPipeline) Run(ctx context.Context, r RunSpec, log io.Writer, stage func(Stage)) error {
 	p := *w.p
-	p.Job.Env = append(p.Job.Env[:len(p.Job.Env):len(p.Job.Env)], "JOB="+r.Dir)
+	p.Job.Env = append(slices.Clip(p.Job.Env), "JOB="+r.Dir)
 	return p.Run(ctx, r, log, stage)
 }
 

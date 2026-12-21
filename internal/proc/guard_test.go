@@ -57,7 +57,7 @@ func treeOwners(t *testing.T, dir string) []Owner {
 		t.Fatal(err)
 	}
 	var owners []Owner
-	for _, f := range strings.Fields(string(data)) {
+	for f := range strings.FieldsSeq(string(data)) {
 		pid, err := strconv.Atoi(f)
 		if err != nil {
 			t.Fatal(err)

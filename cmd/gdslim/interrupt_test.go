@@ -206,7 +206,7 @@ wait
 		t.Fatal(err)
 	}
 	var tree []proc.Owner
-	for _, f := range strings.Fields(string(data)) {
+	for f := range strings.FieldsSeq(string(data)) {
 		pid, _ := strconv.Atoi(f)
 		tree = append(tree, proc.OwnerOf(pid))
 	}

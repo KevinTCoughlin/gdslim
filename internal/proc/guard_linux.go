@@ -75,12 +75,12 @@ func parentOf(pid int) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
-	i := bytes.LastIndexByte(stat, ')')
-	if i < 0 {
+	_, after, ok := bytes.CutLast(stat, []byte{')'})
+	if !ok {
 		return 0, false
 	}
 	// After the name: state (field 3), ppid (field 4).
-	fields := strings.Fields(string(stat[i+1:]))
+	fields := strings.Fields(string(after))
 	if len(fields) < 2 {
 		return 0, false
 	}

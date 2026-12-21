@@ -16,7 +16,7 @@ func TestSavingsAnnotate(t *testing.T) {
 			"module_text_server_adv_enabled": {Size: Size{Raw: 1_500_000, Brotli: 400_000}, With: map[string]bool{"module_text_server_fb_enabled": true}},
 			"wayland":                        {Together: []string{"x11"}},
 			"disable_advanced_gui": {Size: Size{Raw: 1_500_000, Brotli: 300_000},
-				Keeping: []KeepingSaving{{Kept: []string{"FileDialog", "PopupMenu"}, Size: Size{Raw: 1_000_000, Brotli: 200_000}}}},
+				Keeping: []KeepingSaving{{Kept: []string{"FileDialog", "PopupMenu"}, Raw: 1_000_000, Brotli: 200_000}}},
 		},
 		Unmeasured: map[string]string{"opengl3": "the only renderer"},
 	}
@@ -29,13 +29,13 @@ func TestSavingsAnnotate(t *testing.T) {
 		{Option: "disable_advanced_gui", Group: "advanced_gui", Kept: []string{"FileDialog", "PopupMenu"}},
 		{Option: "disable_advanced_gui", Group: "advanced_gui", Kept: []string{"FileDialog", "PopupMenu", "Tree"}},
 		// Stale values go.
-		{Option: "sdl", Saving: &Saving{Size: Size{Raw: 1}}},
+		{Option: "sdl", Saving: &Saving{Raw: 1}},
 		{Option: "disable_3d", Unmeasured: "old"},
 	}
 	table.Annotate(tips)
 	want := []Tip{
-		{Option: "disable_3d", Saving: &Saving{Size: Size{Raw: 3_000_000, Brotli: 700_000}}},
-		{Option: "module_text_server_adv_enabled", Saving: &Saving{Size: Size{Raw: 1_500_000, Brotli: 400_000},
+		{Option: "disable_3d", Saving: &Saving{Raw: 3_000_000, Brotli: 700_000}},
+		{Option: "module_text_server_adv_enabled", Saving: &Saving{Raw: 1_500_000, Brotli: 400_000,
 			With: map[string]bool{"module_text_server_fb_enabled": true}}},
 		{Option: "wayland", Saving: &Saving{Together: []string{"x11"}}},
 		{Option: "opengl3", Unmeasured: "the only renderer"},
@@ -43,11 +43,11 @@ func TestSavingsAnnotate(t *testing.T) {
 		// The reference build that kept exactly these classes of the group;
 		// without one, the saving against a build with the whole group in.
 		{Option: "disable_advanced_gui", Group: "advanced_gui", Kept: []string{"FileDialog", "PopupMenu"},
-			Saving: &Saving{Size: Size{Raw: 1_000_000, Brotli: 200_000}}},
+			Saving: &Saving{Raw: 1_000_000, Brotli: 200_000}},
 		{Option: "disable_advanced_gui", Group: "advanced_gui", Kept: []string{"FileDialog", "PopupMenu", "Tree"},
-			Saving: &Saving{Size: Size{Raw: 1_500_000, Brotli: 300_000}, EveryClass: true}},
+			Saving: &Saving{Raw: 1_500_000, Brotli: 300_000, EveryClass: true}},
 		{Option: "sdl", Unmeasured: noEntry},
-		{Option: "disable_3d", Saving: &Saving{Size: Size{Raw: 3_000_000, Brotli: 700_000}}},
+		{Option: "disable_3d", Saving: &Saving{Raw: 3_000_000, Brotli: 700_000}},
 	}
 	if !reflect.DeepEqual(tips, want) {
 		t.Errorf("Annotate = %s\nwant %s", mustMarshal(t, tips), mustMarshal(t, want))

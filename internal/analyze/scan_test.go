@@ -293,8 +293,7 @@ func FuzzScriptIdentifiers(f *testing.F) {
 			if !identifier.MatchString(name) || name[0] < 'A' || name[0] > 'Z' {
 				t.Fatalf("%q is not a capitalized ASCII identifier", name)
 			}
-			i := strings.Index(text, name)
-			if i < 0 {
+			if !strings.Contains(text, name) {
 				t.Fatalf("%q is not in %q", name, text)
 			}
 		}

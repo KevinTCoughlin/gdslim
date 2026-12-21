@@ -22,12 +22,12 @@ func startTime(pid int) (string, error) {
 		return "", err
 	}
 	// The command name, in parentheses, may hold spaces and parentheses.
-	i := bytes.LastIndexByte(stat, ')')
-	if i < 0 {
+	_, after, ok := bytes.CutLast(stat, []byte{')'})
+	if !ok {
 		return "", fmt.Errorf("/proc/%d/stat: no command name", pid)
 	}
 	// After the name: state (field 3) ... starttime (field 22).
-	fields := strings.Fields(string(stat[i+1:]))
+	fields := strings.Fields(string(after))
 	if len(fields) < 20 {
 		return "", fmt.Errorf("/proc/%d/stat: %d fields", pid, len(fields)+2)
 	}
