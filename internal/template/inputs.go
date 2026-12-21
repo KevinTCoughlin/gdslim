@@ -90,7 +90,7 @@ func (t Toolchain) Inputs(ctx context.Context) (map[string]string, error) {
 	}
 	// SCons splits SCONSFLAGS as a shell would; options with spaces in
 	// their paths are rare enough to read as Fields.
-	for _, arg := range strings.Fields(in["env:SCONSFLAGS"]) {
+	for arg := range strings.FieldsSeq(in["env:SCONSFLAGS"]) {
 		name, value, ok := strings.Cut(arg, "=")
 		if !ok {
 			continue
@@ -105,7 +105,7 @@ func (t Toolchain) Inputs(ctx context.Context) (map[string]string, error) {
 				}
 			}
 		case "custom_modules":
-			for _, p := range strings.Split(value, ",") {
+			for p := range strings.SplitSeq(value, ",") {
 				if p = strings.TrimSpace(p); p == "" {
 					continue
 				}

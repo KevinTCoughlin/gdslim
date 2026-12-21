@@ -424,6 +424,9 @@ func readEvents(t *testing.T, r io.Reader, until string) []sseEvent {
 			e.data += line[len("data: "):]
 		}
 	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return events
 }
 

@@ -564,7 +564,7 @@ func measure(ctx context.Context, templateZip, brotli string) (map[string]fileSi
 			return fmt.Errorf("%s -q 11 on %s: %w", brotli, name, err)
 		}
 		sum := sha256.Sum256(data)
-		files[name] = fileSize{Size: analyze.Size{Raw: int64(len(data)), Brotli: int64(len(compressed))}, SHA256: hex.EncodeToString(sum[:])}
+		files[name] = fileSize{Raw: int64(len(data)), Brotli: int64(len(compressed)), SHA256: hex.EncodeToString(sum[:])}
 		return nil
 	}
 	if filepath.Ext(templateZip) == ".so" {

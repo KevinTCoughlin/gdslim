@@ -255,7 +255,7 @@ func presetConfig(i int, base WebPreset, platform, name, template string, debug 
 	if settings == nil {
 		settings = map[string]string{}
 	}
-	for k, v := range map[string]string{
+	maps.Copy(settings, map[string]string{
 		"name":              quote(name),
 		"platform":          quote(platform),
 		"runnable":          "false",
@@ -263,9 +263,7 @@ func presetConfig(i int, base WebPreset, platform, name, template string, debug 
 		"exclude_filter":    quote(exclude),
 		"encrypt_pck":       "false",
 		"encrypt_directory": "false",
-	} {
-		settings[k] = v
-	}
+	})
 	options := maps.Clone(base.Options)
 	if options == nil {
 		options = map[string]string{}

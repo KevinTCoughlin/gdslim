@@ -12,8 +12,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/kevintcoughlin/gdslim/internal/sandbox"
 )
 
 // fakePipeline stands in for gdslim build and verify. Each run logs, goes
@@ -396,7 +394,7 @@ func TestCreatePrepareFails(t *testing.T) {
 func TestDiskLimit(t *testing.T) {
 	dir := t.TempDir()
 	m := open(t, dir, newFake())
-	m.Isolation = &Isolation{Mode: "none", Limits: sandbox.Limits{Disk: 1 << 20}}
+	m.Isolation = &Isolation{Mode: "none", Disk: 1 << 20}
 	m.DiskInterval = 20 * time.Millisecond
 	m.Start(1)
 	defer m.Close()

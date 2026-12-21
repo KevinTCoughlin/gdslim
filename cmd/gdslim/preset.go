@@ -98,7 +98,7 @@ func analysisTarget(platform string, p export.WebPreset, abis []string) analyze.
 		return analyze.Target{}
 	}
 	var custom []string
-	for _, f := range strings.Split(p.Setting("custom_features"), ",") {
+	for f := range strings.SplitSeq(p.Setting("custom_features"), ",") {
 		if f = strings.TrimSpace(f); f != "" {
 			custom = append(custom, f)
 		}
@@ -118,7 +118,7 @@ func androidABIs(flag string, p export.WebPreset) ([]string, error) {
 	asked := p.AndroidABIs()
 	if flag != "" {
 		asked = nil
-		for _, a := range strings.Split(flag, ",") {
+		for a := range strings.SplitSeq(flag, ",") {
 			if a = strings.TrimSpace(a); a == "" {
 				continue
 			}

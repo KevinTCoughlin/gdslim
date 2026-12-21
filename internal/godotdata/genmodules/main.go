@@ -298,7 +298,7 @@ func extensions(editor string, args ...string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	output, err := exec.CommandContext(ctx, editor, args...).CombinedOutput()
-	for _, line := range strings.Split(string(output), "\n") {
+	for line := range strings.SplitSeq(string(output), "\n") {
 		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "GDSLIM_EXTENSIONS "); ok {
 			var exts []string
 			if err := json.Unmarshal([]byte(rest), &exts); err != nil {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -255,9 +256,7 @@ esac
 
 func androidProject(gradle bool) map[string]string {
 	files := map[string]string{}
-	for name, text := range smallProject {
-		files[name] = text
-	}
+	maps.Copy(files, smallProject)
 	files["export_presets.cfg"] = fmt.Sprintf(`[preset.0]
 
 name="Android"

@@ -16,7 +16,7 @@ import (
 // first entry of config/features, such as "4.8" in
 // config/features=PackedStringArray("4.8", "Forward Plus").
 func ProjectVersion(projectGodot []byte) (string, bool) {
-	for _, line := range strings.Split(decodeLossy(projectGodot), "\n") {
+	for line := range strings.SplitSeq(decodeLossy(projectGodot), "\n") {
 		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "config/features=PackedStringArray(")
 		if !ok {
 			continue

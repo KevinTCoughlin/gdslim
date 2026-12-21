@@ -218,8 +218,8 @@ func TestNewMessages(t *testing.T) {
 func TestJudge(t *testing.T) {
 	safe, smallest := template.Presets["safe"], template.Presets["smallest"]
 	ok := Run{Errors: []string{"Failed to load resource favicon.ico"}, Screenshots: map[string]string{"start": "o.png"}}
-	same := Shot{Name: "start", Official: "o.png", Slim: "s.png", Diff: Diff{Pixels: 100}}
-	text := Shot{Name: "start", Official: "o.png", Slim: "s.png", Diff: Diff{Pixels: 10000, Differing: 136, Fraction: 0.0136}}
+	same := Shot{Name: "start", Official: "o.png", Slim: "s.png", Pixels: 100}
+	text := Shot{Name: "start", Official: "o.png", Slim: "s.png", Pixels: 10000, Differing: 136, Fraction: 0.0136}
 	tests := []struct {
 		name     string
 		preset   template.Preset
@@ -231,11 +231,11 @@ func TestJudge(t *testing.T) {
 		{"identical", safe, ok, []Shot{same}, true, ""},
 		{"text differs, safe", safe, ok, []Shot{text}, false, "1.36 % of pixels differ from the official build; the safe preset allows 0 %"},
 		{"text differs, smallest", smallest, ok, []Shot{text}, true, ""},
-		{"too different for smallest", smallest, ok, []Shot{{Name: "start", Official: "o", Slim: "s", Diff: Diff{Pixels: 100, Differing: 3, Fraction: 0.03}}}, false, "allows 2.00 %"},
+		{"too different for smallest", smallest, ok, []Shot{{Name: "start", Official: "o", Slim: "s", Pixels: 100, Differing: 3, Fraction: 0.03}}, false, "allows 2.00 %"},
 		{"slim never starts", safe, Run{Failure: "no first frame after 1m0s"}, []Shot{{Name: "start", Official: "o"}}, false, "the slim build failed: no first frame"},
 		{"new error", safe, Run{Errors: []string{"Failed to load resource favicon.ico", "ERROR: Cannot get class 'Tree'."}}, []Shot{same}, false, "error the official one did not: ERROR: Cannot get class 'Tree'."},
 		{"missing shot", safe, ok, []Shot{{Name: "start", Official: "o"}}, false, "screenshot start: the slim build has none"},
-		{"size differs", safe, ok, []Shot{{Name: "start", Official: "o", Slim: "s", Diff: Diff{SizeMismatch: true, Fraction: 1}}}, false, "differ in size"},
+		{"size differs", safe, ok, []Shot{{Name: "start", Official: "o", Slim: "s", SizeMismatch: true, Fraction: 1}}, false, "differ in size"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -252,7 +252,7 @@ func TestJudge(t *testing.T) {
 	if len(v.Visible) != 1 || !strings.Contains(v.Visible[0], "fallback text server") {
 		t.Errorf("visible changes = %q", v.Visible)
 	}
-	if _, err := Judge(safe, ok, ok, []Shot{{Name: "start", Official: "o", Slim: "s", Diff: Diff{Pixels: 100, Unstable: 51}}}); err == nil ||
+	if _, err := Judge(safe, ok, ok, []Shot{{Name: "start", Official: "o", Slim: "s", Pixels: 100, Unstable: 51}}); err == nil ||
 		!strings.Contains(err.Error(), "fixed seed") {
 		t.Errorf("unstable screenshot: %v", err)
 	}
