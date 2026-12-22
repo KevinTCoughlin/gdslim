@@ -275,11 +275,12 @@ func InspectAPK(ctx context.Context, apk, format, abi, engineName, brotli, cache
 	var info APK
 	found := false
 	for _, f := range r.File {
-		if !strings.HasPrefix(f.Name, lib) {
+		rest, ok := strings.CutPrefix(f.Name, lib)
+		if !ok || rest == "" || strings.Contains(rest, "/") {
 			continue
 		}
-		if path.Base(f.Name) != engineName {
-			info.Libraries = append(info.Libraries, path.Base(f.Name))
+		if rest != engineName {
+			info.Libraries = append(info.Libraries, rest)
 			continue
 		}
 		found = true
