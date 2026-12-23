@@ -487,3 +487,17 @@ func TestClassSourcesOggNeverImported(t *testing.T) {
 		t.Errorf("ClassSources = %v\nwant %v", got, want)
 	}
 }
+
+func TestClassScanMarkerDirectory(t *testing.T) {
+	project := fstest.MapFS{
+		"ui/.gdignore": {Mode: fs.ModeDir},
+		"ui/menu.gd":   {Data: []byte("extends Button")},
+	}
+	got, err := UsedClasses(project, Classes{Is: func(n string) bool { return n == "Button" }}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["Button"]; !ok {
+		t.Errorf("UsedClasses = %v, want Button", got)
+	}
+}

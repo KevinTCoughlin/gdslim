@@ -534,8 +534,8 @@ func walkProject(project fs.FS, dataDir string, excluded Excludes, visit func(p 
 }
 
 func hasFile(project fs.FS, dir, name string) bool {
-	_, err := fs.Stat(project, dir+"/"+name)
-	return err == nil
+	info, err := fs.Stat(project, dir+"/"+name)
+	return err == nil && !info.IsDir()
 }
 
 // suffix is a file's extension as Python's PurePath.suffix gives it: a name
