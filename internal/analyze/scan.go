@@ -333,7 +333,9 @@ func ClassSources(project fs.FS, classes Classes, excluded Excludes) (map[string
 	sources := map[string]Source{}
 	add1 := func(name string, at Source) {
 		old, ok := sources[name]
-		if r, oldR := at.rank(dataDir), old.rank(dataDir); !ok || r < oldR || r == oldR && at.Path == old.Path && at.Line < old.Line {
+		// WalkDir visits main/menu.gd before main.gd, so compare full paths.
+		earlier := at.Path < old.Path || at.Path == old.Path && at.Line < old.Line
+		if r, oldR := at.rank(dataDir), old.rank(dataDir); !ok || r < oldR || r == oldR && earlier {
 			sources[name] = at
 		}
 	}
@@ -421,7 +423,7 @@ func ClassSources(project fs.FS, classes Classes, excluded Excludes) (map[string
 	if err != nil {
 		return sources, err
 	}
-	// In path order, after the walk, so the first of equal rank wins.
+	// Read imported files in path order for deterministic errors.
 	for _, p := range slices.Sorted(maps.Keys(imported)) {
 		info, err := fs.Stat(project, p)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -505,7 +507,7 @@ func projectDataDir(project fs.FS) string {
 }
 
 // walkProject calls visit with each file of the project the editor's file
-// system holds (EditorFileSystem::_scan_new_dir), in path order: it skips
+// system holds (EditorFileSystem::_scan_new_dir), in directory walk order: it skips
 // hidden folders, the project data folder, and any folder that holds a
 // .gdignore file or another project. The export reads the same file system,
 // so it ships none of them. Hidden files are kept: the editor lists them on

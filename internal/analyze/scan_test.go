@@ -216,6 +216,7 @@ func TestClassSources(t *testing.T) {
 		"a.png.import":           {Data: []byte("[deps]\ndest_files=[\"res://.godot/imported/a.ctex\"]\n")},
 		".godot/imported/a.ctex": {Data: []byte("RSRC\x00Image\x00Button")},
 		"a.png.ctex":             {Data: []byte("RSRC\x00Image")},
+		"main/menu.gd":           {Data: []byte("extends Button")},
 		"main.gd":                {Data: []byte("extends Control\n\n# a Timer\nvar t := Timer.new()\n")},
 		"main.tscn":              {Data: []byte("[gd_scene]\n[node type=\"Control\"]\n\xff\n[node type=\"Button\"]\n")},
 		"z/menu.tscn":            {Data: []byte("[node type=\"Label\"]\n")},
