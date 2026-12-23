@@ -191,17 +191,28 @@ var hostName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?)(\.[a-z0-9]([
 // without a port. It returns it lower-cased.
 func ParseHost(v string) (string, error) {
 	v = strings.ToLower(strings.TrimSpace(v))
-	h := v
 	if host, port, err := net.SplitHostPort(v); err == nil {
 		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
 			return "", fmt.Errorf("-host %q: bad port", v)
 		}
-		h = host
+		if hostName.MatchString(v) {
+			return strings.TrimSuffix(strings.Replace(v, ".:", ":", 1), "."), nil
+		}
+		if addr, err := netip.ParseAddr(host); err == nil && (!strings.HasPrefix(v, "[") || addr.Is6()) {
+			return v, nil
+		}
+		return "", fmt.Errorf("-host %q: want a host name or an IP address, with or without a port", v)
 	}
 	if hostName.MatchString(v) {
-		return strings.TrimSuffix(strings.Replace(v, ".:", ":", 1), "."), nil
+		return strings.TrimSuffix(v, "."), nil
 	}
-	if _, err := netip.ParseAddr(strings.Trim(h, "[]")); err == nil {
+	if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
+		if addr, err := netip.ParseAddr(v[1 : len(v)-1]); err == nil && addr.Is6() {
+			return v[1 : len(v)-1], nil
+		}
+		return "", fmt.Errorf("-host %q: want a host name or an IP address, with or without a port", v)
+	}
+	if _, err := netip.ParseAddr(v); err == nil {
 		return v, nil
 	}
 	return "", fmt.Errorf("-host %q: want a host name or an IP address, with or without a port", v)
@@ -258,6 +269,9 @@ func (s *Server) hostAllowed(r *http.Request) bool {
 	name, _, err := net.SplitHostPort(host)
 	if err != nil {
 		name = host
+		if strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]") {
+			name = name[1 : len(name)-1]
+		}
 	}
 	name = strings.TrimSuffix(name, ".")
 	if name == "" {

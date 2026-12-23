@@ -127,13 +127,54 @@ func TestParseHost(t *testing.T) {
 	for in, want := range map[string]string{
 		"gdslim.lan": "gdslim.lan", "GDSLIM.lan:8370": "gdslim.lan:8370", "example.com.": "example.com",
 		"192.0.2.1": "192.0.2.1", "192.0.2.1:80": "192.0.2.1:80", "[2001:db8::1]:8370": "[2001:db8::1]:8370", "2001:db8::1": "2001:db8::1",
-		"": "", "*": "", "a b": "", "a/b": "", "-a.lan": "", "a.lan:99999": "", "[2001:db8::1]:0": "", "evil.example/": "",
+		"[2001:db8::1]": "2001:db8::1",
+		"":              "", "*": "", "a b": "", "a/b": "", "-a.lan": "", "a.lan:99999": "", "[2001:db8::1]:0": "", "evil.example/": "",
+		"[192.0.2.1]": "", "[[2001:db8::1]]": "",
 	} {
 		got, err := ParseHost(in)
 		if (err != nil) != (want == "") || got != want {
 			t.Errorf("ParseHost(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
+}
+
+func TestHostCheckIPv6Allowlist(t *testing.T) {
+	lan := &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8370}
+	for _, flagVal := range []string{"2001:db8::1", "[2001:db8::1]"} {
+		t.Run("portless_"+flagVal, func(t *testing.T) {
+			parsed, err := ParseHost(flagVal)
+			if err != nil {
+				t.Fatalf("ParseHost(%q): %v", flagVal, err)
+			}
+			ts := newServer(t, func(s *Server) { s.AllowHosts(lan, []string{parsed}) })
+			for host, want := range map[string]int{
+				"[2001:db8::1]":      200,
+				"[2001:db8::1]:8370": 200,
+				"[2001:db8::2]":      421,
+				"[2001:db8::2]:8370": 421,
+			} {
+				if resp := hostRequest(t, ts.URL+"/", "GET", host, nil, nil); resp.StatusCode != want {
+					t.Errorf("flag %q, Host %q: %s, want %d", flagVal, host, resp.Status, want)
+				}
+			}
+		})
+	}
+	t.Run("with_port", func(t *testing.T) {
+		parsed, err := ParseHost("[2001:db8::1]:8370")
+		if err != nil {
+			t.Fatalf("ParseHost: %v", err)
+		}
+		ts := newServer(t, func(s *Server) { s.AllowHosts(lan, []string{parsed}) })
+		for host, want := range map[string]int{
+			"[2001:db8::1]:8370": 200,
+			"[2001:db8::1]":      421,
+			"[2001:db8::1]:9999": 421,
+		} {
+			if resp := hostRequest(t, ts.URL+"/", "GET", host, nil, nil); resp.StatusCode != want {
+				t.Errorf("Host %q: %s, want %d", host, resp.Status, want)
+			}
+		}
+	})
 }
 
 // An idle kept-alive connection, and one that never sends its request,
