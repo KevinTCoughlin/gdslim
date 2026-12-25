@@ -777,6 +777,45 @@ func TestKeyCoversTheEnvironmentAndTree(t *testing.T) {
 	}
 }
 
+// TestGitStateIgnoresSConsRecord: gdslim's own lock and SCons record files
+// do not change the source tree's cache key even when bin/ is not gitignored.
+func TestGitStateIgnoresSConsRecord(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	tc, _ := fakeToolchain(t)
+	ctx := context.Background()
+	gitIn := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", tc.GodotSrc, "-c", "user.name=t", "-c", "user.email=t@t",
+			"-c", "commit.gpgsign=false"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitIn("init", "-q")
+	gitIn("add", ".")
+	gitIn("commit", "-q", "-m", "4.8")
+
+	clean, err := tc.Inputs(ctx)
+	must(t, err)
+	unlock, err := lockTree(ctx, tc.GodotSrc, io.Discard, "a test")
+	must(t, err)
+	defer unlock()
+	remove, err := recordSCons(tc.GodotSrc, os.Getpid(), strings.Repeat("a", 64))
+	must(t, err)
+	defer remove()
+	tmpRecord := filepath.Join(tc.GodotSrc, filepath.FromSlash(SConsName)+".tmp")
+	must(t, os.WriteFile(tmpRecord, []byte("{}\n"), 0o644))
+	defer func() { _ = os.Remove(tmpRecord) }()
+
+	got, err := tc.Inputs(ctx)
+	must(t, err)
+	if got["source"] != clean["source"] {
+		t.Errorf("source input with gdslim control files = %q, want clean commit %q", got["source"], clean["source"])
+	}
+}
+
 func TestTemplateExplainsMissingTools(t *testing.T) {
 	tc, _ := fakeToolchain(t)
 	cache := t.TempDir()

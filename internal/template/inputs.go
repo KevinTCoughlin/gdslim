@@ -149,9 +149,9 @@ func gitState(ctx context.Context, src string) (string, error) {
 		return "", fmt.Errorf("reading the git state of %s: %w", src, err)
 	}
 	commit := strings.TrimSpace(string(head))
-	// The lock is gdslim's own file, not a change to the source.
-	exclude := ":(exclude)" + LockName
-	status, err := git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".", exclude)
+	// The lock and SCons record are gdslim's own files, not changes to the source.
+	excludes := []string{":(exclude)" + LockName, ":(exclude)" + SConsName, ":(exclude)" + SConsName + ".tmp"}
+	status, err := git(append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."}, excludes...)...)
 	if err != nil {
 		return "", fmt.Errorf("reading the git state of %s: %w", src, err)
 	}
@@ -159,12 +159,12 @@ func gitState(ctx context.Context, src string) (string, error) {
 		return commit, nil
 	}
 	h := sha256.New()
-	diff, err := git("diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--", ".", exclude)
+	diff, err := git(append([]string{"diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--", "."}, excludes...)...)
 	if err != nil {
 		return "", fmt.Errorf("reading the local changes in %s: %w", src, err)
 	}
 	h.Write(diff)
-	untracked, err := git("ls-files", "-z", "--others", "--exclude-standard", "--", ".", exclude)
+	untracked, err := git(append([]string{"ls-files", "-z", "--others", "--exclude-standard", "--", "."}, excludes...)...)
 	if err != nil {
 		return "", fmt.Errorf("reading the local changes in %s: %w", src, err)
 	}
