@@ -64,14 +64,12 @@ func TestGone(t *testing.T) {
 	}
 	// Not yet waited for: a zombie, which has exited, once the signal
 	// lands.
-	if runtime.GOOS == "linux" {
-		deadline := time.Now().Add(5 * time.Second)
-		for !o.Gone() && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
-		if !o.Gone() {
-			t.Error("the killed child, not yet waited for, is not gone")
-		}
+	deadline := time.Now().Add(5 * time.Second)
+	for !o.Gone() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !o.Gone() {
+		t.Error("the killed child, not yet waited for, is not gone")
 	}
 	_ = child.Wait()
 	if !o.Gone() {
