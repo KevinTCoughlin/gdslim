@@ -280,7 +280,9 @@ func InspectAPK(ctx context.Context, apk, format, abi, engineName, brotli, cache
 			continue
 		}
 		if rest != engineName {
-			info.Libraries = append(info.Libraries, rest)
+			if strings.HasSuffix(rest, ".so") {
+				info.Libraries = append(info.Libraries, rest)
+			}
 			continue
 		}
 		found = true
