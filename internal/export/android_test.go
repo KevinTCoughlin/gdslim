@@ -203,6 +203,7 @@ func TestInspectAPK(t *testing.T) {
 		"lib/arm64-v8a/libgodot_android.so", engine,
 		"lib/arm64-v8a/nested/libgodot_android.so", "nested",
 		"lib/arm64-v8a/libgame.so", "extension",
+		"lib/arm64-v8a/README.txt", "metadata",
 		"lib/arm64-v8a/libc++_shared.so", "stl",
 		"lib/x86_64/libgodot_android.so", "other")
 	info, err := InspectAPK(context.Background(), apk, FormatAPK, "arm64-v8a", "libgodot_android.so", "", t.TempDir())
