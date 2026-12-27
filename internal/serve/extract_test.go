@@ -80,6 +80,39 @@ func TestExtractZip(t *testing.T) {
 	}
 }
 
+func TestExtractZipBackslashDir(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "out")
+	data := makeZip(t,
+		entry{name: `game\`},
+		entry{name: `game\empty\`},
+		entry{name: `game\project.godot`, body: "config_version=5\n"},
+		entry{name: `game\scenes\`},
+		entry{name: `game\scenes\main.tscn`, body: "[gd_scene]\n"},
+	)
+	if err := extractBytes(t, data, dst, testLimits); err != nil {
+		t.Fatalf("extractZip failed on backslash directory entries: %v", err)
+	}
+	for _, dir := range []string{"game", "game/empty", "game/scenes"} {
+		fi, err := os.Lstat(filepath.Join(dst, filepath.FromSlash(dir)))
+		if err != nil || !fi.IsDir() {
+			t.Errorf("%s: fi=%v, err=%v; want directory", dir, fi, err)
+		}
+	}
+	for name, want := range map[string]string{
+		"game/project.godot":    "config_version=5\n",
+		"game/scenes/main.tscn": "[gd_scene]\n",
+	} {
+		got, err := os.ReadFile(filepath.Join(dst, filepath.FromSlash(name)))
+		if err != nil || string(got) != want {
+			t.Errorf("%s: %q, %v; want %q", name, got, err, want)
+		}
+	}
+	root, err := projectRoot(dst)
+	if err != nil || root != filepath.Join(dst, "game") {
+		t.Errorf("projectRoot = %q, %v; want the game folder", root, err)
+	}
+}
+
 func TestExtractZipRefuses(t *testing.T) {
 	big := strings.Repeat("x", int(testLimits.File)+1)
 	many := make([]entry, testLimits.Files+1)
