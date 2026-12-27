@@ -359,7 +359,7 @@ func InstallGradleTemplate(sourceZip, project, version string) error {
 			return fmt.Errorf("%s: the entry %q leaves the archive's folder", sourceZip, f.Name)
 		}
 		target := filepath.Join(build, filepath.FromSlash(f.Name))
-		if strings.HasSuffix(f.Name, "/") {
+		if f.Mode().IsDir() || strings.HasSuffix(f.Name, "/") {
 			if err := os.MkdirAll(target, 0o755); err != nil {
 				return err
 			}

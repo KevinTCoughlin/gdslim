@@ -444,3 +444,36 @@ func TestSetGradleEngineKeepsFolderEntries(t *testing.T) {
 		t.Errorf("AAR = %q", got)
 	}
 }
+
+func TestInstallGradleTemplateHandlesModeDir(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "android_source.zip")
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	folder := &zip.FileHeader{Name: "libs/release"}
+	folder.SetMode(os.ModeDir | 0o755)
+	if _, err := w.CreateHeader(folder); err != nil {
+		t.Fatal(err)
+	}
+	e, err := w.Create("libs/release/keep.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Write([]byte("ok")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	project := filepath.Join(dir, "project")
+	if err := InstallGradleTemplate(source, project, "4.8.stable"); err != nil {
+		t.Fatalf("InstallGradleTemplate failed on mode-only directory entry: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(project, "android", "build", "libs", "release", "keep.txt"))
+	if err != nil || string(got) != "ok" {
+		t.Fatalf("keep.txt = %q, %v; want %q", got, err, "ok")
+	}
+}
