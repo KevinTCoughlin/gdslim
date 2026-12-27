@@ -99,7 +99,7 @@ func extractZip(zr *zip.Reader, dst string, l Limits) error {
 			}
 		}
 		mode := f.Mode()
-		dir := mode.IsDir() || strings.HasSuffix(f.Name, "/")
+		dir := mode.IsDir() || strings.HasSuffix(f.Name, "/") || strings.HasSuffix(f.Name, `\`)
 		// A file whose path another entry's name makes a folder (a, and
 		// a/b) can't be extracted: refused here, as the archive's fault,
 		// not halfway through writing it. Case-folded, as seen is.
