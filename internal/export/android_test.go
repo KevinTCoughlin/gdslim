@@ -222,6 +222,12 @@ func TestInspectAPK(t *testing.T) {
 	// part of the APK, compressed or not, is the bytes it takes there.
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
+	// A ZIP directory can be marked by mode alone, without a trailing slash.
+	directory := &zip.FileHeader{Name: "lib/arm64-v8a/libdir.so"}
+	directory.SetMode(os.ModeDir | 0o755)
+	if _, err := w.CreateHeader(directory); err != nil {
+		t.Fatal(err)
+	}
 	e, err := w.CreateHeader(&zip.FileHeader{Name: "lib/arm64-v8a/libgodot_android.so", Method: zip.Deflate})
 	if err != nil {
 		t.Fatal(err)
@@ -238,6 +244,9 @@ func TestInspectAPK(t *testing.T) {
 	info, err = InspectAPK(context.Background(), apk, FormatAPK, "arm64-v8a", "libgodot_android.so", "", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(info.Libraries) != 0 {
+		t.Errorf("unexpected libraries: %v", info.Libraries)
 	}
 	if info.EngineSize != int64(len(engine)) || info.Engine.Raw >= info.EngineSize || info.Engine.Raw == 0 || info.Engine.Gzip != info.Engine.Raw || info.Engine.Brotli != 0 {
 		t.Errorf("deflated: info = %+v", info)

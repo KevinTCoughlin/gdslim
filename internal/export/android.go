@@ -276,7 +276,7 @@ func InspectAPK(ctx context.Context, apk, format, abi, engineName, brotli, cache
 	found := false
 	for _, f := range r.File {
 		rest, ok := strings.CutPrefix(f.Name, lib)
-		if !ok || rest == "" || strings.Contains(rest, "/") {
+		if !ok || rest == "" || strings.Contains(rest, "/") || f.Mode().IsDir() {
 			continue
 		}
 		if rest != engineName {
