@@ -34,8 +34,15 @@ case "$*" in
 		echo '  Display: mDisplayId=1'
 		echo '    init=800x600 cur=800x600'
 		if [[ $scenario == secondary ]]; then echo 'mCurrentFocus=Window{abc u0 org.test.gdslim/.Main}'; fi ;;
-	"logcat "*) [[ $scenario != nolog ]] ;;
-	"shell pidof "*) echo 123 ;;
+	"logcat "*)
+		if [[ $scenario == nolog ]]; then exit 1; fi
+		if [[ $scenario == lookalike_err ]] && grep -q 'slim/game.apk' "$calls"; then
+			echo "12-27 10:00:00.123   999   999 E AndroidRuntime: FATAL EXCEPTION: orgXtestXgdslim"
+		elif [[ $scenario == multipid_err ]] && grep -q 'slim/game.apk' "$calls"; then
+			echo "12-27 10:00:00.123   456   456 E Godot: ERROR: boom"
+		fi ;;
+	"shell pidof "*)
+		if [[ $scenario == multipid_err ]]; then echo "123 456"; else echo 123; fi ;;
 	"exec-out screencap -p") echo screenshot ;;
 esac
 FAKE
@@ -68,3 +75,5 @@ check nolog 4 2 6 2
 check nosize 1 1 0 0
 check signal 143 1 0 0
 check secondary 4 2 0 0
+check lookalike_err 0 2 6 2
+check multipid_err 3 2 6 2

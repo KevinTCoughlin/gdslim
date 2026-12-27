@@ -154,10 +154,13 @@ run() {
 		interrupted=yes
 	fi
 	# This app's lines: by its process id, and whatever names the package.
-	if [ -n "$pid" ]; then
-		grep -E "^[0-9-]+ +[0-9:.]+ +$pid +|$pkg" "$dir/logcat-all.txt" >"$dir/logcat.txt" || true
+	local pkg_re pid_re
+	pkg_re=$(printf '%s' "$pkg" | sed 's/[][\.^$*+?(){}|]/\\&/g')
+	pid_re=$(printf '%s\n' "$pid" | tr -s '[:space:]' '\n' | grep -E '^[0-9]+$' | paste -sd'|' - || true)
+	if [ -n "$pid_re" ]; then
+		grep -E "^[0-9-]+ +[0-9:.]+ +($pid_re) +|$pkg_re" "$dir/logcat-all.txt" >"$dir/logcat.txt" || true
 	else
-		grep -E "$pkg|godot|Godot" "$dir/logcat-all.txt" >"$dir/logcat.txt" || true
+		grep -E "$pkg_re|godot|Godot" "$dir/logcat-all.txt" >"$dir/logcat.txt" || true
 	fi
 	rm -f "$dir/logcat-all.txt"
 	# Godot's own errors, without the timestamps and process ids that differ
