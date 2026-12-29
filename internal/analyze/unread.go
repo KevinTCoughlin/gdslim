@@ -278,7 +278,7 @@ func addNamed(project fs.FS, p string, named map[string]bool) {
 			named[q] = true
 		}
 	}
-	if suffix(p) != ".gdextension" {
+	if strings.ToLower(suffix(p)) != ".gdextension" {
 		return
 	}
 	values, err := ParseConfig(data)
