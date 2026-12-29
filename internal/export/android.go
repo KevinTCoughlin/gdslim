@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -341,6 +342,38 @@ func brotliBytes(ctx context.Context, brotli string, data []byte) (int64, error)
 // editor's "Install Android Build Template" does. version is the template
 // folder's name, such as 4.8.stable.
 func InstallGradleTemplate(sourceZip, project, version string) error {
+	r, err := zip.OpenReader(sourceZip)
+	if err != nil {
+		return fmt.Errorf("%s: %w", sourceZip, err)
+	}
+	defer func() { _ = r.Close() }()
+	type entry struct {
+		file *zip.File
+		name string
+		dir  bool
+	}
+	entries := make([]entry, 0, len(r.File))
+	for _, f := range r.File {
+		name, err := gradleEntryName(f.Name)
+		if err != nil {
+			return fmt.Errorf("%s: %w", sourceZip, err)
+		}
+		mode := f.Mode()
+		dir := mode.IsDir() || strings.HasSuffix(f.Name, "/") || strings.HasSuffix(f.Name, `\`)
+		switch {
+		case mode&fs.ModeSymlink != 0:
+			return fmt.Errorf("%s: the entry %q is a symbolic link", sourceZip, f.Name)
+		case !dir && !mode.IsRegular():
+			return fmt.Errorf("%s: the entry %q is not a regular file (%v)", sourceZip, f.Name, mode.Type())
+		}
+		if name == "." {
+			if !dir {
+				return fmt.Errorf("%s: the entry %q leaves the archive's folder", sourceZip, f.Name)
+			}
+			continue
+		}
+		entries = append(entries, entry{file: f, name: name, dir: dir})
+	}
 	android := filepath.Join(project, "android")
 	build := filepath.Join(android, "build")
 	if err := os.RemoveAll(build); err != nil {
@@ -349,31 +382,30 @@ func InstallGradleTemplate(sourceZip, project, version string) error {
 	if err := os.MkdirAll(build, 0o755); err != nil {
 		return err
 	}
-	r, err := zip.OpenReader(sourceZip)
+	root, err := os.OpenRoot(build)
 	if err != nil {
-		return fmt.Errorf("%s: %w", sourceZip, err)
+		return err
 	}
-	defer func() { _ = r.Close() }()
-	for _, f := range r.File {
-		if !filepath.IsLocal(filepath.FromSlash(f.Name)) {
-			return fmt.Errorf("%s: the entry %q leaves the archive's folder", sourceZip, f.Name)
-		}
-		target := filepath.Join(build, filepath.FromSlash(f.Name))
-		if strings.HasSuffix(f.Name, "/") {
-			if err := os.MkdirAll(target, 0o755); err != nil {
+	defer func() { _ = root.Close() }()
+	for _, e := range entries {
+		local := filepath.FromSlash(e.name)
+		if e.dir {
+			if err := root.MkdirAll(local, 0o755); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
+		if parent := filepath.Dir(local); parent != "." {
+			if err := root.MkdirAll(parent, 0o755); err != nil {
+				return err
+			}
 		}
 		mode := os.FileMode(0o644)
-		if f.Mode()&0o111 != 0 || path.Base(f.Name) == "gradlew" {
+		if e.file.Mode()&0o111 != 0 || path.Base(e.name) == "gradlew" {
 			mode = 0o755
 		}
-		if err := extract(f, target, mode); err != nil {
-			return fmt.Errorf("%s: %s: %w", sourceZip, f.Name, err)
+		if err := extract(root, e.file, local, mode); err != nil {
+			return fmt.Errorf("%s: %s: %w", sourceZip, e.file.Name, err)
 		}
 	}
 	// The editor keeps its file system out of the Gradle project, and
@@ -384,13 +416,28 @@ func InstallGradleTemplate(sourceZip, project, version string) error {
 	return os.WriteFile(filepath.Join(android, ".build_version"), []byte(version+"\n"), 0o644)
 }
 
-func extract(f *zip.File, target string, mode os.FileMode) error {
+func gradleEntryName(name string) (string, error) {
+	n := strings.ReplaceAll(name, `\`, "/")
+	if n == "" || strings.ContainsRune(n, 0) || strings.HasPrefix(n, "/") {
+		return "", fmt.Errorf("the entry %q leaves the archive's folder", name)
+	}
+	n = path.Clean(n)
+	if n == "." {
+		return n, nil
+	}
+	if !fs.ValidPath(n) || !filepath.IsLocal(filepath.FromSlash(n)) {
+		return "", fmt.Errorf("the entry %q leaves the archive's folder", name)
+	}
+	return n, nil
+}
+
+func extract(root *os.Root, f *zip.File, target string, mode os.FileMode) error {
 	in, err := f.Open()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	out, err := root.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
