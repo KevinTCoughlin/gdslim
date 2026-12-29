@@ -119,6 +119,39 @@ func TestProjectUnreadBrokenPresets(t *testing.T) {
 	}
 }
 
+// TestProjectUnreadUppercaseGDExtension: namingFile matches .gdextension
+// case-insensitively, so addNamed must also parse libraries and dependencies
+// from an uppercase .GDEXTENSION file rather than dropping them.
+func TestProjectUnreadUppercaseGDExtension(t *testing.T) {
+	u, err := ProjectUnread(fstest.MapFS{
+		"project.godot": {Data: []byte("config_version=5\n")},
+		"game.GDEXTENSION": {Data: []byte(
+			"[libraries]\n" +
+				"android.release.arm64 = \"target/aarch64-linux-android/release/libgame.so\"\n" +
+				"[dependencies]\n" +
+				"android.release.arm64 = {\"target/aarch64-linux-android/release/deps/libdep.so\": \"\"}\n",
+		)},
+		"target/CACHEDIR.TAG":                                 {Data: []byte(cacheTag)},
+		"target/aarch64-linux-android/release/libgame.so":     {Data: []byte("lib")},
+		"target/aarch64-linux-android/release/deps/libdep.so": {Data: []byte("dep")},
+		"target/aarch64-linux-android/release/deps/other.o":   {Data: []byte("obj")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, keep := range []string{
+		"target/aarch64-linux-android/release/libgame.so",
+		"target/aarch64-linux-android/release/deps/libdep.so",
+	} {
+		if u.LeftOut(keep) {
+			t.Errorf("left out %s named by game.GDEXTENSION", keep)
+		}
+	}
+	if !u.LeftOut("target/aarch64-linux-android/release/deps/other.o") {
+		t.Errorf("expected unreferenced other.o to be left out")
+	}
+}
+
 // FuzzProjectUnread: no file text makes it fail or leave out a file the
 // editor lists.
 func FuzzProjectUnread(f *testing.F) {
