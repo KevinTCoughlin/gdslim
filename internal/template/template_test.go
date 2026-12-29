@@ -984,3 +984,62 @@ func FuzzCheckedProfileStaysChecked(f *testing.F) {
 		}
 	})
 }
+
+func TestRemoveOutputsMetacharacters(t *testing.T) {
+	root := t.TempDir()
+	// Square brackets are invalid glob syntax in filepath.Glob.
+	bracketBin := filepath.Join(root, "godot[4.8]", "bin")
+	if err := os.MkdirAll(bracketBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stem := "godot.web.template_release.wasm32.nothreads"
+	built := filepath.Join(bracketBin, stem+".zip")
+	for _, name := range []string{stem + ".zip", stem + ".wasm", stem + ".js", "other.wasm"} {
+		if err := os.WriteFile(filepath.Join(bracketBin, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := removeOutputs(built, Variant{}); err != nil {
+		t.Fatalf("removeOutputs web in %s: %v", bracketBin, err)
+	}
+	for _, removed := range []string{stem + ".zip", stem + ".wasm", stem + ".js"} {
+		if _, err := os.Stat(filepath.Join(bracketBin, removed)); !os.IsNotExist(err) {
+			t.Errorf("%s should be removed, stat err = %v", removed, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(bracketBin, "other.wasm")); err != nil {
+		t.Errorf("other.wasm should remain: %v", err)
+	}
+
+	androidLib := filepath.Join(bracketBin, "libgodot_android.so")
+	if err := os.WriteFile(androidLib, []byte("so"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeOutputs(androidLib, AndroidVariant()); err != nil {
+		t.Fatalf("removeOutputs android in %s: %v", bracketBin, err)
+	}
+	if _, err := os.Stat(androidLib); !os.IsNotExist(err) {
+		t.Errorf("libgodot_android.so should be removed, stat err = %v", err)
+	}
+
+	// Wildcards in the parent directory must not match sibling directories.
+	wildBin := filepath.Join(root, "godot-?", "bin")
+	siblingBin := filepath.Join(root, "godot-a", "bin")
+	for _, dir := range []string{wildBin, siblingBin} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, stem+".zip"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := removeOutputs(filepath.Join(wildBin, stem+".zip"), Variant{}); err != nil {
+		t.Fatalf("removeOutputs web in %s: %v", wildBin, err)
+	}
+	if _, err := os.Stat(filepath.Join(wildBin, stem+".zip")); !os.IsNotExist(err) {
+		t.Errorf("target zip should be removed, stat err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(siblingBin, stem+".zip")); err != nil {
+		t.Errorf("sibling directory zip must not be removed: %v", err)
+	}
+}
