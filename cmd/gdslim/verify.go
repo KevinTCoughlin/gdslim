@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -119,8 +120,8 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "gdslim verify: -tolerance %d: want 0 to 255\n", *tolerance)
 		return 2
 	}
-	if *mbps < 0 || *loads < 1 || *latency < 0 {
-		_, _ = fmt.Fprintf(stderr, "gdslim verify: want -mbps >= 0, -latency >= 0 and -loads >= 1\n")
+	if !(*mbps >= 0) || math.IsInf(*mbps, 0) || *loads < 1 || *latency < 0 {
+		_, _ = fmt.Fprintf(stderr, "gdslim verify: want finite -mbps >= 0, -latency >= 0 and -loads >= 1\n")
 		return 2
 	}
 	text := verify.DefaultScenario

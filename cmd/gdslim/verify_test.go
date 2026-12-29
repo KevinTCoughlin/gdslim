@@ -35,7 +35,15 @@ func TestFirstFrameLine(t *testing.T) {
 }
 
 func TestVerifyFlags(t *testing.T) {
-	for _, args := range [][]string{{"-mbps", "-1", "x"}, {"-loads", "0", "x"}, {"-latency", "-1s", "x"}} {
+	for _, args := range [][]string{
+		{"-mbps", "-1", "x"},
+		{"-mbps", "NaN", "x"},
+		{"-mbps", "+Inf", "x"},
+		{"-mbps", "Inf", "x"},
+		{"-mbps", "-Inf", "x"},
+		{"-loads", "0", "x"},
+		{"-latency", "-1s", "x"},
+	} {
 		var out, errs strings.Builder
 		if code := runVerify(args, &out, &errs); code != 2 {
 			t.Errorf("%q: exit %d, want 2 (%s)", args, code, errs.String())
