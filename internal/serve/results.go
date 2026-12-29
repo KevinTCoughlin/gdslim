@@ -226,7 +226,7 @@ func downloadable(rel string) bool {
 	case "slim", "official", "baseline", "verify", "logs":
 		return rel != top // a file in it, not the folder
 	case "build.json", "verify.json", "analyze.json", "gdslim.gdbuild":
-		return true
+		return rel == top
 	}
 	return false
 }

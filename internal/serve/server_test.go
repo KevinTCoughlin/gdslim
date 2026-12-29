@@ -617,3 +617,42 @@ func TestSubmitLongFileName(t *testing.T) {
 		t.Errorf("job name of %d bytes", len(jobs[0].Name))
 	}
 }
+
+func TestDownloadableSingleFileSubpaths(t *testing.T) {
+	ts := newServer(t, nil)
+	resp := ts.post(t, "/jobs", map[string]string{"project": string(makeZip(t, project))}, nil)
+	id := strings.TrimPrefix(resp.Header.Get("Location"), "/jobs/")
+	waitState(t, ts.m, id, Done)
+	out := filepath.Join(ts.m.JobDir(id), outDir)
+
+	for _, name := range []string{"build.json", "verify.json", "analyze.json", "gdslim.gdbuild"} {
+		if !downloadable(name) {
+			t.Errorf("downloadable(%q) = false, want true", name)
+		}
+		sub := name + "/secret"
+		if downloadable(sub) {
+			t.Errorf("downloadable(%q) = true, want false", sub)
+		}
+		r := Results{ID: id, Out: out}
+		if got := r.Link(filepath.Join(out, name, "secret")); got != "" {
+			t.Errorf("Link(%s) = %q, want empty", sub, got)
+		}
+	}
+
+	// Even if a job replaces a single-file report name with a directory,
+	// serving files under it must be refused.
+	dir := filepath.Join(out, "verify.json")
+	if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fileResp, body := ts.get(t, "/jobs/"+id+"/files/verify.json/secret.txt")
+	if fileResp.StatusCode != http.StatusNotFound {
+		t.Errorf("GET verify.json/secret.txt: %s (%q), want 404", fileResp.Status, body)
+	}
+}
