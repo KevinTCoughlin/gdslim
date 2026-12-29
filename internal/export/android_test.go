@@ -228,6 +228,15 @@ func TestInspectAPK(t *testing.T) {
 	if _, err := w.CreateHeader(directory); err != nil {
 		t.Fatal(err)
 	}
+	link := &zip.FileHeader{Name: "lib/arm64-v8a/liblink.so"}
+	link.SetMode(os.ModeSymlink | 0o777)
+	target, err := w.CreateHeader(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.Write([]byte("libgodot_android.so")); err != nil {
+		t.Fatal(err)
+	}
 	e, err := w.CreateHeader(&zip.FileHeader{Name: "lib/arm64-v8a/libgodot_android.so", Method: zip.Deflate})
 	if err != nil {
 		t.Fatal(err)
