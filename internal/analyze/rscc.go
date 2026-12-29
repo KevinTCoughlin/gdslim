@@ -47,6 +47,12 @@ var compressionNames = map[uint32]string{
 // each 4 bytes.
 const rsccHeaderSize = 16
 
+// largeRSCCBlock is the threshold above which DecompressRSCC decodes a block
+// incrementally (or validates the mode's expansion bound) rather than
+// growing the output buffer to the declared block size up front. Godot
+// writes 4096-byte blocks.
+const largeRSCCBlock = 64 << 10
+
 // DecompressRSCC returns what a compressed resource holds: a binary resource
 // without its "RSRC" magic, which the compressed file's own magic replaces
 // (ResourceLoaderBinary::open). It reads the file as Godot 4.8's
@@ -103,13 +109,106 @@ func DecompressRSCC(data []byte, limit uint64) ([]byte, error) {
 		if i == count-1 {
 			want = total % blockSize
 		}
+		if want > 0 && csize == 0 {
+			return nil, fmt.Errorf("compressed resource block %d of %d (%s): compressed block is empty, want %d bytes", i+1, count, compressionNames[mode], want)
+		}
+		src := data[offset : offset+csize]
+		if want > largeRSCCBlock {
+			out, err = appendDecodedLarge(out, mode, want, src)
+			if err != nil {
+				return nil, fmt.Errorf("compressed resource block %d of %d (%s): %w", i+1, count, compressionNames[mode], err)
+			}
+			offset += csize
+			continue
+		}
 		out = slices.Grow(out, int(want))
 		n := len(out)
-		if err := decode(out[n:n+int(want)], data[offset:offset+csize]); err != nil {
+		if err := decode(out[n:n+int(want)], src); err != nil {
 			return nil, fmt.Errorf("compressed resource block %d of %d (%s): %w", i+1, count, compressionNames[mode], err)
 		}
 		out = out[:n+int(want)]
 		offset += csize
+	}
+	return out, nil
+}
+
+// appendDecodedLarge appends a decoded block larger than largeRSCCBlock to
+// out without allocating want bytes before decoding starts.
+func appendDecodedLarge(out []byte, mode uint32, want uint64, src []byte) ([]byte, error) {
+	switch mode {
+	case modeFastLZ:
+		// FastLZ level 1 and 2 expand at most 255 output bytes per input byte
+		// (long matches add 255 bytes per 0xff extension byte).
+		if uint64(len(src)) < (want-1)/255+1 {
+			return nil, fmt.Errorf("FastLZ block of %d bytes cannot decompress to %d bytes", len(src), want)
+		}
+		out = slices.Grow(out, int(want))
+		n := len(out)
+		if err := decodeFastLZBlock(out[n:n+int(want)], src); err != nil {
+			return nil, err
+		}
+		return out[:n+int(want)], nil
+	case modeDeflate:
+		r, err := zlib.NewReader(bytes.NewReader(src))
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = r.Close() }()
+		return readExactlyGrow(out, r, want, uint64(len(src))*4)
+	case modeGzip:
+		r, err := gzip.NewReader(bytes.NewReader(src))
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = r.Close() }()
+		r.Multistream(false)
+		return readExactlyGrow(out, r, want, uint64(len(src))*4)
+	case modeZstd:
+		dec, err := zstd.NewReader(bytes.NewReader(src),
+			zstd.WithDecoderConcurrency(1),
+			zstd.WithDecoderLowmem(true),
+			zstd.WithDecoderMaxMemory(maxResourceSize))
+		if err != nil {
+			return nil, err
+		}
+		defer dec.Close()
+		return readExactlyGrow(out, dec, want, uint64(len(src))*4)
+	}
+	return nil, fmt.Errorf("compressed resource has unknown compression mode %d", mode)
+}
+
+// readExactlyGrow appends exactly want bytes from r to out, growing out
+// incrementally as bytes arrive so a short corrupt block claiming a huge size
+// fails without allocating want bytes up front.
+func readExactlyGrow(out []byte, r io.Reader, want, hint uint64) ([]byte, error) {
+	var read uint64
+	chunk := min(want, max(hint, 4096))
+	for read < want {
+		need := min(chunk, want-read)
+		out = slices.Grow(out, int(need))
+		buf := out[len(out) : len(out)+int(need)]
+		n, err := io.ReadFull(r, buf)
+		read += uint64(n)
+		out = out[:len(out)+n]
+		if err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return nil, fmt.Errorf("decompresses to %d bytes, want %d", read, want)
+			}
+			return nil, err
+		}
+		rem := want - read
+		if chunk < rem/2 {
+			chunk *= 2
+		} else {
+			chunk = rem
+		}
+	}
+	extra, err := io.Copy(io.Discard, io.LimitReader(r, 1))
+	if err != nil {
+		return nil, err
+	}
+	if extra > 0 {
+		return nil, fmt.Errorf("decompresses to more than %d bytes", want)
 	}
 	return out, nil
 }

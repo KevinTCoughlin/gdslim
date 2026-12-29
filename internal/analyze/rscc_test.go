@@ -2,12 +2,17 @@ package analyze
 
 import (
 	"bytes"
+	"compress/gzip"
+	"compress/zlib"
 	"encoding/binary"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 func readTestdata(t testing.TB, name string) []byte {
@@ -281,5 +286,98 @@ func TestDecodeFastLZFarMatchAtEnd(t *testing.T) {
 	n, err := DecodeFastLZ(dst, append(append(slices.Clone(src), far...), 0, 'b'))
 	if err != nil || n != 8204 || dst[8200] != 'a' || dst[8203] != 'b' {
 		t.Errorf("DecodeFastLZ = %d, %v", n, err)
+	}
+}
+
+// TestDecompressRSCCShortHugeBlock: a tiny corrupt RSCC file that claims a
+// large block size and total size must fail without allocating that buffer
+// up front.
+func TestDecompressRSCCShortHugeBlock(t *testing.T) {
+	const claim = 64 << 20
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"fastlz empty", rscc(modeFastLZ, claim, claim, 0, 0)},
+		{"fastlz short", append(rscc(modeFastLZ, claim, claim, 2, 0), 0x20, 'a')},
+		{"deflate empty", rscc(modeDeflate, claim, claim, 0, 0)},
+		{"deflate garbage", append(rscc(modeDeflate, claim, claim, 2, 0), 0x78, 0x9c)},
+		{"gzip empty", rscc(modeGzip, claim, claim, 0, 0)},
+		{"gzip garbage", append(rscc(modeGzip, claim, claim, 2, 0), 0x1f, 0x8b)},
+		{"zstd empty", rscc(modeZstd, claim, claim, 0, 0)},
+		{"zstd garbage", append(rscc(modeZstd, claim, claim, 2, 0), 0x28, 0xb5)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			got, err := DecompressRSCC(tc.data, claim)
+			runtime.ReadMemStats(&after)
+			if err == nil || got != nil {
+				t.Fatalf("DecompressRSCC = %d bytes, %v; want error and nil", len(got), err)
+			}
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc >= claim/4 {
+				t.Fatalf("DecompressRSCC allocated %d bytes for a %d-byte corrupt input claiming %d bytes", alloc, len(tc.data), claim)
+			}
+		})
+	}
+}
+
+// TestDecompressRSCCLargeValidBlocks exercises the incremental decode path
+// above largeRSCCBlock for valid Deflate, Gzip, and Zstd blocks, including
+// rejecting a stream whose decompressed size exceeds the header total.
+func TestDecompressRSCCLargeValidBlocks(t *testing.T) {
+	const size = 128 << 10
+	plain := make([]byte, size)
+	for i := range plain {
+		plain[i] = byte(i*31 + 7)
+	}
+	compress := func(mode uint32) []byte {
+		var buf bytes.Buffer
+		switch mode {
+		case modeDeflate:
+			w := zlib.NewWriter(&buf)
+			_, _ = w.Write(plain)
+			_ = w.Close()
+		case modeGzip:
+			w := gzip.NewWriter(&buf)
+			_, _ = w.Write(plain)
+			_ = w.Close()
+		case modeZstd:
+			w, err := zstd.NewWriter(&buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = w.Write(plain)
+			_ = w.Close()
+		}
+		return buf.Bytes()
+	}
+	for _, tc := range []struct {
+		name string
+		mode uint32
+	}{
+		{"deflate", modeDeflate},
+		{"gzip", modeGzip},
+		{"zstd", modeZstd},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			block := compress(tc.mode)
+			data := append(rscc(tc.mode, size+1, size, uint32(len(block))), block...)
+			got, err := DecompressRSCC(data, maxResourceSize)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, plain) {
+				t.Fatalf("got %d bytes, want %d matching plain", len(got), len(plain))
+			}
+			tooShort := append(rscc(tc.mode, size+1, size-1, uint32(len(block))), block...)
+			if got, err := DecompressRSCC(tooShort, maxResourceSize); err == nil || !strings.Contains(err.Error(), "more than") {
+				t.Fatalf("DecompressRSCC(tooShort) = %d bytes, %v; want overrun error", len(got), err)
+			}
+			tooLong := append(rscc(tc.mode, size+2, size+1, uint32(len(block))), block...)
+			if got, err := DecompressRSCC(tooLong, maxResourceSize); err == nil || !strings.Contains(err.Error(), "want") {
+				t.Fatalf("DecompressRSCC(tooLong) = %d bytes, %v; want short error", len(got), err)
+			}
+		})
 	}
 }
