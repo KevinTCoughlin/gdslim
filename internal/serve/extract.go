@@ -95,7 +95,7 @@ func extractZip(zr *zip.Reader, dst string, l Limits) error {
 		switch {
 		case mode&fs.ModeSymlink != 0:
 			return unsafeArchive("%q is a symbolic link", f.Name)
-		case !dir && !mode.IsRegular():
+		case mode.Type() != 0 && mode.Type() != fs.ModeDir:
 			return unsafeArchive("%q is not a regular file (%v)", f.Name, mode.Type())
 		}
 		if name == "." {
