@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -451,5 +452,109 @@ func TestSetGradleEngineKeepsFolderEntries(t *testing.T) {
 	got := readZip(t, aar)
 	if _, ok := got["jni/arm64-v8a/"]; !ok || got["jni/arm64-v8a/libgodot_android.so"] != "slim engine" || got["classes.jar"] != "jar" || len(got) != 4 {
 		t.Errorf("AAR = %q", got)
+	}
+}
+
+type testZipEntry struct {
+	name string
+	mode fs.FileMode
+	body string
+}
+
+func writeZipHeaders(t *testing.T, path string, headers []testZipEntry) {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for _, h := range headers {
+		fh := &zip.FileHeader{Name: h.name, Method: zip.Deflate}
+		if h.mode != 0 {
+			fh.SetMode(h.mode)
+		}
+		e, err := w.CreateHeader(fh)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.Write([]byte(h.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGradleTemplateValidatesEntriesAndPreservesExistingBuild(t *testing.T) {
+	dir := t.TempDir()
+	project := filepath.Join(dir, "project")
+	keep := filepath.Join(project, "android", "build", "keep.txt")
+	if err := os.MkdirAll(filepath.Dir(keep), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keep, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		entries []testZipEntry
+		wantErr string
+	}{
+		{"parent-traversal", []testZipEntry{{"../escape.txt", 0, "x"}}, "leaves the archive's folder"},
+		{"backslash-traversal", []testZipEntry{{`..\escape.txt`, 0, "x"}}, "leaves the archive's folder"},
+		{"symlink", []testZipEntry{{"link", fs.ModeSymlink | 0o777, "/etc/passwd"}}, "symbolic link"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			zipPath := filepath.Join(dir, tc.name+".zip")
+			writeZipHeaders(t, zipPath, tc.entries)
+			err := InstallGradleTemplate(zipPath, project, "4.8.stable")
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
+			}
+			got, rerr := os.ReadFile(keep)
+			if rerr != nil || string(got) != "keep" {
+				t.Fatalf("existing build was not preserved: %q, %v", got, rerr)
+			}
+		})
+	}
+
+	// Missing archive must not wipe the existing build either.
+	if err := InstallGradleTemplate(filepath.Join(dir, "missing.zip"), project, "4.8.stable"); err == nil {
+		t.Fatal("missing archive succeeded")
+	}
+	if got, err := os.ReadFile(keep); err != nil || string(got) != "keep" {
+		t.Fatalf("existing build wiped on missing archive: %q, %v", got, err)
+	}
+
+	// Directory entries marked by mode without a trailing slash, trailing
+	// backslash, and root "." entries extract as directories.
+	good := filepath.Join(dir, "dirs.zip")
+	writeZipHeaders(t, good, []testZipEntry{
+		{".", fs.ModeDir | 0o755, ""},
+		{"libs", fs.ModeDir | 0o755, ""},
+		{"libs/app.txt", 0o644, "ok"},
+		{`res\`, 0, ""},
+		{`res\icon.png`, 0o644, "png"},
+		{"gradlew", 0o644, "#!/bin/sh\n"},
+	})
+	if err := InstallGradleTemplate(good, project, "4.8.stable"); err != nil {
+		t.Fatalf("InstallGradleTemplate failed: %v", err)
+	}
+	for _, rel := range []string{"libs", "res"} {
+		fi, err := os.Lstat(filepath.Join(project, "android", "build", rel))
+		if err != nil || !fi.IsDir() {
+			t.Errorf("%s: fi=%v, err=%v; want dir", rel, fi, err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(project, "android", "build", "libs", "app.txt")); err != nil || string(got) != "ok" {
+		t.Errorf("libs/app.txt = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(project, "android", "build", "res", "icon.png")); err != nil || string(got) != "png" {
+		t.Errorf("res/icon.png = %q, %v", got, err)
+	}
+	if fi, err := os.Stat(filepath.Join(project, "android", "build", "gradlew")); err != nil || fi.Mode()&0o100 == 0 {
+		t.Errorf("gradlew: %v, %v", fi, err)
 	}
 }
