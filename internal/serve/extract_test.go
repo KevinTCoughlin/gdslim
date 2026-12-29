@@ -19,6 +19,7 @@ import (
 type entry struct {
 	name, body string
 	link       bool
+	mode       fs.FileMode
 }
 
 func makeZip(t testing.TB, entries ...entry) []byte {
@@ -29,6 +30,8 @@ func makeZip(t testing.TB, entries ...entry) []byte {
 		h := &zip.FileHeader{Name: e.name, Method: zip.Deflate}
 		if e.link {
 			h.SetMode(fs.ModeSymlink | 0o777)
+		} else if e.mode != 0 {
+			h.SetMode(e.mode)
 		}
 		w, err := zw.CreateHeader(h)
 		if err != nil {
@@ -142,6 +145,9 @@ func TestExtractZipRefuses(t *testing.T) {
 		{"root file", []entry{{name: ".", body: "x"}}},
 		{"root symlink", []entry{{name: ".", body: "/etc/passwd", link: true}}},
 		{"root slash symlink", []entry{{name: "./", link: true}}},
+		{"root slash fifo", []entry{{name: "./", mode: fs.ModeNamedPipe | 0o644}}},
+		{"dir slash fifo", []entry{{name: "pipe/", mode: fs.ModeNamedPipe | 0o644}}},
+		{"dir backslash socket", []entry{{name: `sock\`, mode: fs.ModeSocket | 0o755}}},
 		{"cleaned root file", []entry{{name: "a/..", body: "x"}}},
 		{"file too big", []entry{{name: "big", body: big}}},
 		{"all too big", []entry{{name: "a", body: half}, {name: "b", body: half}, {name: "c", body: half}}},

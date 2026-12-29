@@ -367,7 +367,7 @@ func InstallGradleTemplate(sourceZip, project, version string) error {
 		switch {
 		case mode&fs.ModeSymlink != 0:
 			return fmt.Errorf("%s: the entry %q is a symbolic link", sourceZip, f.Name)
-		case !dir && !mode.IsRegular():
+		case mode.Type() != 0 && mode.Type() != fs.ModeDir:
 			return fmt.Errorf("%s: the entry %q is not a regular file (%v)", sourceZip, f.Name, mode.Type())
 		}
 		if name == "." {
