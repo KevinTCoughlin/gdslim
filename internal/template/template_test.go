@@ -777,6 +777,69 @@ func TestKeyCoversTheEnvironmentAndTree(t *testing.T) {
 	}
 }
 
+func TestInputsUntrackedSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks require extra privileges on Windows")
+	}
+	tc, _ := fakeToolchain(t)
+	ctx := context.Background()
+	gitIn := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", tc.GodotSrc,
+			"-c", "user.name=t", "-c", "user.email=t@t",
+			"-c", "commit.gpgsign=false"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	must(t, os.WriteFile(filepath.Join(tc.GodotSrc, "target1.cpp"), []byte("int x;"), 0o644))
+	must(t, os.WriteFile(filepath.Join(tc.GodotSrc, "target2.cpp"), []byte("int x;"), 0o644))
+	must(t, os.MkdirAll(filepath.Join(tc.GodotSrc, "subdir"), 0o755))
+	gitIn("init", "-q")
+	gitIn("add", ".")
+	gitIn("commit", "-q", "-m", "4.8")
+
+	// Untracked symlink to a regular file: retargeting to another path with
+	// identical contents must change the source input hash.
+	link := filepath.Join(tc.GodotSrc, "link")
+	must(t, os.Symlink("target1.cpp", link))
+	in1, err := tc.Inputs(ctx)
+	if err != nil {
+		t.Fatalf("untracked file symlink: %v", err)
+	}
+	must(t, os.Remove(link))
+	must(t, os.Symlink("target2.cpp", link))
+	in2, err := tc.Inputs(ctx)
+	if err != nil {
+		t.Fatalf("retargeted file symlink: %v", err)
+	}
+	if in1["source"] == in2["source"] {
+		t.Errorf("retargeting untracked symlink kept source hash %s", in1["source"])
+	}
+
+	// Untracked broken symlink must not fail Inputs().
+	must(t, os.Remove(link))
+	must(t, os.Symlink("does-not-exist", link))
+	inBroken, err := tc.Inputs(ctx)
+	if err != nil {
+		t.Fatalf("untracked broken symlink: %v", err)
+	}
+	if inBroken["source"] == in2["source"] {
+		t.Errorf("changing symlink target kept source hash %s", inBroken["source"])
+	}
+
+	// Untracked symlink to a directory must not fail Inputs().
+	must(t, os.Remove(link))
+	must(t, os.Symlink("subdir", link))
+	inDir, err := tc.Inputs(ctx)
+	if err != nil {
+		t.Fatalf("untracked dir symlink: %v", err)
+	}
+	if inDir["source"] == inBroken["source"] {
+		t.Errorf("changing symlink to dir kept source hash %s", inDir["source"])
+	}
+}
+
 func TestTemplateExplainsMissingTools(t *testing.T) {
 	tc, _ := fakeToolchain(t)
 	cache := t.TempDir()
