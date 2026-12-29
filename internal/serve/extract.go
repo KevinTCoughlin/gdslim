@@ -90,7 +90,18 @@ func extractZip(zr *zip.Reader, dst string, l Limits) error {
 		if err != nil {
 			return err
 		}
+		mode := f.Mode()
+		dir := mode.IsDir() || strings.HasSuffix(f.Name, "/") || strings.HasSuffix(f.Name, `\`)
+		switch {
+		case mode&fs.ModeSymlink != 0:
+			return unsafeArchive("%q is a symbolic link", f.Name)
+		case !dir && !mode.IsRegular():
+			return unsafeArchive("%q is not a regular file (%v)", f.Name, mode.Type())
+		}
 		if name == "." {
+			if !dir {
+				return unsafeArchive("entry %q leaves the archive's folder", f.Name)
+			}
 			continue
 		}
 		for p := name; p != "." && !paths[p]; p = path.Dir(p) {
@@ -98,8 +109,6 @@ func extractZip(zr *zip.Reader, dst string, l Limits) error {
 				return unsafeArchive("more than the %d entries allowed, counting the folders their names make", l.Files)
 			}
 		}
-		mode := f.Mode()
-		dir := mode.IsDir() || strings.HasSuffix(f.Name, "/") || strings.HasSuffix(f.Name, `\`)
 		// A file whose path another entry's name makes a folder (a, and
 		// a/b) can't be extracted: refused here, as the archive's fault,
 		// not halfway through writing it. Case-folded, as seen is.
@@ -112,12 +121,6 @@ func extractZip(zr *zip.Reader, dst string, l Limits) error {
 			if kinds[k] = isDir; ok && p != name {
 				break // its folders are recorded already
 			}
-		}
-		switch {
-		case mode&fs.ModeSymlink != 0:
-			return unsafeArchive("%q is a symbolic link", f.Name)
-		case !dir && !mode.IsRegular():
-			return unsafeArchive("%q is not a regular file (%v)", f.Name, mode.Type())
 		}
 		key := strings.ToLower(name)
 		if seen[key] {

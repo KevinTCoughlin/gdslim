@@ -34,8 +34,10 @@ func makeZip(t testing.TB, entries ...entry) []byte {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := w.Write([]byte(e.body)); err != nil {
-			t.Fatal(err)
+		if e.body != "" {
+			if _, err := w.Write([]byte(e.body)); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if err := zw.Close(); err != nil {
@@ -58,6 +60,7 @@ var testLimits = Limits{Files: 20, Bytes: 1 << 16, File: 1 << 15}
 func TestExtractZip(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "out")
 	data := makeZip(t,
+		entry{name: "./"},
 		entry{name: "game/"},
 		entry{name: "game/project.godot", body: "config_version=5\n"},
 		entry{name: `game\scenes\main.tscn`, body: "[gd_scene]\n"},
@@ -136,6 +139,10 @@ func TestExtractZipRefuses(t *testing.T) {
 		{"duplicate", []entry{{name: "a", body: "1"}, {name: "a", body: "2"}}},
 		{"duplicate case", []entry{{name: "A", body: "1"}, {name: "a", body: "2"}}},
 		{"duplicate cleaned", []entry{{name: "a", body: "1"}, {name: "x/../a", body: "2"}}},
+		{"root file", []entry{{name: ".", body: "x"}}},
+		{"root symlink", []entry{{name: ".", body: "/etc/passwd", link: true}}},
+		{"root slash symlink", []entry{{name: "./", link: true}}},
+		{"cleaned root file", []entry{{name: "a/..", body: "x"}}},
 		{"file too big", []entry{{name: "big", body: big}}},
 		{"all too big", []entry{{name: "a", body: half}, {name: "b", body: half}, {name: "c", body: half}}},
 		{"too many", many},
