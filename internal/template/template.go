@@ -517,15 +517,26 @@ func install(work, dir string, key Key) error {
 // For Android it is the one library, which SCons moves out of bin/ once
 // linked, so every build links again.
 func removeOutputs(built string, v Variant) error {
-	matches, err := filepath.Glob(strings.TrimSuffix(built, ".zip") + ".*")
+	if v.IsAndroid() {
+		if err := os.Remove(built); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	dir := filepath.Dir(built)
+	prefix := filepath.Base(strings.TrimSuffix(built, ".zip")) + "."
+	entries, err := os.ReadDir(dir)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
-	if v.IsAndroid() {
-		matches = []string{built}
-	}
-	for _, f := range matches {
-		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), prefix) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
