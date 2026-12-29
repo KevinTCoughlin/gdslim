@@ -169,7 +169,7 @@ func extensionsFor(project fs.FS, excluded Excludes, targetFeatures []string, is
 	}
 	var uses []ExtensionUse
 	err := walkProject(project, projectDataDir(project), excluded, func(p string) error {
-		if suffix(p) != ".gdextension" {
+		if strings.ToLower(suffix(p)) != ".gdextension" {
 			return nil
 		}
 		data, err := fs.ReadFile(project, p)

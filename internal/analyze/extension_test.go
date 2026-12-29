@@ -296,3 +296,27 @@ func TestProjectExtensionsReadsEveryABI(t *testing.T) {
 		t.Error("arm64-v8a alone keeps 3D, which only the x86_64 library names a class of")
 	}
 }
+
+// TestProjectExtensionsUppercaseSuffix: addNamed matches .gdextension
+// case-insensitively, so extensionsFor must also read an uppercase
+// .GDEXTENSION file rather than silently skipping its library's classes.
+func TestProjectExtensionsUppercaseSuffix(t *testing.T) {
+	fsys := fstest.MapFS{
+		"project.godot":    {Data: []byte("config_version=5\n")},
+		"game.GDEXTENSION": {Data: []byte(gdextension)},
+		"target/aarch64-linux-android/release/libgame.so": {Data: []byte("\x00Sprite2D\x00")},
+		"libs/libhelper.so":  {Data: []byte("Timer")},
+		"vendor/libother.so": {Data: []byte("Tween")},
+	}
+	names := []string{"GDExtension", "GDExtensionManager", "Sprite2D", "Timer", "Tween"}
+	isClass := func(n string) bool { return slices.Contains(names, n) }
+	uses, err := ProjectExtensions(fsys, nil, Target{Features: AndroidFeatures()}, isClass, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uses) != 1 || uses[0].File != "game.GDEXTENSION" ||
+		!slices.Equal(uses[0].Libraries, []string{"target/aarch64-linux-android/release/libgame.so", "libs/libhelper.so", "vendor/libother.so"}) ||
+		!slices.Equal(uses[0].Classes, []string{"GDExtension", "GDExtensionManager", "Sprite2D", "Timer", "Tween"}) {
+		t.Fatalf("uses = %+v, want game.GDEXTENSION with its library, dependencies, and classes", uses)
+	}
+}
