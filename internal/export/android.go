@@ -353,6 +353,10 @@ func InstallGradleTemplate(sourceZip, project, version string) error {
 		dir  bool
 	}
 	entries := make([]entry, 0, len(r.File))
+	seen := map[string]bool{}
+	// kinds tracks whether each path (case-folded) is a folder, so duplicate
+	// entries and file-vs-folder conflicts fail before removing android/build.
+	kinds := map[string]bool{}
 	for _, f := range r.File {
 		name, err := gradleEntryName(f.Name)
 		if err != nil {
@@ -372,6 +376,21 @@ func InstallGradleTemplate(sourceZip, project, version string) error {
 			}
 			continue
 		}
+		for p := name; p != "."; p = path.Dir(p) {
+			isDir, k := dir || p != name, strings.ToLower(p)
+			was, ok := kinds[k]
+			if ok && was != isDir {
+				return fmt.Errorf("%s: %q is both a file and a folder", sourceZip, p)
+			}
+			if kinds[k] = isDir; ok && p != name {
+				break
+			}
+		}
+		key := strings.ToLower(name)
+		if seen[key] {
+			return fmt.Errorf("%s: the entry %q appears twice", sourceZip, f.Name)
+		}
+		seen[key] = true
 		entries = append(entries, entry{file: f, name: name, dir: dir})
 	}
 	android := filepath.Join(project, "android")

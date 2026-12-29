@@ -505,6 +505,10 @@ func TestGradleTemplateValidatesEntriesAndPreservesExistingBuild(t *testing.T) {
 		{"parent-traversal", []testZipEntry{{"../escape.txt", 0, "x"}}, "leaves the archive's folder"},
 		{"backslash-traversal", []testZipEntry{{`..\escape.txt`, 0, "x"}}, "leaves the archive's folder"},
 		{"symlink", []testZipEntry{{"link", fs.ModeSymlink | 0o777, "/etc/passwd"}}, "symbolic link"},
+		{"duplicate", []testZipEntry{{"libs/app.txt", 0o644, "one"}, {"libs/app.txt", 0o644, "two"}}, "appears twice"},
+		{"case-duplicate", []testZipEntry{{"libs/app.txt", 0o644, "one"}, {"LIBS/app.txt", 0o644, "two"}}, "appears twice"},
+		{"file-and-dir", []testZipEntry{{"libs", 0o644, "file"}, {"libs/app.txt", 0o644, "child"}}, "both a file and a folder"},
+		{"dir-and-file", []testZipEntry{{"libs/", 0, ""}, {"LIBS", 0o644, "file"}}, "both a file and a folder"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			zipPath := filepath.Join(dir, tc.name+".zip")
