@@ -426,7 +426,9 @@ func TestBuildRefusesExtensions(t *testing.T) {
 func TestBuildVariants(t *testing.T) {
 	data := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", data)
-	installed := filepath.Join(data, "godot", "export_templates", "4.8.stable")
+	t.Setenv("HOME", data)
+	t.Setenv("APPDATA", data)
+	installed := filepath.Join(export.TemplatesRoot(), "4.8.stable")
 	if err := os.MkdirAll(installed, 0o755); err != nil {
 		t.Fatal(err)
 	}
