@@ -172,13 +172,32 @@ func gitState(ctx context.Context, src string) (string, error) {
 		if len(name) == 0 {
 			continue
 		}
-		sum, err := fileHash(filepath.Join(src, string(name)))
+		sum, err := untrackedHash(filepath.Join(src, string(name)))
 		if err != nil {
 			return "", err
 		}
 		_, _ = fmt.Fprintf(h, "%s\x00%s\x00", name, sum)
 	}
 	return commit + "+" + hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func untrackedHash(path string) (string, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 {
+		target, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		sum := sha256.Sum256([]byte("symlink\x00" + target))
+		return "l:" + hex.EncodeToString(sum[:]), nil
+	}
+	if !fi.Mode().IsRegular() {
+		return "m:" + fi.Mode().Type().String(), nil
+	}
+	return fileHash(path)
 }
 
 func fileHash(path string) (string, error) {
