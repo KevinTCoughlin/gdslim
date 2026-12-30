@@ -294,12 +294,21 @@ func TestDecodeFastLZFarMatchAtEnd(t *testing.T) {
 // up front.
 func TestDecompressRSCCShortHugeBlock(t *testing.T) {
 	const claim = 64 << 20
+	fastlzPad := func(head ...byte) []byte {
+		// Enough bytes to pass FastLZ's 255x expansion bound check while
+		// still failing immediately on invalid block content.
+		src := make([]byte, int((claim-1)/255+1))
+		copy(src, head)
+		return append(rscc(modeFastLZ, claim, claim, uint32(len(src)), 0), src...)
+	}
 	for _, tc := range []struct {
 		name string
 		data []byte
 	}{
 		{"fastlz empty", rscc(modeFastLZ, claim, claim, 0, 0)},
 		{"fastlz short", append(rscc(modeFastLZ, claim, claim, 2, 0), 0x20, 'a')},
+		{"fastlz bad level past bound", fastlzPad(0x40)},
+		{"fastlz bad ref past bound", fastlzPad(0x20, 0x00, 0x20)},
 		{"deflate empty", rscc(modeDeflate, claim, claim, 0, 0)},
 		{"deflate garbage", append(rscc(modeDeflate, claim, claim, 2, 0), 0x78, 0x9c)},
 		{"gzip empty", rscc(modeGzip, claim, claim, 0, 0)},
@@ -323,13 +332,26 @@ func TestDecompressRSCCShortHugeBlock(t *testing.T) {
 }
 
 // TestDecompressRSCCLargeValidBlocks exercises the incremental decode path
-// above largeRSCCBlock for valid Deflate, Gzip, and Zstd blocks, including
-// rejecting a stream whose decompressed size exceeds the header total.
+// above largeRSCCBlock for valid FastLZ, Deflate, Gzip, and Zstd blocks,
+// including rejecting a stream whose decompressed size exceeds the header
+// total.
 func TestDecompressRSCCLargeValidBlocks(t *testing.T) {
 	const size = 128 << 10
 	plain := make([]byte, size)
 	for i := range plain {
 		plain[i] = byte(i*31 + 7)
+	}
+	fastlzPlain := bytes.Repeat([]byte{'a'}, size)
+	compressFastLZRepeat := func(n int) []byte {
+		// Level 2: 1 literal 'a', then a long match of n-1 bytes from ref 0.
+		src := []byte{0x20, 'a', 0xe0}
+		rem := n - 1 - 9
+		for rem >= 255 {
+			src = append(src, 255)
+			rem -= 255
+		}
+		src = append(src, byte(rem), 0) // offset 0 -> ref op - 1 = 0
+		return src
 	}
 	compress := func(mode uint32) []byte {
 		var buf bytes.Buffer
@@ -380,4 +402,23 @@ func TestDecompressRSCCLargeValidBlocks(t *testing.T) {
 			}
 		})
 	}
+	t.Run("fastlz", func(t *testing.T) {
+		block := compressFastLZRepeat(size)
+		data := append(rscc(modeFastLZ, size+1, size, uint32(len(block))), block...)
+		got, err := DecompressRSCC(data, maxResourceSize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, fastlzPlain) {
+			t.Fatalf("got %d bytes, want %d matching fastlzPlain", len(got), len(fastlzPlain))
+		}
+		tooShort := append(rscc(modeFastLZ, size+1, size-1, uint32(len(block))), block...)
+		if got, err := DecompressRSCC(tooShort, maxResourceSize); err == nil || !strings.Contains(err.Error(), "more than") {
+			t.Fatalf("DecompressRSCC(tooShort) = %d bytes, %v; want overrun error", len(got), err)
+		}
+		tooLong := append(rscc(modeFastLZ, size+2, size+1, uint32(len(block))), block...)
+		if got, err := DecompressRSCC(tooLong, maxResourceSize); err == nil || !strings.Contains(err.Error(), "want") {
+			t.Fatalf("DecompressRSCC(tooLong) = %d bytes, %v; want short error", len(got), err)
+		}
+	})
 }
