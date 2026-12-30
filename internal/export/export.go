@@ -266,6 +266,12 @@ func (e Editor) Export(ctx context.Context, project, preset, dir string, debug b
 	if err != nil {
 		return err
 	}
+	outputs := []string{"index.html", "index.wasm", "index.pck"}
+	for _, f := range outputs {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
 	mode := "--export-release"
 	if debug {
 		mode = "--export-debug"
@@ -274,7 +280,7 @@ func (e Editor) Export(ctx context.Context, project, preset, dir string, debug b
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	for _, f := range []string{"index.html", "index.wasm", "index.pck"} {
+	for _, f := range outputs {
 		if st, err := os.Stat(filepath.Join(dir, f)); err != nil || st.Size() == 0 {
 			return fmt.Errorf("exporting %q wrote no %s (editor: %v)", preset, f, runErr)
 		}

@@ -154,6 +154,12 @@ func TestEditor(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "wrote no index.html") {
 		t.Errorf("broken export: %v", err)
 	}
+	// A failed export into a directory that already holds a previous export
+	// must not succeed on the stale outputs.
+	err = e.Export(ctx, t.TempDir(), "broken", out, false)
+	if err == nil || !strings.Contains(err.Error(), "wrote no index.html") {
+		t.Errorf("broken export into stale dir: %v", err)
+	}
 	if _, err := (Editor{Path: "gdslim-no-such-godot"}).Version(ctx); err == nil || !strings.Contains(err.Error(), "-editor") {
 		t.Errorf("missing editor: %v", err)
 	}
