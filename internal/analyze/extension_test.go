@@ -85,6 +85,27 @@ func TestProjectExtensionsReadsTheTargetsLibraryAndDependencies(t *testing.T) {
 	}
 }
 
+func TestProjectExtensionsReadsUppercaseGDExtension(t *testing.T) {
+	fsys := fstest.MapFS{
+		"project.godot":    {Data: []byte("config_version=5\n\n[application]\n\nconfig/features=PackedStringArray(\"4.8\")\n")},
+		"game.GDEXTENSION": {Data: []byte(gdextension)},
+		"target/aarch64-linux-android/release/libgame.so": {Data: []byte("\x00Sprite2D\x00")},
+		"libs/libhelper.so":                               {Data: []byte("Timer")},
+		"vendor/libother.so":                              {Data: []byte("Tween")},
+	}
+	names := []string{"GDExtension", "GDExtensionManager", "Sprite2D", "Timer", "Tween"}
+	isClass := func(n string) bool { return slices.Contains(names, n) }
+	uses, err := ProjectExtensions(fsys, nil, Target{Features: AndroidFeatures()}, isClass, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uses) != 1 || uses[0].File != "game.GDEXTENSION" ||
+		!slices.Equal(uses[0].Libraries, []string{"target/aarch64-linux-android/release/libgame.so", "libs/libhelper.so", "vendor/libother.so"}) ||
+		!slices.Equal(uses[0].Classes, []string{"GDExtension", "GDExtensionManager", "Sprite2D", "Timer", "Tween"}) {
+		t.Errorf("uses = %+v", uses)
+	}
+}
+
 func TestProjectExtensionsRefusesWhatItCannotRead(t *testing.T) {
 	target := Target{Features: AndroidFeatures()}
 	isClass := func(string) bool { return true }
