@@ -840,6 +840,65 @@ func TestInputsUntrackedSymlinks(t *testing.T) {
 	}
 }
 
+func TestInputsCustomModulesSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks require extra privileges on Windows")
+	}
+	tc, _ := fakeToolchain(t)
+	ctx := context.Background()
+	modules := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(modules, "target1.cpp"), []byte("int x;"), 0o644))
+	must(t, os.WriteFile(filepath.Join(modules, "target2.cpp"), []byte("int x;"), 0o644))
+	must(t, os.MkdirAll(filepath.Join(modules, "subdir"), 0o755))
+	tc.Env = append(tc.Env, "SCONSFLAGS=custom_modules="+modules)
+	key := "custom_modules:" + modules
+
+	baseline, err := tc.Inputs(ctx)
+	if err != nil {
+		t.Fatalf("baseline custom_modules: %v", err)
+	}
+
+	link := filepath.Join(modules, "link")
+	must(t, os.Symlink("target1.cpp", link))
+	in1, err := tc.Inputs(ctx)
+	if err != nil {
+		t.Fatalf("custom_modules file symlink: %v", err)
+	}
+	if in1[key] == baseline[key] {
+		t.Errorf("adding symlink in custom_modules kept hash %s", in1[key])
+	}
+
+	must(t, os.Remove(link))
+	must(t, os.Symlink("target2.cpp", link))
+	in2, err := tc.Inputs(ctx)
+	if err != nil {
+		t.Fatalf("retargeted custom_modules symlink: %v", err)
+	}
+	if in2[key] == in1[key] {
+		t.Errorf("retargeting symlink in custom_modules kept hash %s", in2[key])
+	}
+
+	must(t, os.Remove(link))
+	must(t, os.Symlink("does-not-exist", link))
+	inBroken, err := tc.Inputs(ctx)
+	if err != nil {
+		t.Fatalf("broken custom_modules symlink: %v", err)
+	}
+	if inBroken[key] == in2[key] {
+		t.Errorf("changing symlink to broken target in custom_modules kept hash %s", inBroken[key])
+	}
+
+	must(t, os.Remove(link))
+	must(t, os.Symlink("subdir", link))
+	inDir, err := tc.Inputs(ctx)
+	if err != nil {
+		t.Fatalf("directory custom_modules symlink: %v", err)
+	}
+	if inDir[key] == inBroken[key] {
+		t.Errorf("changing symlink to dir in custom_modules kept hash %s", inDir[key])
+	}
+}
+
 func TestTemplateExplainsMissingTools(t *testing.T) {
 	tc, _ := fakeToolchain(t)
 	cache := t.TempDir()
