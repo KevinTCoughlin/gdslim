@@ -90,8 +90,8 @@ func TestProjectExtensionsReadsUppercaseGDExtension(t *testing.T) {
 		"project.godot":    {Data: []byte("config_version=5\n\n[application]\n\nconfig/features=PackedStringArray(\"4.8\")\n")},
 		"game.GDEXTENSION": {Data: []byte(gdextension)},
 		"target/aarch64-linux-android/release/libgame.so": {Data: []byte("\x00Sprite2D\x00")},
-		"libs/libhelper.so":                               {Data: []byte("Timer")},
-		"vendor/libother.so":                              {Data: []byte("Tween")},
+		"libs/libhelper.so":  {Data: []byte("Timer")},
+		"vendor/libother.so": {Data: []byte("Tween")},
 	}
 	names := []string{"GDExtension", "GDExtensionManager", "Sprite2D", "Timer", "Tween"}
 	isClass := func(n string) bool { return slices.Contains(names, n) }
