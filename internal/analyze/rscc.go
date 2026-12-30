@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"sync"
 
@@ -142,12 +143,7 @@ func appendDecodedLarge(out []byte, mode uint32, want uint64, src []byte) ([]byt
 		if uint64(len(src)) < (want-1)/255+1 {
 			return nil, fmt.Errorf("FastLZ block of %d bytes cannot decompress to %d bytes", len(src), want)
 		}
-		out = slices.Grow(out, int(want))
-		n := len(out)
-		if err := decodeFastLZBlock(out[n:n+int(want)], src); err != nil {
-			return nil, err
-		}
-		return out[:n+int(want)], nil
+		return decodeFastLZGrow(out, src, want)
 	case modeDeflate:
 		r, err := zlib.NewReader(bytes.NewReader(src))
 		if err != nil {
@@ -314,18 +310,59 @@ func decodeFastLZBlock(dst, src []byte) error {
 	return nil
 }
 
+// decodeFastLZGrow appends a FastLZ block of expected size want to out,
+// growing out incrementally as bytes are decoded so a corrupt block claiming
+// a huge size fails without allocating want bytes up front.
+func decodeFastLZGrow(out, src []byte, want uint64) ([]byte, error) {
+	if want > uint64(math.MaxInt) {
+		return nil, fmt.Errorf("decompresses to more than %d bytes", math.MaxInt)
+	}
+	out, n, err := decodeFastLZ(out, src, len(out), int(want), true)
+	if err != nil {
+		return nil, err
+	}
+	if uint64(n) != want {
+		return nil, fmt.Errorf("decompresses to %d bytes, want %d", n, want)
+	}
+	return out, nil
+}
+
 // DecodeFastLZ decompresses a FastLZ block, level 1 or 2 as its first byte
 // says, into dst, and returns how many bytes it wrote. It follows FastLZ
 // 0.5.0 (Godot's thirdparty/misc/fastlz.c) and checks every read and write
 // against the bounds of src and dst; where the C code would return 0, it
 // returns an error.
 func DecodeFastLZ(dst, src []byte) (int, error) {
+	_, n, err := decodeFastLZ(dst, src, 0, len(dst), false)
+	return n, err
+}
+
+func decodeFastLZ(out, src []byte, base, limit int, grow bool) ([]byte, int, error) {
 	if len(src) == 0 {
-		return 0, errors.New("FastLZ block is empty")
+		return out, 0, errors.New("FastLZ block is empty")
 	}
 	level := src[0]>>5 + 1
 	if level > 2 {
-		return 0, fmt.Errorf("FastLZ block has unknown level %d", level)
+		return out, 0, fmt.Errorf("FastLZ block has unknown level %d", level)
+	}
+	ensure := func(op, need int) {
+		end := base + op + need
+		if !grow || end <= len(out) {
+			return
+		}
+		if end > cap(out) {
+			cur := len(out) - base
+			rem := limit - cur
+			add := max(cur, 4096)
+			if add > rem/2 {
+				add = rem
+			}
+			if needMore := op + need - cur; add < needMore {
+				add = needMore
+			}
+			out = slices.Grow(out, add)
+		}
+		out = out[:end]
 	}
 	errShort := errors.New("FastLZ block cut short")
 	ip, op := 1, 0
@@ -337,10 +374,13 @@ func DecodeFastLZ(dst, src []byte) (int, error) {
 			if length == 7-1 {
 				for {
 					if ip >= len(src) {
-						return op, errShort
+						return out, op, errShort
 					}
 					code := int(src[ip])
 					ip++
+					if code > limit-op-length-3 {
+						return out, op, fmt.Errorf("FastLZ block decompresses to more than %d bytes", limit)
+					}
 					length += code
 					if level == 1 || code != 255 {
 						break
@@ -348,7 +388,7 @@ func DecodeFastLZ(dst, src []byte) (int, error) {
 				}
 			}
 			if ip >= len(src) {
-				return op, errShort
+				return out, op, errShort
 			}
 			code := int(src[ip])
 			ip++
@@ -357,38 +397,40 @@ func DecodeFastLZ(dst, src []byte) (int, error) {
 			if level == 2 && code == 255 && ofs == 31<<8 {
 				// A match from a 16-bit distance.
 				if ip+2 >= len(src) {
-					return op, errShort
+					return out, op, errShort
 				}
 				ofs = int(src[ip])<<8 | int(src[ip+1])
 				ip += 2
 				ref = op - ofs - 8191 - 1
 			}
-			if length > len(dst)-op {
-				return op, fmt.Errorf("FastLZ block decompresses to more than %d bytes", len(dst))
+			if length > limit-op {
+				return out, op, fmt.Errorf("FastLZ block decompresses to more than %d bytes", limit)
 			}
 			if ref < 0 {
-				return op, fmt.Errorf("FastLZ block refers %d bytes before its start", -ref)
+				return out, op, fmt.Errorf("FastLZ block refers %d bytes before its start", -ref)
 			}
+			ensure(op, length)
 			// Byte by byte: a match may overlap the bytes it writes.
 			for i := range length {
-				dst[op+i] = dst[ref+i]
+				out[base+op+i] = out[base+ref+i]
 			}
 			op += length
 		} else {
 			length := ctrl + 1
-			if length > len(dst)-op {
-				return op, fmt.Errorf("FastLZ block decompresses to more than %d bytes", len(dst))
+			if length > limit-op {
+				return out, op, fmt.Errorf("FastLZ block decompresses to more than %d bytes", limit)
 			}
 			if length > len(src)-ip {
-				return op, errShort
+				return out, op, errShort
 			}
-			copy(dst[op:], src[ip:ip+length])
+			ensure(op, length)
+			copy(out[base+op:], src[ip:ip+length])
 			ip += length
 			op += length
 		}
 		// Level 1 stops with fewer than 2 bytes left, level 2 with none.
 		if level == 1 && ip > len(src)-2 || level == 2 && ip >= len(src) {
-			return op, nil
+			return out, op, nil
 		}
 		ctrl = int(src[ip])
 		ip++
