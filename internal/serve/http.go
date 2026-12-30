@@ -266,7 +266,7 @@ func (s *Server) hostAllowed(r *http.Request) bool {
 	if slices.Contains(s.Hosts, host) {
 		return true
 	}
-	name, _, err := net.SplitHostPort(host)
+	name, port, err := net.SplitHostPort(host)
 	if err != nil {
 		name = host
 		if strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]") {
@@ -279,6 +279,9 @@ func (s *Server) hostAllowed(r *http.Request) bool {
 	}
 	// A name given without a port matches at any port.
 	if slices.Contains(s.Hosts, name) {
+		return true
+	}
+	if err == nil && slices.Contains(s.Hosts, net.JoinHostPort(name, port)) {
 		return true
 	}
 	if !s.HostIPs {
