@@ -180,12 +180,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	// Three loads, each bounded by -timeout, plus the scenario three
-	// times, and the throttled loads.
-	limit := 3*(*timeout) + 10*time.Minute
-	if *mbps > 0 {
-		limit += time.Duration(2**loads)*(*timeout) + 5*time.Minute
-	}
+	limit := verifyTimeout(*against, *timeout, *mbps, *loads)
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	out := filepath.Join(dir, "verify")
@@ -258,6 +253,21 @@ type verifyReport struct {
 	// Variant is build.json's: the template variant of every export.
 	Variant template.Variant `json:"variant"`
 	verify.Report
+}
+
+// verifyTimeout returns the overall deadline for verify: three scenario runs
+// plus the throttled first-frame loads (official and slim, and baseline too
+// when comparing against baseline).
+func verifyTimeout(against string, timeout time.Duration, mbps float64, loads int) time.Duration {
+	limit := 3*timeout + 10*time.Minute
+	if mbps > 0 {
+		builds := 2
+		if against != againstOfficial {
+			builds = 3
+		}
+		limit += time.Duration(builds*loads)*timeout + 5*time.Minute
+	}
+	return limit
 }
 
 // reference returns the folder of the export -against names.
