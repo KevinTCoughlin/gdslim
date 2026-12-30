@@ -114,6 +114,30 @@ func TestProjectModuleFactsUnresolvedUID(t *testing.T) {
 	}
 }
 
+func TestProjectModuleFactsUppercaseImport(t *testing.T) {
+	project := moduleFS(map[string]string{
+		"project.godot":         "[application]\nboot_splash/image=\"uid://splash\"\n",
+		"art/logo.png":          "png",
+		"art/logo.png.IMPORT":   "[remap]\nimporter=\"texture\"\n[params]\ncompress/mode=0\n",
+		"art/splash.tga":        "tga",
+		"art/splash.tga.Import": "[remap]\nimporter=\"texture\"\nuid=\"uid://splash\"\n[params]\ncompress/mode=2\n",
+	})
+	facts, err := ProjectModuleFacts(project, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.Import != "art/splash.tga.Import" {
+		t.Errorf("Import = %q, want art/splash.tga.Import", facts.Import)
+	}
+	wantRaw := map[string][]string{
+		".godot": {"project.godot"},
+		".tga":   {"art/splash.tga"},
+	}
+	if !maps.EqualFunc(facts.RawFiles, wantRaw, slices.Equal) {
+		t.Errorf("RawFiles = %v\nwant %v", facts.RawFiles, wantRaw)
+	}
+}
+
 // testModules is a small module table with every kind of rule.
 var testModules = map[string]Module{
 	"script":   {Classes: []string{"Script2"}, Uses: []string{"rpc", "lsp"}},
