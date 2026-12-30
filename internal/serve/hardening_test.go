@@ -67,7 +67,8 @@ func TestHostCheckBeyondLoopback(t *testing.T) {
 	// literal served here.
 	for host, want := range map[string]int{
 		"gdslim.lan:8370": 200, "GDSLIM.LAN": 200, "gdslim.lan.:1": 200,
-		"other.lan:9000": 200, "other.lan:8370": 421,
+		"other.lan:9000": 200, "other.lan.:9000": 200, "OTHER.LAN.:9000": 200,
+		"other.lan:8370": 421, "other.lan.:8370": 421,
 		"127.0.0.1:8370": 200, "127.0.0.1": 200, "localhost:8370": 200,
 		"evil.example:8370": 421, "evil.example": 421, "gdslim.lan.evil.example": 421,
 		"10.9.9.9:8370": 421, "[::1]:8370": 421, "192.0.2.10:8370": 421,
@@ -120,6 +121,19 @@ func TestAllowHosts(t *testing.T) {
 	ts := newServer(t, func(s *Server) { s.AllowHosts(&net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8370}, nil) })
 	if resp := hostRequest(t, ts.URL+"/", "GET", "gdslim.lan:8370", nil, nil); resp.StatusCode != 421 {
 		t.Errorf("unnamed host: %s", resp.Status)
+	}
+
+	// On loopback, trailing dots on FQDNs with the server's port are accepted.
+	loop := newServer(t, func(s *Server) { s.AllowHosts(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8370}, nil) })
+	for host, want := range map[string]int{
+		"localhost:8370":  200,
+		"localhost.:8370": 200,
+		"LOCALHOST.:8370": 200,
+		"localhost.:9999": 421,
+	} {
+		if resp := hostRequest(t, loop.URL+"/", "GET", host, nil, nil); resp.StatusCode != want {
+			t.Errorf("loopback Host %q: %s, want %d", host, resp.Status, want)
+		}
 	}
 }
 
