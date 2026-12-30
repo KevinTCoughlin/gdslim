@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kevintcoughlin/gdslim/internal/verify"
 )
@@ -47,6 +48,26 @@ func TestVerifyFlags(t *testing.T) {
 		var out, errs strings.Builder
 		if code := runVerify(args, &out, &errs); code != 2 {
 			t.Errorf("%q: exit %d, want 2 (%s)", args, code, errs.String())
+		}
+	}
+}
+
+func TestVerifyTimeoutAccountsForAllMeasuredBuilds(t *testing.T) {
+	timeout := 2 * time.Minute
+	tests := []struct {
+		name    string
+		against string
+		mbps    float64
+		loads   int
+		want    time.Duration
+	}{
+		{"baseline with throttling", againstBaseline, 10, 3, 3*timeout + 10*time.Minute + 9*timeout + 5*time.Minute},
+		{"official with throttling", againstOfficial, 10, 3, 3*timeout + 10*time.Minute + 6*timeout + 5*time.Minute},
+		{"baseline without throttling", againstBaseline, 0, 3, 3*timeout + 10*time.Minute},
+	}
+	for _, tt := range tests {
+		if got := verifyTimeout(tt.against, timeout, tt.mbps, tt.loads); got != tt.want {
+			t.Errorf("%s: got %v, want %v", tt.name, got, tt.want)
 		}
 	}
 }
