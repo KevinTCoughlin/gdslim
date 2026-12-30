@@ -502,3 +502,35 @@ func TestClassScanMarkerDirectory(t *testing.T) {
 		t.Errorf("UsedClasses = %v, want Button", got)
 	}
 }
+
+func TestClassSourcesUppercaseSuffixes(t *testing.T) {
+	project := fstest.MapFS{
+		"project.GODOT":           {Data: []byte("config_version=5\n")},
+		"scene.TSCN":              {Data: []byte("[node name=\"A\" type=\"Sprite2D\"]\n")},
+		"data.TRES":               {Data: []byte("[resource]\ntype=\"Label\"\n")},
+		"player.GD":               {Data: []byte("extends CharacterBody2D\n")},
+		"music.ogg.IMPORT":        {Data: []byte("[remap]\n\nimporter=\"oggvorbisstr\"\ntype=\"AudioStreamOggVorbis\"\n")},
+		"skip/ignored.ogg":        {Data: []byte("")},
+		"skip/ignored.ogg.IMPORT": {Data: []byte("[remap]\n\nimporter=\"oggvorbisstr\"\ntype=\"AudioStreamMP3\"\n")},
+	}
+	excluded, err := ParseExcludes("skip/ignored.ogg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ClassSources(project, Classes{Is: func(n string) bool { return n == "CharacterBody2D" }}, excluded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Source{
+		"PackedScene":          {Path: "scene.TSCN"},
+		"Sprite2D":             {"scene.TSCN", 1},
+		"Label":                {"data.TRES", 2},
+		"GDScript":             {Path: "player.GD"},
+		"CharacterBody2D":      {"player.GD", 1},
+		"AudioStreamOggVorbis": {"music.ogg.IMPORT", 4},
+		"OggPacketSequence":    {Path: "music.ogg.IMPORT"},
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("ClassSources = %v\nwant %v", got, want)
+	}
+}

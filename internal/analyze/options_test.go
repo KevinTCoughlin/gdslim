@@ -91,6 +91,8 @@ func TestBuildDependencies(t *testing.T) {
 		{"plain font", fstest.MapFS{"ui/font.ttf.import": {Data: []byte(plain)}}, nil, map[string]string{}},
 		{"MSDF font", fstest.MapFS{"ui/font.ttf.import": {Data: []byte(msdf)}}, nil,
 			map[string]string{"module_msdfgen_enabled": "ui/font.ttf.import"}},
+		{"mixed-case MSDF font import", fstest.MapFS{"ui/font.ttf.IMPORT": {Data: []byte(msdf)}}, nil,
+			map[string]string{"module_msdfgen_enabled": "ui/font.ttf.IMPORT"}},
 		{"the first MSDF font in path order is named", fstest.MapFS{
 			"ui/b.ttf.import": {Data: []byte(msdf)}, "ui/a.ttf.import": {Data: []byte(msdf)}, "z.ttf.import": {Data: []byte(msdf)}}, nil,
 			map[string]string{"module_msdfgen_enabled": "ui/a.ttf.import"}},

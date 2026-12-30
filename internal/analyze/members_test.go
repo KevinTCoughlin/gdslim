@@ -315,6 +315,24 @@ func TestScriptWords(t *testing.T) {
 	}
 }
 
+func TestScriptWordsUppercaseSuffixes(t *testing.T) {
+	project := fstest.MapFS{
+		"project.godot": {Data: []byte("")},
+		"player.GD":     {Data: []byte("func _ready(): get_world_3d()\n")},
+		"level.TSCN":    {Data: []byte("[sub_resource type=\"GDScript\" id=1]\nscript/source = \"func _ready(): get_tree()\"\n")},
+		"item.TRES":     {Data: []byte("[sub_resource type=\"GDScript\" id=1]\nscript/source = \"func _ready(): get_window()\"\n")},
+	}
+	words, err := ScriptWords(project, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"get_world_3d", "get_tree", "get_window"} {
+		if !words[w] {
+			t.Errorf("%q not found", w)
+		}
+	}
+}
+
 func FuzzScriptWords(f *testing.F) {
 	for _, s := range []string{"get_world_3d().get_space()", "é_x 2x3 _a", "a\xffb", "x.y(z)"} {
 		f.Add(s)

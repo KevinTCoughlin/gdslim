@@ -389,9 +389,10 @@ func ClassSources(project fs.FS, classes Classes, excluded Excludes) (map[string
 			return err
 		}
 		// Each file's own resource type counts too, as in the editor.
-		switch suffix(p) {
+		ext := strings.ToLower(suffix(p))
+		switch ext {
 		case ".tscn", ".tres":
-			if suffix(p) == ".tscn" {
+			if ext == ".tscn" {
 				add1("PackedScene", Source{Path: p})
 			}
 			text := decodeLossy(data)
@@ -527,7 +528,10 @@ func walkProject(project fs.FS, dataDir string, excluded Excludes, visit func(p 
 			}
 			return nil
 		}
-		source, _ := strings.CutSuffix(p, ".import")
+		source := p
+		if strings.ToLower(suffix(p)) == ".import" {
+			source = p[:len(p)-len(".import")]
+		}
 		if !d.Type().IsRegular() || isExcluded(source, excluded) {
 			return nil
 		}
