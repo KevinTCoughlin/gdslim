@@ -208,7 +208,7 @@ func ProjectModuleFacts(project fs.FS, excluded Excludes) (ModuleFacts, error) {
 				return err
 			}
 			values := ConfigValues(data)
-			imports[strings.TrimSuffix(p, ".import")] = values
+			imports[p[:len(p)-len(".import")]] = values
 			if facts.Import == "" && !plainImport(values) {
 				facts.Import = p
 			}
@@ -233,7 +233,7 @@ func ProjectModuleFacts(project fs.FS, excluded Excludes) (ModuleFacts, error) {
 	}
 	raw := map[string]bool{}
 	for _, p := range files {
-		if strings.HasSuffix(p, ".import") {
+		if strings.ToLower(suffix(p)) == ".import" {
 			continue
 		}
 		values, ok := imports[p]
