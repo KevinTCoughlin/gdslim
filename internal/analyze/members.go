@@ -223,7 +223,7 @@ func ScriptWords(project fs.FS, excluded Excludes) (map[string]bool, error) {
 		}
 	}
 	err := walkProject(project, projectDataDir(project), excluded, func(p string) error {
-		s := suffix(p)
+		s := strings.ToLower(suffix(p))
 		if s != ".gd" && s != ".tscn" && s != ".tres" {
 			return nil
 		}

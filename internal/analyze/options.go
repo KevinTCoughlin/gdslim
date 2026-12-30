@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/kevintcoughlin/gdslim/internal/godotdata"
 )
@@ -159,7 +160,7 @@ func loadBuildOptions(version string) (BuildOptions, error) {
 func BuildDependencies(project fs.FS, excluded Excludes) (map[string]string, error) {
 	deps := map[string]string{}
 	err := walkProject(project, projectDataDir(project), excluded, func(p string) error {
-		if suffix(p) != ".import" {
+		if strings.ToLower(suffix(p)) != ".import" {
 			return nil
 		}
 		text, err := fs.ReadFile(project, p)
