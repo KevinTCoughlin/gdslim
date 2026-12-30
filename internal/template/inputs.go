@@ -213,7 +213,8 @@ func fileHash(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// treeHash hashes every file's path and contents under dir, skipping .git.
+// treeHash hashes every file's path and contents (and every symbolic link's
+// path and target, without following it) under dir, skipping .git.
 func treeHash(dir string) (string, error) {
 	h := sha256.New()
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -223,10 +224,10 @@ func treeHash(dir string) (string, error) {
 		if d.IsDir() && d.Name() == ".git" {
 			return filepath.SkipDir
 		}
-		if !d.Type().IsRegular() {
+		if !d.Type().IsRegular() && d.Type()&fs.ModeSymlink == 0 {
 			return nil
 		}
-		sum, err := fileHash(path)
+		sum, err := untrackedHash(path)
 		if err != nil {
 			return err
 		}
