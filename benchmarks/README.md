@@ -4,7 +4,8 @@ Godot 4 projects that gdslim is measured against. Each one must be
 MIT-licensed (checked in the project's own LICENSE file at the pinned commit),
 open the current Godot version without errors, and export to Web. Together
 they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
-navigation, 3D, CSG and files loaded at run time. Two more, with a native
+navigation, 3D, CSG, files loaded at run time and right-to-left and
+complex-script text. Two more, with a native
 extension, are measured [for Android](#android-with-a-gdextension).
 
 The projects are listed in [projects.tsv](projects.tsv) and fetched at run
@@ -49,9 +50,10 @@ with no console errors.
 | [navigation](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/2d/navigation) | 2D navigation | `64e8cd6dd149` | MIT | 32.66 | 9.96 | 7.08 | 7.26 |
 | [csg](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/csg) | CSG geometry built at run time | `64e8cd6dd149` | MIT | 32.38 | 9.68 | 6.79 | 9.99 |
 | [runtime_save_load](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/loading/runtime_save_load) | images, audio, glTF, fonts and ZIP loaded at run time | `64e8cd6dd149` | MIT | 36.87 | 12.40 | 9.37 | 9.24 |
+| [bidi_and_font_features](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/gui/bidi_and_font_features) | Arabic, Hebrew and Thai text, font features | `64e8cd6dd149` | MIT | 33.48 | 10.77 | 7.89 | 8.13 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all ten. magic-square's row matches the
+raw, byte for byte the same file in all eleven. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
@@ -100,6 +102,8 @@ shared the machine with other template builds).
 | csg | smallest | 32.38 / 6.79 | 27.69 / 6.44 | 14.90 / 3.48 | 49 % | accepted (3,034 px) | 9.04 | 8.86 | 5.88 |
 | runtime-load | safe | 36.87 / 9.37 | 32.18 / 9.02 | 23.64 / 7.20 | 23 % | accepted, 0 px | 9.40 | 9.02 | 7.57 |
 | runtime-load | smallest | 36.87 / 9.37 | 32.18 / 9.02 | 22.08 / 6.76 | 28 % | **refused** (33,553 px) | 9.46 | 9.21 | 6.97 |
+| bidi-font-features | safe | 33.48 / 7.89 | 28.78 / 7.54 | 16.74 / 4.84 | 39 % | accepted, 0 px | 8.45 | 8.00 | 5.61 |
+| bidi-font-features | smallest | 33.48 / 7.89 | 28.78 / 7.54 | 15.17 / 4.38 | 44 % | **refused** (33,299 px) | 8.65 | 8.20 | 5.25 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -128,6 +132,20 @@ the fallback text server draws
 ([#100](https://github.com/KevinTCoughlin/gdslim/issues/100)). The demo's EXR
 sample is left out, because opening it stops the engine in the official,
 baseline and `safe` builds alike.
+
+The bidi-font-features rows, here and in the baseline table, were measured on
+2026-12-31, with the same `-official-template`. Its scenario takes one
+screenshot of each of the five tabs, and `safe` differs in 0 pixels in all of
+them. `smallest` is refused: the engine logs `Right-to-left layout is not
+supported by this text server`, and four tabs differ by 2.76 to 5.42 %. That
+is the right verdict, since the fallback text server draws Arabic backwards
+with its letters unjoined. The demo's fonts have their own licenses, in the
+project's folder; like every benchmark file they are fetched, not committed.
+
+The refusal does not reach a game with only a little such text: a scratch
+project with one Arabic label differs in 0.24 % of its pixels, and `smallest`
+is accepted
+([#104](https://github.com/KevinTCoughlin/gdslim/issues/104)).
 
 3d-platformer was refused with either preset until analyze kept the classes
 scripts reach through engine members: `player/follow_camera.gd` calls
