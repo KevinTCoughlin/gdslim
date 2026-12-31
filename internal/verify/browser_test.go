@@ -63,3 +63,19 @@ func hasNetwork(t *testing.T) bool {
 		return i.Flags&net.FlagUp != 0 && i.Flags&net.FlagLoopback == 0
 	})
 }
+
+// A browser that starts and then fails to set up its page is closed, and the
+// failure returned.
+func TestOpenPageFailsAfterStart(t *testing.T) {
+	chrome, err := FindChrome()
+	if err != nil {
+		t.Skip(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_, _, err = openPage(ctx, Options{Chrome: chrome, Width: -1, Height: 100}, t.TempDir(),
+		func(string, string, json.RawMessage) {})
+	if err == nil {
+		t.Error("no error for a page of width -1")
+	}
+}
