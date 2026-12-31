@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Fetches every project in projects.tsv at its pinned commit and copies it to
 # DEST/projects/<name>, after checking that the repository's own license file
-# at that commit is the MIT license. Nothing fetched is committed to gdslim.
+# at that commit is the MIT license. A project that needs a change to be a
+# benchmark has a script for it, setup/<name>.sh, run on the copy. Nothing
+# fetched is committed to gdslim.
 #
 #   benchmarks/fetch.sh [DEST]        DEST defaults to .cache/benchmarks
 set -euo pipefail
@@ -50,5 +52,8 @@ rows | while IFS=$'\t' read -r name repo commit dir _; do
 	rm -rf "${dest:?}/projects/$name"
 	mkdir -p "$dest/projects/$name"
 	(cd "$src" && tar --exclude=.git -cf - .) | tar -xf - -C "$dest/projects/$name"
+	if [[ -f "$here/setup/$name.sh" ]]; then
+		bash "$here/setup/$name.sh" "$dest/projects/$name" </dev/null
+	fi
 	printf '%s\t%s\n' "$name" "$dest/projects/$name"
 done

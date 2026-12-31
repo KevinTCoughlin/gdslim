@@ -4,11 +4,13 @@ Godot 4 projects that gdslim is measured against. Each one must be
 MIT-licensed (checked in the project's own LICENSE file at the pinned commit),
 open the current Godot version without errors, and export to Web. Together
 they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
-navigation, 3D and CSG. Two more,
-with a native extension, are measured [for Android](#android-with-a-gdextension).
+navigation, 3D, CSG and files loaded at run time. Two more, with a native
+extension, are measured [for Android](#android-with-a-gdextension).
 
 The projects are listed in [projects.tsv](projects.tsv) and fetched at run
-time; none of their files are committed here.
+time; none of their files are committed here. A project that needs a change
+to be a benchmark has a script for it in [setup/](setup/), which `fetch.sh`
+runs on its copy.
 
 ```sh
 benchmarks/fetch.sh      # each project at its commit, after checking its license is MIT
@@ -46,9 +48,10 @@ with no console errors.
 | [control_gallery](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/gui/control_gallery) | advanced GUI controls, popups | `64e8cd6dd149` | MIT | 32.36 | 9.66 | 6.77 | 7.36 |
 | [navigation](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/2d/navigation) | 2D navigation | `64e8cd6dd149` | MIT | 32.66 | 9.96 | 7.08 | 7.26 |
 | [csg](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/csg) | CSG geometry built at run time | `64e8cd6dd149` | MIT | 32.38 | 9.68 | 6.79 | 9.99 |
+| [runtime_save_load](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/loading/runtime_save_load) | images, audio, glTF, fonts and ZIP loaded at run time | `64e8cd6dd149` | MIT | 36.87 | 12.40 | 9.37 | 9.24 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all nine. magic-square's row matches the
+raw, byte for byte the same file in all ten. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
@@ -95,8 +98,10 @@ shared the machine with other template builds).
 | navigation-2d | smallest | 32.66 / 7.08 | 27.96 / 6.72 | 14.38 / 3.57 | 50 % | accepted, 0 px | 8.19 | 7.60 | 4.52 |
 | csg | safe | 32.38 / 6.79 | 27.69 / 6.44 | 16.47 / 3.94 | 42 % | accepted, 0 px | 9.33 | 8.83 | 6.58 |
 | csg | smallest | 32.38 / 6.79 | 27.69 / 6.44 | 14.90 / 3.48 | 49 % | accepted (3,034 px) | 9.04 | 8.86 | 5.88 |
+| runtime-load | safe | 36.87 / 9.37 | 32.18 / 9.02 | 23.64 / 7.20 | 23 % | accepted, 0 px | 9.40 | 9.02 | 7.57 |
+| runtime-load | smallest | 36.87 / 9.37 | 32.18 / 9.02 | 22.08 / 6.76 | 28 % | **refused** (33,553 px) | 9.46 | 9.21 | 6.97 |
 
-The slim build starts 1.9 to 4.4 s sooner than the official one: at 10
+The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
 
 The control-gallery and navigation-2d rows, here and in the baseline table,
@@ -110,6 +115,19 @@ The csg rows, here and in the baseline table, were measured on 2026-12-31,
 with the same `-official-template`. Its scenario walks the demo's twelve
 testers, one screenshot each. `smallest` changes at most 0.49 % of one, which
 verify puts down to the fallback text server's text.
+
+The runtime-load rows, here and in the baseline table, were measured on
+2026-12-31, with the same `-official-template`. The demo's sample files sit
+in a folder the editor ignores, so [setup/runtime-load.sh](setup/runtime-load.sh)
+packs them as they are. Its scenario opens 20 of them by typing their paths,
+plays the three sounds and opens one entry of the ZIP: `safe` differs in 0
+pixels in all 22 screenshots. It saves the least here (23 %) because the demo
+loads files of many kinds, and the loaders stay. `smallest` is refused: 2.82 %
+to 5.46 % of each screenshot differs where the preset allows 2 %, in the text
+the fallback text server draws
+([#100](https://github.com/KevinTCoughlin/gdslim/issues/100)). The demo's EXR
+sample is left out, because opening it stops the engine in the official,
+baseline and `safe` builds alike.
 
 3d-platformer was refused with either preset until analyze kept the classes
 scripts reach through engine members: `player/follow_camera.gd` calls
