@@ -1,0 +1,32 @@
+# noise-viewer at 960x640: change each parameter of the FastNoiseLite
+# resource with its spin box's arrows, so the engine generates the noise
+# texture again from each value. The "Random Seed" button is not pressed,
+# so no seed is needed. Waits are in the game's own time (60 frames a
+# second). The last spin box keeps focus; its caret does not blink.
+wait 800
+screenshot start
+click 246 26
+click 246 26
+click 246 26
+wait 800
+screenshot seed
+click 246 55
+click 246 55
+wait 800
+screenshot frequency
+click 246 97
+click 246 97
+wait 800
+screenshot octaves
+click 246 113
+click 246 113
+wait 800
+screenshot gain
+click 246 142
+click 246 142
+wait 800
+screenshot lacunarity
+click 246 571
+click 246 614
+wait 800
+screenshot clip
