@@ -115,6 +115,9 @@ func (t Toolchain) Versions(ctx context.Context) (godot, emscripten string, err 
 	probe, cancel, timedOut := proc.Probe(ctx)
 	defer cancel()
 	out, err := t.command(probe, "emcc", "--version").Output()
+	if ctx.Err() != nil {
+		return "", "", context.Cause(ctx)
+	}
 	if timedOut() {
 		return "", "", fmt.Errorf("emcc --version did not finish in %v: check the Emscripten install (-emsdk, EMSDK or PATH)", proc.ProbeTimeout)
 	}
@@ -132,6 +135,9 @@ func (t Toolchain) checkSCons(ctx context.Context) error {
 	probe, cancel, timedOut := proc.Probe(ctx)
 	defer cancel()
 	err := t.command(probe, t.scons(), "--version").Run()
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
 	if timedOut() {
 		return fmt.Errorf("%s --version did not finish in %v: check the SCons install, or pass -scons", t.scons(), proc.ProbeTimeout)
 	}

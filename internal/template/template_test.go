@@ -1102,3 +1102,48 @@ func TestRemoveOutputsMetacharacters(t *testing.T) {
 		t.Errorf("sibling directory zip must not be removed: %v", err)
 	}
 }
+
+func TestVersionsHonoursCallerDeadline(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake tools are shell scripts")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "godot")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "version.py"), []byte("major = 4\nminor = 8\npatch = 0\nstatus = \"stable\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Run("emcc", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(bin, "emcc"), []byte("#!/bin/sh\nsleep 10\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		tc := Toolchain{GodotSrc: src}
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		if _, _, err := tc.Versions(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Versions(emcc) err = %v, want context.DeadlineExceeded", err)
+		}
+	})
+	t.Run("scons", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(bin, "emcc"), []byte("#!/bin/sh\necho 'emcc (Emscripten) 6.0.12 (abc)'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		scons := filepath.Join(bin, "scons")
+		if err := os.WriteFile(scons, []byte("#!/bin/sh\nsleep 10\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		tc := Toolchain{GodotSrc: src, SCons: scons}
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		if _, _, err := tc.Versions(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Versions(scons) err = %v, want context.DeadlineExceeded", err)
+		}
+	})
+}
