@@ -29,3 +29,5 @@ webrtc	safe	32.36	6.78	27.66	6.43	14.73	3.55	accepted	0	7.79	7.31	4.73
 webrtc	smallest	32.36	6.78	27.66	6.43	13.16	3.11	accepted	7690	7.61	7.39	4.26
 interactive-music	safe	33.15	6.94	28.46	6.58	15.62	3.77	accepted	0	7.89	7.52	4.70
 interactive-music	smallest	33.15	6.94	28.46	6.58	14.05	3.31	accepted	289	7.81	7.44	4.36
+visual-shaders	safe	38.84	11.51	34.14	11.16	22.46	8.64	accepted	0	12.34	11.91	9.76
+visual-shaders	smallest	38.84	11.51	34.14	11.16	20.89	8.19	accepted	0	12.24	11.81	9.36
