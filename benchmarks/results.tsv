@@ -17,3 +17,5 @@ navigation-2d	safe	32.66	7.08	27.96	6.72	15.96	4.03	accepted	0	7.93	7.40	5.03
 navigation-2d	smallest	32.66	7.08	27.96	6.72	14.38	3.57	accepted	0	8.19	7.60	4.52
 csg	safe	32.38	6.79	27.69	6.44	16.47	3.94	accepted	0	9.33	8.83	6.58
 csg	smallest	32.38	6.79	27.69	6.44	14.90	3.48	accepted	3034	9.04	8.86	5.88
+runtime-load	safe	36.87	9.37	32.18	9.02	23.64	7.20	accepted	0	9.40	9.02	7.57
+runtime-load	smallest	36.87	9.37	32.18	9.02	22.08	6.76	refused	33553	9.46	9.21	6.97

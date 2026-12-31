@@ -10,3 +10,4 @@ starter-kit-3d-platformer	https://github.com/KenneyNL/Starter-Kit-3D-Platformer	
 control-gallery	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	gui/control_gallery	advanced GUI controls, popups
 navigation-2d	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	2d/navigation	2D navigation
 csg	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	3d/csg	CSG geometry built at run time
+runtime-load	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	loading/runtime_save_load	images, audio, glTF, fonts and ZIP loaded at run time

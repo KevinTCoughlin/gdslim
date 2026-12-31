@@ -16,8 +16,12 @@ godot="${GODOT:-godot}"
 echo "Godot $("$godot" --headless --version | tail -n 1)"
 
 # The spike's stock preset: every resource, official template, no threads.
+# A project's include_filter.txt, from its setup script, names other files.
 add_web_preset() {
-	local presets="$1/export_presets.cfg" index
+	local presets="$1/export_presets.cfg" index include=""
+	if [[ -f "$1/include_filter.txt" ]]; then
+		include="$(<"$1/include_filter.txt")"
+	fi
 	if [[ -f "$presets" ]] && grep -q '^name="Web (stock)"$' "$presets"; then
 		return
 	fi
@@ -30,7 +34,7 @@ name="Web (stock)"
 platform="Web"
 runnable=false
 export_filter="all_resources"
-include_filter=""
+include_filter="$include"
 exclude_filter=""
 export_path=""
 

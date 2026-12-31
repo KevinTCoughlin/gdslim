@@ -1,0 +1,162 @@
+# runtime-load at 960x640: every sample file of the demo, opened by typing its
+# path into the text field (three clicks select what is there) and pressing
+# Enter. Each goes through a run-time loader rather than the importer, so a
+# format module the slim engine lacks shows as the demo's error or an empty
+# view. The three sounds are also played (the Play Audio button) and checked
+# with sound. EXR is left out: opening it aborts the engine in the official
+# template, the baseline and the slim build alike.
+wait 2000
+screenshot start
+click 300 128
+click 300 128
+click 300 128
+type res://examples/images/godot_icon.png
+key Enter
+wait 500
+screenshot png
+click 300 128
+click 300 128
+click 300 128
+type res://examples/images/godot_icon.jpg
+key Enter
+wait 500
+screenshot jpg
+click 300 128
+click 300 128
+click 300 128
+type res://examples/images/godot_icon.webp
+key Enter
+wait 500
+screenshot webp
+click 300 128
+click 300 128
+click 300 128
+type res://examples/images/godot_icon.tga
+key Enter
+wait 500
+screenshot tga
+click 300 128
+click 300 128
+click 300 128
+type res://examples/images/godot_icon.bmp
+key Enter
+wait 500
+screenshot bmp
+click 300 128
+click 300 128
+click 300 128
+type res://examples/images/godot_icon.svg
+key Enter
+wait 500
+screenshot svg
+click 300 128
+click 300 128
+click 300 128
+type res://examples/images/godot_icon_bptc.dds
+key Enter
+wait 500
+screenshot dds-bptc
+click 300 128
+click 300 128
+click 300 128
+type res://examples/images/godot_icon_s3tc.dds
+key Enter
+wait 500
+screenshot dds-s3tc
+click 300 128
+click 300 128
+click 300 128
+type res://examples/images/godot_icon_rgba8.dds
+key Enter
+wait 500
+screenshot dds-rgba8
+click 300 128
+click 300 128
+click 300 128
+type res://examples/images/godot_icon_etc1s.ktx2
+key Enter
+wait 500
+screenshot ktx2-etc1s
+click 300 128
+click 300 128
+click 300 128
+type res://examples/images/godot_icon_uastc.ktx2
+key Enter
+wait 500
+screenshot ktx2-uastc
+click 300 128
+click 300 128
+click 300 128
+type res://examples/audio/item_spawn.ogg
+key Enter
+wait 500
+screenshot ogg
+click 480 300
+wait 1000
+sound
+click 300 128
+click 300 128
+click 300 128
+type res://examples/audio/item_spawn.mp3
+key Enter
+wait 500
+screenshot mp3
+click 480 300
+wait 1000
+sound
+click 300 128
+click 300 128
+click 300 128
+type res://examples/audio/item_spawn.wav
+key Enter
+wait 500
+screenshot wav
+click 480 300
+wait 1000
+sound
+click 300 128
+click 300 128
+click 300 128
+type res://examples/3d_scenes/gltf/plastic_monobloc_chair_01_1k.gltf
+key Enter
+wait 500
+screenshot gltf
+click 300 128
+click 300 128
+click 300 128
+type res://examples/fonts/hack_regular.woff2
+key Enter
+wait 500
+screenshot woff2
+click 300 128
+click 300 128
+click 300 128
+type res://examples/fonts/inter_black.otf
+key Enter
+wait 500
+screenshot otf
+click 300 128
+click 300 128
+click 300 128
+type res://examples/fonts/newsreader_9pt_regular.ttf
+key Enter
+wait 500
+screenshot ttf
+click 300 128
+click 300 128
+click 300 128
+type res://examples/misc/example.zip
+key Enter
+wait 500
+screenshot zip
+# the first entry, so the archive is read and not only listed
+click 120 165
+wait 500
+screenshot zip-entry
+click 300 128
+click 300 128
+click 300 128
+type res://examples/misc/file.txt
+key Enter
+wait 500
+screenshot text
