@@ -229,17 +229,17 @@ func TestJudge(t *testing.T) {
 		reason   string
 	}{
 		{"identical", safe, ok, []Shot{same}, true, ""},
-		{"text differs, safe", safe, ok, []Shot{text}, false, "1.36 % of pixels differ from the official build; the safe preset allows 0 %"},
+		{"text differs, safe", safe, ok, []Shot{text}, false, "1.36 % of pixels differ from the baseline build; the safe preset allows 0 %"},
 		{"text differs, smallest", smallest, ok, []Shot{text}, true, ""},
 		{"too different for smallest", smallest, ok, []Shot{{Name: "start", Official: "o", Slim: "s", Pixels: 100, Differing: 3, Fraction: 0.03}}, false, "allows 2.00 %"},
 		{"slim never starts", safe, Run{Failure: "no first frame after 1m0s"}, []Shot{{Name: "start", Official: "o"}}, false, "the slim build failed: no first frame"},
-		{"new error", safe, Run{Errors: []string{"Failed to load resource favicon.ico", "ERROR: Cannot get class 'Tree'."}}, []Shot{same}, false, "error the official one did not: ERROR: Cannot get class 'Tree'."},
+		{"new error", safe, Run{Errors: []string{"Failed to load resource favicon.ico", "ERROR: Cannot get class 'Tree'."}}, []Shot{same}, false, "error the baseline one did not: ERROR: Cannot get class 'Tree'."},
 		{"missing shot", safe, ok, []Shot{{Name: "start", Official: "o"}}, false, "screenshot start: the slim build has none"},
 		{"size differs", safe, ok, []Shot{{Name: "start", Official: "o", Slim: "s", SizeMismatch: true, Fraction: 1}}, false, "differ in size"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			v, err := Judge(tt.preset, ok, tt.slim, tt.shots)
+			v, err := Judge(tt.preset, "baseline", ok, tt.slim, tt.shots)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -248,16 +248,32 @@ func TestJudge(t *testing.T) {
 			}
 		})
 	}
-	v, _ := Judge(smallest, ok, ok, []Shot{text})
+	v, _ := Judge(smallest, "baseline", ok, ok, []Shot{text})
 	if len(v.Visible) != 1 || !strings.Contains(v.Visible[0], "fallback text server") {
 		t.Errorf("visible changes = %q", v.Visible)
 	}
-	if _, err := Judge(safe, ok, ok, []Shot{{Name: "start", Official: "o", Slim: "s", Pixels: 100, Unstable: 51}}); err == nil ||
-		!strings.Contains(err.Error(), "fixed seed") {
-		t.Errorf("unstable screenshot: %v", err)
-	}
-	if _, err := Judge(safe, Run{Failure: "boom"}, ok, nil); err == nil {
-		t.Error("a failing official build was judged")
+	unstable := Shot{Name: "start", Official: "o", Slim: "s", Pixels: 100, Unstable: 51}
+	// Whatever the slim build is compared with is what the messages name.
+	for _, against := range []string{"baseline", "official"} {
+		v, err := Judge(safe, against, ok, Run{Errors: []string{"boom"}}, []Shot{text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{
+			"the slim build logged an error the " + against + " one did not: boom",
+			"screenshot start: 1.36 % of pixels differ from the " + against + " build; the safe preset allows 0 %",
+		}
+		if !slices.Equal(v.Reasons, want) {
+			t.Errorf("reasons against %s = %q, want %q", against, v.Reasons, want)
+		}
+		if _, err := Judge(safe, against, ok, ok, []Shot{unstable}); err == nil ||
+			!strings.Contains(err.Error(), "two loads of the "+against+" build") || !strings.Contains(err.Error(), "fixed seed") {
+			t.Errorf("unstable screenshot against %s: %v", against, err)
+		}
+		if _, err := Judge(safe, against, Run{Failure: "boom"}, ok, nil); err == nil ||
+			!strings.Contains(err.Error(), "the "+against+" build failed") {
+			t.Errorf("a failing %s build: %v", against, err)
+		}
 	}
 }
 
@@ -316,7 +332,7 @@ console.error('WARNING: 2D MSAA is not yet supported for GLES3.');`
 	defer cancel()
 
 	out := t.TempDir()
-	r, err := Verify(ctx, o, page("red", ""), page("red", ""), out, s, template.Presets["safe"], 0)
+	r, err := Verify(ctx, o, Build{Name: "baseline", Dir: page("red", "")}, page("red", ""), out, s, template.Presets["safe"], 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,12 +361,12 @@ console.error('WARNING: 2D MSAA is not yet supported for GLES3.');`
 	// A threaded export's builds are served cross-origin isolated.
 	isolated := o
 	isolated.CrossOriginIsolated = true
-	r, err = Verify(ctx, isolated, page("red", ""), page("red", ""), out, s, template.Presets["safe"], 0)
+	r, err = Verify(ctx, isolated, Build{Name: "baseline", Dir: page("red", "")}, page("red", ""), out, s, template.Presets["safe"], 0)
 	if err != nil || !r.Verdict.Accepted || !r.Official.CrossOriginIsolated || !r.OfficialAgain.CrossOriginIsolated || !r.Slim.CrossOriginIsolated {
 		t.Errorf("isolated: %+v, %v", r, err)
 	}
 
-	r, err = Verify(ctx, o, page("red", ""), page("green", ""), out, s, template.Presets["safe"], 0)
+	r, err = Verify(ctx, o, Build{Name: "baseline", Dir: page("red", "")}, page("green", ""), out, s, template.Presets["safe"], 0)
 	// All but the clock square, which follows the same clock in both.
 	if err != nil || r.Verdict.Accepted || r.Shots[0].Differing != 320*200-50*50 || r.Shots[0].DiffPNG == "" {
 		t.Errorf("different page: %+v, %v", r, err)
@@ -360,12 +376,12 @@ console.error('WARNING: 2D MSAA is not yet supported for GLES3.');`
 		t.Errorf("after key x: %+v", r.Shots[1].Diff)
 	}
 
-	r, err = Verify(ctx, o, page("red", ""), page("red", "broken"), out, s, template.Presets["safe"], 0)
+	r, err = Verify(ctx, o, Build{Name: "baseline", Dir: page("red", "")}, page("red", "broken"), out, s, template.Presets["safe"], 0)
 	if err != nil || r.Verdict.Accepted || !strings.Contains(r.Slim.Failure, "WebGL not available") {
 		t.Errorf("broken page: %+v, %v", r, err)
 	}
 
-	r, err = Verify(ctx, o, page("red", ""), page("red", "stops"), out, s, template.Presets["safe"], 0)
+	r, err = Verify(ctx, o, Build{Name: "baseline", Dir: page("red", "")}, page("red", "stops"), out, s, template.Presets["safe"], 0)
 	if err != nil || r.Verdict.Accepted || !strings.Contains(r.Slim.Failure, "scenario line 1 (wait): the game ran 1 of 6 frames and stopped asking for more") {
 		t.Errorf("page that stops drawing: %+v, %v", r, err)
 	}
@@ -377,7 +393,7 @@ console.error('WARNING: 2D MSAA is not yet supported for GLES3.');`
 	hung := o
 	hung.Timeout = 3 * time.Second
 	start := time.Now()
-	r, err = Verify(ctx, hung, page("red", ""), page("red", "hangs"), out, s, template.Presets["safe"], 0)
+	r, err = Verify(ctx, hung, Build{Name: "baseline", Dir: page("red", "")}, page("red", "hangs"), out, s, template.Presets["safe"], 0)
 	if err != nil || r.Verdict.Accepted || !strings.Contains(r.Slim.Failure, "did not answer") || time.Since(start) > time.Minute {
 		t.Errorf("page stuck before its first frame: %+v, %v after %s", r, err, time.Since(start))
 	}
