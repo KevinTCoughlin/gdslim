@@ -23,7 +23,7 @@ gdslim="${GDSLIM:-gdslim}"
 godot="${GODOT:-godot}"
 presets="${PRESETS:-safe smallest}"
 # The project's Godot version, not the editor's: projects.tsv's pinned
-# commits declare 4.6 or 4.7 and open in 4.8.
+# commits declare 4.4 to 4.7 and open in 4.8.
 version="$("$godot" --headless --version | tail -n 1 | cut -d . -f 1,2)"
 mkdir -p "$dest/slim"
 

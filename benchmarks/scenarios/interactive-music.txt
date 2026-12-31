@@ -1,0 +1,14 @@
+# interactive-music at 960x640: Play starts the first clip and Switch asks for
+# the other, which takes over on the next beat of the audio. The button shows
+# the number of the clip playing (setup/interactive-music.sh).
+wait 500
+screenshot stopped
+click 188 76
+wait 2000
+screenshot first-clip
+click 188 148
+wait 4000
+screenshot second-clip
+click 188 148
+wait 4000
+screenshot first-clip-again
