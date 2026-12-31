@@ -13,3 +13,4 @@ csg	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d
 runtime-load	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	loading/runtime_save_load	images, audio, glTF, fonts and ZIP loaded at run time
 bidi-font-features	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	gui/bidi_and_font_features	right-to-left and complex-script text, font features
 noise-viewer	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	misc/noise_viewer	noise textures generated at run time (FastNoiseLite)
+translation	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	gui/translation	CSV and PO translations, locale switching, remapped images and audio
