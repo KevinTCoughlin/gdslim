@@ -33,7 +33,11 @@ var (
 	// if env["disable_advanced_gui"]:
 	//     env.Append(CPPDEFINES=["ADVANCED_GUI_DISABLED"])
 	sconsDefine    = regexp.MustCompile(`(?m)^if env\["(disable_\w+)"\]:\n[ \t]+env\.Append\(CPPDEFINES=\["(\w+)"\]\)`)
-	registeredName = regexp.MustCompile(`\bGDREGISTER_\w*CLASS\(\s*(\w+)\s*\)`)
+	registeredName = regexp.MustCompile(`\bGDREGISTER_\w*CLASS\(\s*([A-Za-z_]\w*)\s*\)`)
+	// A preprocessor line: the directive and the identifier after it, if
+	// any. Whitespace is what C allows inside a line, and need not be there
+	// before what isn't part of a word, such as a comment or a parenthesis.
+	directiveLine = regexp.MustCompile(`^#[ \t\v\f]*(\w*)[ \t\v\f]*([A-Za-z_]\w*)?`)
 )
 
 // ClassGroups reads a Godot source tree's class groups, by name (the option
@@ -82,7 +86,10 @@ func guardedRegistrations(src []byte, define string) []string {
 	var open []bool
 	for line := range strings.Lines(string(src)) {
 		line = strings.TrimSpace(line)
-		directive, rest, _ := strings.Cut(strings.TrimSpace(strings.TrimPrefix(line, "#")), " ")
+		var directive, name string
+		if m := directiveLine.FindStringSubmatch(line); m != nil {
+			directive, name = m[1], m[2]
+		}
 		switch {
 		case !strings.HasPrefix(line, "#"):
 			if slices.Contains(open, true) {
@@ -91,7 +98,6 @@ func guardedRegistrations(src []byte, define string) []string {
 				}
 			}
 		case directive == "ifndef":
-			name, _, _ := strings.Cut(strings.TrimSpace(rest), " ")
 			open = append(open, name == define)
 		case directive == "if" || directive == "ifdef":
 			open = append(open, false)
