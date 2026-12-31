@@ -1,0 +1,7 @@
+# visual-shaders at 960x640: all five demos are in frame (see the setup
+# script). The hologram, water and lava shaders animate with TIME, so a
+# second screenshot two seconds later compares another state of them.
+wait 500
+screenshot start
+wait 2000
+screenshot later
