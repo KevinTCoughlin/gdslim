@@ -1,0 +1,43 @@
+# csg at 960x640: every tester of the demo in turn, each built at run time
+# from CSG shapes (boxes, spheres, cylinders, tori and polygons, some
+# extruded along a path), so a CSG shape the slim engine builds differently
+# or not at all shows. The right arrow (ui_right) goes to the next tester and
+# the camera eases there in the game's own time (60 frames a second); the
+# wheel and mouse are not touched, so no seed is needed. The waits are short
+# (72 frames, all but the last few percent of the ease): every frame of this
+# shadowed 3D scene is slow to draw without a GPU.
+wait 1200
+screenshot union
+key ArrowRight
+wait 1200
+screenshot subtraction
+key ArrowRight
+wait 1200
+screenshot intersection
+key ArrowRight
+wait 1200
+screenshot polygon
+key ArrowRight
+wait 1200
+screenshot polygon-smooth
+key ArrowRight
+wait 1200
+screenshot slope
+key ArrowRight
+wait 1200
+screenshot staircase
+key ArrowRight
+wait 1200
+screenshot staircase-spin
+key ArrowRight
+wait 1200
+screenshot curves
+key ArrowRight
+wait 1200
+screenshot pillar
+key ArrowRight
+wait 1200
+screenshot beveled-cube
+key ArrowRight
+wait 1200
+screenshot road

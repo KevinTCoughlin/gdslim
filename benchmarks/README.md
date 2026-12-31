@@ -4,7 +4,7 @@ Godot 4 projects that gdslim is measured against. Each one must be
 MIT-licensed (checked in the project's own LICENSE file at the pinned commit),
 open the current Godot version without errors, and export to Web. Together
 they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
-navigation and 3D. Two more,
+navigation, 3D and CSG. Two more,
 with a native extension, are measured [for Android](#android-with-a-gdextension).
 
 The projects are listed in [projects.tsv](projects.tsv) and fetched at run
@@ -45,9 +45,10 @@ with no console errors.
 | [Starter Kit 3D Platformer](https://github.com/KenneyNL/Starter-Kit-3D-Platformer/tree/3fa8a04b1c01) | 3D game, Forward+, audio | `3fa8a04b1c01` | MIT | 41.25 | 11.87 | 8.60 | 8.60 |
 | [control_gallery](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/gui/control_gallery) | advanced GUI controls, popups | `64e8cd6dd149` | MIT | 32.36 | 9.66 | 6.77 | 7.36 |
 | [navigation](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/2d/navigation) | 2D navigation | `64e8cd6dd149` | MIT | 32.66 | 9.96 | 7.08 | 7.26 |
+| [csg](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/csg) | CSG geometry built at run time | `64e8cd6dd149` | MIT | 32.38 | 9.68 | 6.79 | 9.99 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all eight. magic-square's row matches the
+raw, byte for byte the same file in all nine. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
@@ -92,6 +93,8 @@ shared the machine with other template builds).
 | control-gallery | smallest | 32.36 / 6.77 | 27.66 / 6.42 | 15.27 / 3.64 | 46 % | **refused** (41,786 px) | 7.80 | 7.43 | 4.91 |
 | navigation-2d | safe | 32.66 / 7.08 | 27.96 / 6.72 | 15.96 / 4.03 | 43 % | accepted, 0 px | 7.93 | 7.40 | 5.03 |
 | navigation-2d | smallest | 32.66 / 7.08 | 27.96 / 6.72 | 14.38 / 3.57 | 50 % | accepted, 0 px | 8.19 | 7.60 | 4.52 |
+| csg | safe | 32.38 / 6.79 | 27.69 / 6.44 | 16.47 / 3.94 | 42 % | accepted, 0 px | 9.33 | 8.83 | 6.58 |
+| csg | smallest | 32.38 / 6.79 | 27.69 / 6.44 | 14.90 / 3.48 | 49 % | accepted (3,034 px) | 9.04 | 8.86 | 5.88 |
 
 The slim build starts 1.9 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -102,6 +105,11 @@ passed as `-official-template`. control-gallery's `smallest` is refused: all
 six screenshots differ in more than the 2 % the preset allows, in the text the
 fallback text server draws and in the 1 px widths of containers sized by it
 ([#100](https://github.com/KevinTCoughlin/gdslim/issues/100)).
+
+The csg rows, here and in the baseline table, were measured on 2026-12-31,
+with the same `-official-template`. Its scenario walks the demo's twelve
+testers, one screenshot each. `smallest` changes at most 0.49 % of one, which
+verify puts down to the fallback text server's text.
 
 3d-platformer was refused with either preset until analyze kept the classes
 scripts reach through engine members: `player/follow_camera.gd` calls
