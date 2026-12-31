@@ -1,0 +1,30 @@
+# translation at 960x640: every locale of both demos, so the text, the
+# remapped flag and the font's Japanese and Cyrillic glyphs are all drawn.
+# First the CSV translations (en, es, ja, ru), then, through the button
+# that changes scene, the gettext PO ones (es, ja). The button that plays
+# the remapped speech is pressed once; a screenshot can't check the sound.
+# Waits are in the game's own time (60 frames a second). No text field
+# takes focus, so no caret blinks, and the one random number is only
+# printed.
+wait 800
+screenshot csv-en
+click 146 191
+wait 500
+screenshot csv-es
+click 146 231
+wait 500
+screenshot csv-ja
+click 146 271
+wait 500
+screenshot csv-ru
+click 362 471
+wait 800
+click 788 537
+wait 800
+screenshot po
+click 146 191
+wait 500
+screenshot po-es
+click 146 231
+wait 500
+screenshot po-ja

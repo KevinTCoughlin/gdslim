@@ -4,8 +4,8 @@ Godot 4 projects that gdslim is measured against. Each one must be
 MIT-licensed (checked in the project's own LICENSE file at the pinned commit),
 open the current Godot version without errors, and export to Web. Together
 they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
-navigation, 3D, CSG, noise generated at run time, files loaded at run time
-and right-to-left and complex-script text. Two more, with a native
+navigation, 3D, CSG, noise generated at run time, files loaded at run time,
+right-to-left and complex-script text and translations. Two more, with a native
 extension, are measured [for Android](#android-with-a-gdextension).
 
 The projects are listed in [projects.tsv](projects.tsv) and fetched at run
@@ -52,9 +52,10 @@ with no console errors.
 | [runtime_save_load](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/loading/runtime_save_load) | images, audio, glTF, fonts and ZIP loaded at run time | `64e8cd6dd149` | MIT | 36.87 | 12.40 | 9.37 | 9.24 |
 | [bidi_and_font_features](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/gui/bidi_and_font_features) | Arabic, Hebrew and Thai text, font features | `64e8cd6dd149` | MIT | 33.48 | 10.77 | 7.89 | 8.13 |
 | [noise_viewer](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/misc/noise_viewer) | noise textures generated at run time | `64e8cd6dd149` | MIT | 32.45 | 9.76 | 6.87 | 7.39 |
+| [translation](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/gui/translation) | CSV and PO translations, locale switching, remapped images and audio | `64e8cd6dd149` | MIT | 35.45 | 12.71 | 9.80 | 9.55 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all twelve. magic-square's row matches the
+raw, byte for byte the same file in all thirteen. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
@@ -107,6 +108,8 @@ shared the machine with other template builds).
 | bidi-font-features | smallest | 33.48 / 7.89 | 28.78 / 7.54 | 15.17 / 4.38 | 44 % | **refused** (33,299 px) | 8.65 | 8.20 | 5.25 |
 | noise-viewer | safe | 32.45 / 6.87 | 27.75 / 6.52 | 14.87 / 3.66 | 47 % | accepted, 0 px | 7.87 | 7.50 | 4.76 |
 | noise-viewer | smallest | 32.45 / 6.87 | 27.75 / 6.52 | 13.30 / 3.21 | 53 % | accepted (6,046 px) | 7.75 | 7.54 | 4.35 |
+| translation | safe | 35.45 / 9.80 | 30.75 / 9.45 | 18.25 / 6.66 | 32 % | accepted, 0 px | 9.63 | 9.22 | 6.87 |
+| translation | smallest | 35.45 / 9.80 | 30.75 / 9.45 | 16.68 / 6.20 | 37 % | **refused** (35,335 px) | 9.90 | 9.50 | 6.46 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -156,6 +159,15 @@ parameter of the demo's `FastNoiseLite` with the spin boxes' arrows and takes
 seven screenshots; the noise module is kept, and `safe` differs in 0 pixels in
 all of them. `smallest` changes at most 0.98 % of one, which verify puts down
 to the fallback text server's text.
+
+The translation rows, here and in the baseline table, were measured on
+2026-12-31, with the same `-official-template`. Its scenario picks each
+locale of the CSV demo (English, Spanish, Japanese, Russian) and, after the
+scene change, of the PO one, and `safe` differs in 0 pixels in all seven
+screenshots. `smallest` is refused: 3.86 % to 5.75 % of each differs where
+the preset allows 2 %, on screens that are mostly text
+([#100](https://github.com/KevinTCoughlin/gdslim/issues/100)). The demo's
+fonts have their own license, in the project's folder.
 
 3d-platformer was refused with either preset until analyze kept the classes
 scripts reach through engine members: `player/follow_camera.gd` calls

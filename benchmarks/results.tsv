@@ -23,3 +23,5 @@ bidi-font-features	safe	33.48	7.89	28.78	7.54	16.74	4.84	accepted	0	8.45	8.00	5.
 bidi-font-features	smallest	33.48	7.89	28.78	7.54	15.17	4.38	refused	33299	8.65	8.20	5.25
 noise-viewer	safe	32.45	6.87	27.75	6.52	14.87	3.66	accepted	0	7.87	7.50	4.76
 noise-viewer	smallest	32.45	6.87	27.75	6.52	13.30	3.21	accepted	6046	7.75	7.54	4.35
+translation	safe	35.45	9.80	30.75	9.45	18.25	6.66	accepted	0	9.63	9.22	6.87
+translation	smallest	35.45	9.80	30.75	9.45	16.68	6.20	refused	35335	9.90	9.50	6.46
