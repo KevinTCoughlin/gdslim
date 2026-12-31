@@ -146,10 +146,36 @@ func TestGroupTips(t *testing.T) {
 	}
 }
 
+func TestGuardedRegistrations(t *testing.T) {
+	for _, tc := range []struct {
+		name, src string
+		want      []string
+	}{
+		{"space", "#ifndef X\nGDREGISTER_CLASS(A)\n#endif\nGDREGISTER_CLASS(B)\n", []string{"A"}},
+		{"tab after ifndef", "#ifndef\tX\nGDREGISTER_CLASS(A)\n#endif\n", []string{"A"}},
+		{"vertical tab and form feed", "#\vifndef\fX\nGDREGISTER_CLASS(A)\n#endif\n", []string{"A"}},
+		{"comment against the name", "#ifndef X// why\nGDREGISTER_CLASS(A)\n#endif\n", []string{"A"}},
+		{"comment against endif", "#ifndef X\n#endif// X\nGDREGISTER_CLASS(B)\n", nil},
+		{"comment against else", "#ifndef X\n#else/* X */\nGDREGISTER_CLASS(B)\n#endif\n", nil},
+		{"tab inside a nested if", "#ifndef X\n#if\t1\n#endif\nGDREGISTER_CLASS(A)\n#endif\n", []string{"A"}},
+		{"parenthesis against if", "#ifndef X\n#if(1)\n#endif\nGDREGISTER_CLASS(A)\n#endif\n", []string{"A"}},
+		{"not a class name", "#ifndef X\nGDREGISTER_CLASS(0)\nGDREGISTER_CLASS(3D)\nGDREGISTER_CLASS(_A3)\n", []string{"_A3"}},
+		{"a space C does not have", "#ifndef \u00a0X\nGDREGISTER_CLASS(A)\n#endif\n", nil},
+		{"another define", "#ifndef XY\nGDREGISTER_CLASS(A)\n#endif\n", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := guardedRegistrations([]byte(tc.src), "X"); !slices.Equal(got, tc.want) {
+				t.Errorf("guardedRegistrations(%q) = %q, want %q", tc.src, got, tc.want)
+			}
+		})
+	}
+}
+
 func FuzzGuardedRegistrations(f *testing.F) {
 	f.Add([]byte(groupRegistrationsSrc), "ADVANCED_GUI_DISABLED")
 	f.Add([]byte("#ifndef X\nGDREGISTER_CLASS(A);\n#else\n#endif\n#endif\n#else\n"), "X")
 	f.Add([]byte("#ifndef X\r\n#if 1\r\nGDREGISTER_CLASS(A)\r\n"), "X")
+	f.Add([]byte("#ifndef\tX\nGDREGISTER_CLASS(A)\n#endif// X\n"), "X")
 	f.Fuzz(func(t *testing.T, src []byte, define string) {
 		names := guardedRegistrations(src, define)
 		for _, name := range names {
@@ -158,7 +184,7 @@ func FuzzGuardedRegistrations(f *testing.F) {
 			}
 		}
 		// Without the group's #ifndef, nothing is in it.
-		if len(names) > 0 && define != "" && !regexp.MustCompile(`#\s*ifndef\s+`+regexp.QuoteMeta(define)).Match(src) {
+		if len(names) > 0 && define != "" && !regexp.MustCompile(`#[ \t\v\f]*ifndef[ \t\v\f]+`+regexp.QuoteMeta(define)).Match(src) {
 			t.Errorf("%q from a source without #ifndef %s", names, define)
 		}
 	})
