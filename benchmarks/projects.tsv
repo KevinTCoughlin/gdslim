@@ -11,3 +11,4 @@ control-gallery	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495
 navigation-2d	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	2d/navigation	2D navigation
 csg	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	3d/csg	CSG geometry built at run time
 runtime-load	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	loading/runtime_save_load	images, audio, glTF, fonts and ZIP loaded at run time
+bidi-font-features	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	gui/bidi_and_font_features	right-to-left and complex-script text, font features

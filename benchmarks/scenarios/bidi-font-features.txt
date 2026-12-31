@@ -1,0 +1,20 @@
+# bidi_and_font_features at 960x640: one screenshot of each of the five
+# tabs: Thai line breaking and Arabic kashida justification, right-to-left
+# and structured text fields, OpenType features, variable fonts, and the
+# system fonts page, which says Web cannot load them. Waits are in the
+# game's own time (60 frames a second). No text field takes focus, so no
+# caret blinks.
+wait 800
+screenshot line-breaking
+click 241 11
+wait 800
+screenshot direction
+click 335 11
+wait 800
+screenshot features
+click 429 11
+wait 800
+screenshot variable
+click 522 11
+wait 800
+screenshot system
