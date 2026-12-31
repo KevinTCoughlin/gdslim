@@ -398,3 +398,42 @@ console.error('WARNING: 2D MSAA is not yet supported for GLES3.');`
 		t.Errorf("page stuck before its first frame: %+v, %v after %s", r, err, time.Since(start))
 	}
 }
+
+// An exception's stack names places in the engine's binary and glue, which
+// differ between any two builds, so it is no part of which error it is.
+func TestJudgeExceptionStacks(t *testing.T) {
+	const thrown = "OperationError: RTCDataChannel creation failed"
+	baseline := thrown + "\n    at _godot_js_rtc_pc_datachannel_create (/index.js:1:200911)" +
+		"\n    at wasm://wasm/06831a12:wasm-function[64646]:0x14613e2" +
+		"\n    at Array.forEach (<anonymous>)"
+	slim := thrown + "\n    at _godot_js_rtc_pc_datachannel_create (/index.js:1:199000)" +
+		"\n    at wasm://wasm/036f50fe:wasm-function[16168]:0x7967e6"
+	run := func(errors ...string) Run { return Run{Errors: errors} }
+	tests := []struct {
+		name      string
+		reference Run
+		slim      Run
+		reason    string // empty when accepted
+	}{
+		{"same error, other build", run(baseline), run(slim), ""},
+		{"logged once more", run(baseline), run(slim, slim), "did not: " + slim},
+		{"another message, same stack", run(baseline), run(strings.Replace(baseline, "creation failed", "closed", 1)), "RTCDataChannel closed"},
+		{"an indented line that is no frame", run("oops\n    at level 1"), run("oops\n    at level 2"), "at level 2"},
+		{"a time that is no frame", run("oops\n    at 10:20:30 in level 1"), run("oops\n    at 10:20:30 in level 2"), "level 2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v, err := Judge(template.Presets["safe"], "baseline", tt.reference, tt.slim, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Accepted != (tt.reason == "") || !strings.Contains(strings.Join(v.Reasons, "\n"), tt.reason) {
+				t.Errorf("verdict = %+v, want reason %q", v, tt.reason)
+			}
+		})
+	}
+	// The official build's two loads are one build, matched the same way.
+	if got := mostOf([]string{baseline}, []string{slim}); len(got) != 1 {
+		t.Errorf("mostOf = %q, want one error", got)
+	}
+}
