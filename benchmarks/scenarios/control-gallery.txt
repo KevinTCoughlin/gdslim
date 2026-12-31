@@ -1,0 +1,30 @@
+# control-gallery at 960x640: open the popups and switch the views that a
+# first frame does not show: the color picker (a ColorPicker the profile
+# does not name, made by ColorPickerButton), the OptionButton's and
+# MenuButton's PopupMenus, another tab and the second foldable container.
+# Waits are in the game's own time (60 frames a second). The demo has no
+# randomness or clock-driven animation in what these steps show, and no
+# text field takes focus, so no caret blinks.
+wait 800
+screenshot start
+click 46 105
+wait 800
+screenshot picker
+key Escape
+wait 300
+click 392 265
+wait 800
+screenshot dropdown
+key Escape
+wait 300
+click 394 295
+wait 800
+screenshot menu
+key Escape
+wait 300
+click 97 430
+wait 500
+screenshot tab2
+click 787 615
+wait 800
+screenshot folded

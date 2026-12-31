@@ -11,3 +11,7 @@ screen-space-shaders	smallest	34.98	9.29	30.29	8.94	16.35	5.83	accepted	11330	8.
 3d-platformer	smallest	33.49	7.70	28.79	7.35	18.74	4.98	accepted	0	8.70	8.37	6.33
 starter-kit-3d-platformer	safe	41.25	8.60	36.55	8.25	27.62	6.26	accepted	0	8.72	8.30	6.78
 starter-kit-3d-platformer	smallest	41.25	8.60	36.55	8.25	26.05	5.83	accepted	0	8.71	8.34	6.30
+control-gallery	safe	32.36	6.77	27.66	6.42	16.84	4.08	accepted	0	7.88	7.47	5.33
+control-gallery	smallest	32.36	6.77	27.66	6.42	15.27	3.64	refused	41786	7.80	7.43	4.91
+navigation-2d	safe	32.66	7.08	27.96	6.72	15.96	4.03	accepted	0	7.93	7.40	5.03
+navigation-2d	smallest	32.66	7.08	27.96	6.72	14.38	3.57	accepted	0	8.19	7.60	4.52

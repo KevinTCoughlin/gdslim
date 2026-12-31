@@ -1,0 +1,16 @@
+# navigation-2d at 960x640: click the far corner of the maze, catch the
+# character on its way and again once it has arrived, then send it to the
+# upper right island. The path comes from NavigationAgent2D over the map's
+# NavigationPolygon and the character moves in the physics step, so two
+# loads draw the same frames: waits are in the game's own time (60 frames a
+# second) and no seed is needed.
+wait 800
+screenshot start
+click 660 515
+wait 1500
+screenshot walking
+wait 5000
+screenshot arrived
+click 690 100
+wait 6000
+screenshot island
