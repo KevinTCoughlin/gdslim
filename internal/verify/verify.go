@@ -26,18 +26,23 @@ type Report struct {
 	FirstFrame *FirstFrame `json:"first_frame,omitempty"`
 }
 
-// Verify plays the scenario against the official export twice and the
+// Verify plays the scenario against the reference export twice and the
 // slim export once, compares their screenshots, and judges the preset.
-// Screenshots and diffs go to out.
-func Verify(ctx context.Context, o Options, officialDir, slimDir, out string, s Scenario, p template.Preset, tolerance uint8) (Report, error) {
+// Screenshots and diffs go to out. The reference's runs are reported and
+// filed as "official" whichever export it is; its name is for the messages.
+func Verify(ctx context.Context, o Options, reference Build, slimDir, out string, s Scenario, p template.Preset, tolerance uint8) (Report, error) {
 	r := Report{Preset: p.Name}
 	for _, play := range []struct {
-		dir, label string
-		into       *Run
-	}{{officialDir, "official", &r.Official}, {officialDir, "official-again", &r.OfficialAgain}, {slimDir, "slim", &r.Slim}} {
+		dir, label, name string
+		into             *Run
+	}{
+		{reference.Dir, "official", reference.Name, &r.Official},
+		{reference.Dir, "official-again", reference.Name, &r.OfficialAgain},
+		{slimDir, "slim", "slim", &r.Slim},
+	} {
 		var err error
 		if *play.into, err = Play(ctx, o, play.dir, out, play.label, s); err != nil {
-			return r, fmt.Errorf("loading the %s build: %w", play.label, err)
+			return r, fmt.Errorf("loading the %s build: %w", play.name, err)
 		}
 	}
 	for _, st := range s {
@@ -70,13 +75,13 @@ func Verify(ctx context.Context, o Options, officialDir, slimDir, out string, s 
 		}
 		r.Shots = append(r.Shots, shot)
 	}
-	baseline := r.Official
-	baseline.Errors = mostOf(r.Official.Errors, r.OfficialAgain.Errors)
-	if baseline.Failure == "" && r.OfficialAgain.Failure != "" {
-		baseline.Failure = "on the second load: " + r.OfficialAgain.Failure
+	expected := r.Official
+	expected.Errors = mostOf(r.Official.Errors, r.OfficialAgain.Errors)
+	if expected.Failure == "" && r.OfficialAgain.Failure != "" {
+		expected.Failure = "on the second load: " + r.OfficialAgain.Failure
 	}
 	var err error
-	r.Verdict, err = Judge(p, baseline, r.Slim, r.Shots)
+	r.Verdict, err = Judge(p, reference.Name, expected, r.Slim, r.Shots)
 	return r, err
 }
 

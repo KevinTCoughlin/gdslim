@@ -33,12 +33,12 @@ caret, are not compared. Two runs don't catch everything random, so seed the
 game first. The preset is refused if the slim build does not start, fails a
 step, logs an error the other one does not, or looks different by more than
 the preset allows (safe: not one pixel). Writes verify.json and the
-screenshots in the folder's verify/ and prints the report. In both, and in
-the verdict's reasons, "official" is the build compared with; verify.json's
-"against" says which it was.
+screenshots in the folder's verify/ and prints the report. In both,
+"official" keys and file names mean the build compared with; verify.json's
+"against" says which it was, and the verdict's reasons name it.
 
 Exit status: 0 accepted, 3 refused, 1 when verification itself failed
-(including when the official build fails the scenario), 2 for bad usage.
+(including when the build compared with fails the scenario), 2 for bad usage.
 
 A threaded export (build.json's variant, from the Web preset's thread
 support) is served with COOP same-origin and COEP require-corp, in the
@@ -191,7 +191,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	var report verifyReport
 	report.Against, report.AgainstDir, report.Variant = *against, reference, b.Variant
 	_, _ = fmt.Fprintf(stderr, "Comparing the slim build with the %s build, %s\n", *against, reference)
-	report.Report, err = verify.Verify(ctx, o, reference, b.Slim.Dir, out, scenario, preset, uint8(*tolerance))
+	report.Report, err = verify.Verify(ctx, o, verify.Build{Name: *against, Dir: reference}, b.Slim.Dir, out, scenario, preset, uint8(*tolerance))
 	if err == nil && *mbps > 0 {
 		e := verify.Encoder{Cache: *cache}
 		e.Brotli, _ = exec.LookPath("brotli")

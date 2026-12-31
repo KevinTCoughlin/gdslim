@@ -117,25 +117,26 @@ type Verdict struct {
 	Visible []string `json:"visible_changes,omitempty"`
 }
 
-// Judge decides whether the slim build may ship in place of the official
-// one. It is an error, not a refusal, when the official build itself did not
-// load or play: then the scenario, not the preset, is wrong.
-func Judge(p template.Preset, official, slim Run, shots []Shot) (Verdict, error) {
-	if official.Failure != "" {
-		return Verdict{}, fmt.Errorf("the official build failed, so the scenario cannot judge the slim one: %s", official.Failure)
+// Judge decides whether the slim build may ship, given how it compares with
+// reference, the build called against in the reasons. It is an error, not a
+// refusal, when the reference build itself did not load or play: then the
+// scenario, not the preset, is wrong.
+func Judge(p template.Preset, against string, reference, slim Run, shots []Shot) (Verdict, error) {
+	if reference.Failure != "" {
+		return Verdict{}, fmt.Errorf("the %s build failed, so the scenario cannot judge the slim one: %s", against, reference.Failure)
 	}
 	for _, s := range shots {
 		if s.Pixels > 0 && s.Unstable*2 > s.Pixels {
-			return Verdict{}, fmt.Errorf("screenshot %s: %s of pixels change between two loads of the official build, too many to compare: make the scenario deterministic, such as with a fixed seed",
-				s.Name, percent(float64(s.Unstable)/float64(s.Pixels)))
+			return Verdict{}, fmt.Errorf("screenshot %s: %s of pixels change between two loads of the %s build, too many to compare: make the scenario deterministic, such as with a fixed seed",
+				s.Name, percent(float64(s.Unstable)/float64(s.Pixels)), against)
 		}
 	}
 	var v Verdict
 	if slim.Failure != "" {
 		v.Reasons = append(v.Reasons, "the slim build failed: "+slim.Failure)
 	}
-	for _, e := range newMessages(official.Errors, slim.Errors) {
-		v.Reasons = append(v.Reasons, "the slim build logged an error the official one did not"+e)
+	for _, e := range newMessages(reference.Errors, slim.Errors) {
+		v.Reasons = append(v.Reasons, "the slim build logged an error the "+against+" one did not"+e)
 	}
 	for _, s := range shots {
 		switch {
@@ -145,8 +146,8 @@ func Judge(p template.Preset, official, slim Run, shots []Shot) (Verdict, error)
 		case s.SizeMismatch:
 			v.Reasons = append(v.Reasons, fmt.Sprintf("screenshot %s: the builds' screenshots differ in size", s.Name))
 		case s.Fraction > p.MaxDiff:
-			v.Reasons = append(v.Reasons, fmt.Sprintf("screenshot %s: %s of pixels differ from the official build; the %s preset allows %s",
-				s.Name, percent(s.Fraction), p.Name, percent(p.MaxDiff)))
+			v.Reasons = append(v.Reasons, fmt.Sprintf("screenshot %s: %s of pixels differ from the %s build; the %s preset allows %s",
+				s.Name, percent(s.Fraction), against, p.Name, percent(p.MaxDiff)))
 		case s.Differing > 0:
 			v.Visible = append(v.Visible, fmt.Sprintf("screenshot %s: %s of pixels differ (%s)", s.Name, percent(s.Fraction), strings.Join(p.Changes, "; ")))
 		}
