@@ -214,6 +214,9 @@ func (e Editor) Version(ctx context.Context) (string, error) {
 	probe, cancel, timedOut := proc.Probe(ctx)
 	defer cancel()
 	out, err := proc.Command(probe, e.Path, "--headless", "--version").Output()
+	if ctx.Err() != nil {
+		return "", context.Cause(ctx)
+	}
 	if timedOut() {
 		return "", fmt.Errorf("the Godot editor %s did not answer --version in %v: pass -editor or set GODOT to a Godot editor", e.Path, proc.ProbeTimeout)
 	}

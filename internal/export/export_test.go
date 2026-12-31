@@ -3,12 +3,14 @@ package export
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kevintcoughlin/gdslim/internal/analyze"
 )
@@ -333,5 +335,21 @@ func TestCopyProjectLeavesOutUnread(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(skipped, "android", "build")); err == nil {
 		t.Error("the copy has android/build, which Skip names")
+	}
+}
+
+func TestEditorVersionHonoursCallerDeadline(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake editor is a shell script")
+	}
+	p := filepath.Join(t.TempDir(), "godot")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\nsleep 10\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	_, err := (Editor{Path: p, Log: &bytes.Buffer{}}).Version(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Version err = %v, want context.DeadlineExceeded", err)
 	}
 }
