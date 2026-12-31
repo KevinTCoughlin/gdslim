@@ -5,8 +5,8 @@ MIT-licensed (checked in the project's own LICENSE file at the pinned commit),
 open the current Godot version without errors, and export to Web. Together
 they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
 navigation, 3D, CSG, noise generated at run time, files loaded at run time,
-right-to-left and complex-script text, translations and
-WebRTC. Two more, with a native
+right-to-left and complex-script text, translations,
+WebRTC and interactive music. Two more, with a native
 extension, are measured [for Android](#android-with-a-gdextension).
 
 The projects are listed in [projects.tsv](projects.tsv) and fetched at run
@@ -56,9 +56,10 @@ loaded with no console errors.
 | [noise_viewer](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/misc/noise_viewer) | noise textures generated at run time | `64e8cd6dd149` | MIT | 32.45 | 9.76 | 6.87 | 7.39 |
 | [translation](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/gui/translation) | CSV and PO translations, locale switching, remapped images and audio | `64e8cd6dd149` | MIT | 35.45 | 12.71 | 9.80 | 9.55 |
 | [webrtc_minimal](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/networking/webrtc_minimal) | WebRTC data channels between peers in one page | `64e8cd6dd149` | MIT | 32.36 | 9.67 | 6.78 | 7.28 |
+| [GodotAudioStreamInteractiveSample](https://github.com/Philmist/GodotAudioStreamInteractiveSample/tree/edf883621163) | interactive music switching between clips, Ogg Vorbis | `edf883621163` | MIT | 33.15 | 9.85 | 6.94 | 7.27 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all fourteen. magic-square's row matches the
+raw, byte for byte the same file in all fifteen. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
@@ -115,6 +116,8 @@ shared the machine with other template builds).
 | translation | smallest | 35.45 / 9.80 | 30.75 / 9.45 | 16.68 / 6.20 | 37 % | **refused** (35,335 px) | 9.90 | 9.50 | 6.46 |
 | webrtc | safe | 32.36 / 6.78 | 27.66 / 6.43 | 14.73 / 3.55 | 48 % | accepted, 0 px | 7.79 | 7.31 | 4.73 |
 | webrtc | smallest | 32.36 / 6.78 | 27.66 / 6.43 | 13.16 / 3.11 | 54 % | accepted (7,690 px) | 7.61 | 7.39 | 4.26 |
+| interactive-music | safe | 33.15 / 6.94 | 28.46 / 6.58 | 15.62 / 3.77 | 46 % | accepted, 0 px | 7.89 | 7.52 | 4.70 |
+| interactive-music | smallest | 33.15 / 6.94 | 28.46 / 6.58 | 14.05 / 3.31 | 52 % | accepted (289 px) | 7.81 | 7.44 | 4.36 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -201,6 +204,17 @@ with the same id) and sends before its chat channel is open, so every build
 logs them, the official one too; they are the only console errors in the
 corpus. The peers need a network interface besides loopback, which the job
 sandbox of `gdslim serve` does not have.
+
+The interactive-music rows, here and in the baseline table, were measured on
+2026-12-31, with the same `-official-template`. Which clip plays can only be
+heard, so [setup/interactive-music.sh](setup/interactive-music.sh) shows its
+number on the Switch button. The scenario plays the first clip, switches to
+the second and back, and takes four screenshots; analyze keeps the
+`interactive_music` and Vorbis modules, and `safe` differs in 0 pixels in all
+four. `smallest` changes 289 pixels, which verify puts down to the fallback
+text server's text. The switch waits for the next beat of the audio, not of
+the game's time, so verify was repeated three more times on each preset, with
+the same result.
 
 ## Android, with a GDExtension
 

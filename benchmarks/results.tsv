@@ -27,3 +27,5 @@ translation	safe	35.45	9.80	30.75	9.45	18.25	6.66	accepted	0	9.63	9.22	6.87
 translation	smallest	35.45	9.80	30.75	9.45	16.68	6.20	refused	35335	9.90	9.50	6.46
 webrtc	safe	32.36	6.78	27.66	6.43	14.73	3.55	accepted	0	7.79	7.31	4.73
 webrtc	smallest	32.36	6.78	27.66	6.43	13.16	3.11	accepted	7690	7.61	7.39	4.26
+interactive-music	safe	33.15	6.94	28.46	6.58	15.62	3.77	accepted	0	7.89	7.52	4.70
+interactive-music	smallest	33.15	6.94	28.46	6.58	14.05	3.31	accepted	289	7.81	7.44	4.36
