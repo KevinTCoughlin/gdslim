@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -163,17 +164,28 @@ func percent(f float64) string {
 	return fmt.Sprintf("%.2f %%", f*100)
 }
 
+// stackFrame is a line of a browser exception's stack, as Chrome writes it:
+// it ends in a place in a script or in wasm, or names a built-in's.
+var stackFrame = regexp.MustCompile(`(?m)\n    at [^\n]*(:\d+:\d+|:wasm-function\[\d+\]:0x[0-9a-f]+|<anonymous>|native)\)?$`)
+
+// identity is what makes two logged messages the same one. A stack names
+// places in the engine's wasm and JavaScript, which differ between any two
+// builds, so it is left out.
+func identity(message string) string {
+	return stackFrame.ReplaceAllString(message, "")
+}
+
 // mostOf returns each message as many times as a or b has it, whichever
 // is more: the errors either load of the official build can log.
 func mostOf(a, b []string) []string {
 	count := map[string]int{}
 	for _, m := range a {
-		count[m]++
+		count[identity(m)]++
 	}
 	out := slices.Clone(a)
 	for _, m := range b {
-		if count[m] > 0 {
-			count[m]--
+		if id := identity(m); count[id] > 0 {
+			count[id]--
 			continue
 		}
 		out = append(out, m)
@@ -182,22 +194,23 @@ func mostOf(a, b []string) []string {
 }
 
 // newMessages returns the messages slim logged more often than official,
-// each once: ": message", or " (n times): message".
+// each once, as slim first logged it: ": message", or " (n times): message".
 func newMessages(official, slim []string) []string {
 	extra := map[string]int{}
 	var order []string
 	for _, m := range slim {
-		if extra[m] == 0 {
+		id := identity(m)
+		if extra[id] == 0 {
 			order = append(order, m)
 		}
-		extra[m]++
+		extra[id]++
 	}
 	for _, m := range official {
-		extra[m]--
+		extra[identity(m)]--
 	}
 	var out []string
 	for _, m := range order {
-		switch n := extra[m]; {
+		switch n := extra[identity(m)]; {
 		case n == 1:
 			out = append(out, ": "+m)
 		case n > 1:

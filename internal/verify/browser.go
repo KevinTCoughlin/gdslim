@@ -533,6 +533,9 @@ func openPage(ctx context.Context, o Options, tmp string, onEvent func(method, s
 		// The same software renderer on every machine, for comparable pixels.
 		"--use-angle=swiftshader", "--enable-unsafe-swiftshader",
 		"--hide-scrollbars", "--mute-audio", "--autoplay-policy=no-user-gesture-required",
+		// WebRTC peers in the page connect by address, not by a .local name
+		// that headless Chrome can't resolve.
+		"--disable-features=WebRtcHideLocalIpsWithMdns",
 		fmt.Sprintf("--window-size=%d,%d", o.Width, o.Height), "about:blank",
 	}
 	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
@@ -543,7 +546,8 @@ func openPage(ctx context.Context, o Options, tmp string, onEvent func(method, s
 		_ = os.RemoveAll(profile)
 		return page{}, nil, err
 	}
-	closeBrowser = func() {
+	// Kept apart from the result, which an error return sets to nil.
+	stop := func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = c.send(closeCtx, "", "Browser.close", nil, nil)
 		cancel()
@@ -560,7 +564,7 @@ func openPage(ctx context.Context, o Options, tmp string, onEvent func(method, s
 	}
 	defer func() {
 		if err != nil {
-			closeBrowser()
+			stop()
 		}
 	}()
 
@@ -586,5 +590,5 @@ func openPage(ctx context.Context, o Options, tmp string, onEvent func(method, s
 		"width": o.Width, "height": o.Height, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
 		return page{}, nil, err
 	}
-	return p, closeBrowser, nil
+	return p, stop, nil
 }

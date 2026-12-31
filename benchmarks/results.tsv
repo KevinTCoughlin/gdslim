@@ -25,3 +25,5 @@ noise-viewer	safe	32.45	6.87	27.75	6.52	14.87	3.66	accepted	0	7.87	7.50	4.76
 noise-viewer	smallest	32.45	6.87	27.75	6.52	13.30	3.21	accepted	6046	7.75	7.54	4.35
 translation	safe	35.45	9.80	30.75	9.45	18.25	6.66	accepted	0	9.63	9.22	6.87
 translation	smallest	35.45	9.80	30.75	9.45	16.68	6.20	refused	35335	9.90	9.50	6.46
+webrtc	safe	32.36	6.78	27.66	6.43	14.73	3.55	accepted	0	7.79	7.31	4.73
+webrtc	smallest	32.36	6.78	27.66	6.43	13.16	3.11	accepted	7690	7.61	7.39	4.26

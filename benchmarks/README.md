@@ -5,7 +5,8 @@ MIT-licensed (checked in the project's own LICENSE file at the pinned commit),
 open the current Godot version without errors, and export to Web. Together
 they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
 navigation, 3D, CSG, noise generated at run time, files loaded at run time,
-right-to-left and complex-script text and translations. Two more, with a native
+right-to-left and complex-script text, translations and
+WebRTC. Two more, with a native
 extension, are measured [for Android](#android-with-a-gdextension).
 
 The projects are listed in [projects.tsv](projects.tsv) and fetched at run
@@ -35,8 +36,9 @@ per project and preset, as in [results.tsv](results.tsv).
 
 Godot 4.8 stable, `benchmarks/fetch.sh && benchmarks/baseline.sh && benchmarks/ttff.sh`.
 Sizes are in MB for the whole export: raw, `gzip -9` and `brotli -q 11`.
-Ready is the median time to the first frame, in seconds; every project loaded
-with no console errors.
+Ready is the median time to the first frame, in seconds; every project but
+webrtc_minimal, which logs errors on purpose ([below](#gdslim-safe-and-smallest)),
+loaded with no console errors.
 
 | Project | Covers | Commit | License | Raw | gzip | brotli | Ready |
 |---|---|---|---|---:|---:|---:|---:|
@@ -53,9 +55,10 @@ with no console errors.
 | [bidi_and_font_features](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/gui/bidi_and_font_features) | Arabic, Hebrew and Thai text, font features | `64e8cd6dd149` | MIT | 33.48 | 10.77 | 7.89 | 8.13 |
 | [noise_viewer](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/misc/noise_viewer) | noise textures generated at run time | `64e8cd6dd149` | MIT | 32.45 | 9.76 | 6.87 | 7.39 |
 | [translation](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/gui/translation) | CSV and PO translations, locale switching, remapped images and audio | `64e8cd6dd149` | MIT | 35.45 | 12.71 | 9.80 | 9.55 |
+| [webrtc_minimal](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/networking/webrtc_minimal) | WebRTC data channels between peers in one page | `64e8cd6dd149` | MIT | 32.36 | 9.67 | 6.78 | 7.28 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all thirteen. magic-square's row matches the
+raw, byte for byte the same file in all fourteen. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
@@ -110,6 +113,8 @@ shared the machine with other template builds).
 | noise-viewer | smallest | 32.45 / 6.87 | 27.75 / 6.52 | 13.30 / 3.21 | 53 % | accepted (6,046 px) | 7.75 | 7.54 | 4.35 |
 | translation | safe | 35.45 / 9.80 | 30.75 / 9.45 | 18.25 / 6.66 | 32 % | accepted, 0 px | 9.63 | 9.22 | 6.87 |
 | translation | smallest | 35.45 / 9.80 | 30.75 / 9.45 | 16.68 / 6.20 | 37 % | **refused** (35,335 px) | 9.90 | 9.50 | 6.46 |
+| webrtc | safe | 32.36 / 6.78 | 27.66 / 6.43 | 14.73 / 3.55 | 48 % | accepted, 0 px | 7.79 | 7.31 | 4.73 |
+| webrtc | smallest | 32.36 / 6.78 | 27.66 / 6.43 | 13.16 / 3.11 | 54 % | accepted (7,690 px) | 7.61 | 7.39 | 4.26 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -184,6 +189,18 @@ limited TextMesh") was all that kept `TextMesh`, so the profile now
 disables it, the export is 0.03 MB smaller, and `gdslim verify` accepts both
 presets with 0 pixels differing. The other five profiles are byte-identical
 with and without the change, and their rows are from the earlier run.
+
+The webrtc rows, here and in the baseline table, were measured on
+2026-12-31, with the same `-official-template`. The demo only prints what its
+peers receive, so [setup/webrtc.sh](setup/webrtc.sh) draws the four messages
+on screen. `safe` differs in 0 pixels and `smallest` changes 1.25 %, which
+verify puts down to the fallback text server's text. As a control, the `safe`
+profile with `module_webrtc_enabled` turned off by hand is refused: the
+scripts no longer parse. The demo logs errors on purpose (a second channel
+with the same id) and sends before its chat channel is open, so every build
+logs them, the official one too; they are the only console errors in the
+corpus. The peers need a network interface besides loopback, which the job
+sandbox of `gdslim serve` does not have.
 
 ## Android, with a GDExtension
 

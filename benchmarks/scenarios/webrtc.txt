@@ -1,0 +1,6 @@
+# webrtc at 960x640: two pairs of peers connect over WebRTC inside the page
+# and send each other a message after 1 and 2 seconds of the game's time (60
+# frames a second). The wait, in milliseconds, is past both. The screenshot holds the four messages received, which
+# setup/webrtc.sh draws on screen.
+wait 4000
+screenshot received
