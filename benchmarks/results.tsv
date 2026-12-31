@@ -31,3 +31,5 @@ interactive-music	safe	33.15	6.94	28.46	6.58	15.62	3.77	accepted	0	7.89	7.52	4.7
 interactive-music	smallest	33.15	6.94	28.46	6.58	14.05	3.31	accepted	289	7.81	7.44	4.36
 visual-shaders	safe	38.84	11.51	34.14	11.16	22.46	8.64	accepted	0	12.34	11.91	9.76
 visual-shaders	smallest	38.84	11.51	34.14	11.16	20.89	8.19	accepted	0	12.24	11.81	9.36
+video-playback	safe	36.17	10.43	31.47	10.08	19.30	7.38	accepted	0	10.13	9.88	7.39
+video-playback	smallest	36.17	10.43	31.47	10.08	17.73	6.93	accepted	0	10.62	10.00	7.00

@@ -6,7 +6,7 @@ open the current Godot version without errors, and export to Web. Together
 they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
 navigation, 3D, CSG, visual shaders, noise generated at run time, files loaded
 at run time, right-to-left and complex-script text, translations,
-WebRTC and interactive music. Two more, with a native
+WebRTC, interactive music and video playback. Two more, with a native
 extension, are measured [for Android](#android-with-a-gdextension).
 
 The projects are listed in [projects.tsv](projects.tsv) and fetched at run
@@ -58,9 +58,10 @@ loaded with no console errors.
 | [webrtc_minimal](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/networking/webrtc_minimal) | WebRTC data channels between peers in one page | `64e8cd6dd149` | MIT | 32.36 | 9.67 | 6.78 | 7.28 |
 | [GodotAudioStreamInteractiveSample](https://github.com/Philmist/GodotAudioStreamInteractiveSample/tree/edf883621163) | interactive music switching between clips, Ogg Vorbis | `edf883621163` | MIT | 33.15 | 9.85 | 6.94 | 7.27 |
 | [shaders-godot](https://github.com/daniel-ilett/shaders-godot/tree/4bb780eefa4e) | visual shaders with custom GDScript nodes, on 3D meshes | `4bb780eefa4e` | MIT | 38.84 | 15.10 | 11.51 | 12.80 |
+| [CISC-2540_Labs, lab-2](https://github.com/R4Y3D/CISC-2540_Labs/tree/5ba1c7e39b52/lab-2) | Ogg Theora video playback, autoplay and loop | `5ba1c7e39b52` | MIT | 36.17 | 13.40 | 10.43 | 10.07 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all sixteen. magic-square's row matches the
+raw, byte for byte the same file in all seventeen. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
@@ -121,6 +122,8 @@ shared the machine with other template builds).
 | interactive-music | smallest | 33.15 / 6.94 | 28.46 / 6.58 | 14.05 / 3.31 | 52 % | accepted (289 px) | 7.81 | 7.44 | 4.36 |
 | visual-shaders | safe | 38.84 / 11.51 | 34.14 / 11.16 | 22.46 / 8.64 | 25 % | accepted, 0 px | 12.34 | 11.91 | 9.76 |
 | visual-shaders | smallest | 38.84 / 11.51 | 34.14 / 11.16 | 20.89 / 8.19 | 29 % | accepted, 0 px | 12.24 | 11.81 | 9.36 |
+| video-playback | safe | 36.17 / 10.43 | 31.47 / 10.08 | 19.30 / 7.38 | 29 % | accepted, 0 px | 10.13 | 9.88 | 7.39 |
+| video-playback | smallest | 36.17 / 10.43 | 31.47 / 10.08 | 17.73 / 6.93 | 34 % | accepted, 0 px | 10.62 | 10.00 | 7.00 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -228,6 +231,15 @@ does not have, so the reference is removed. The camera frames only part of
 the row of five demos, so it is moved back to show them all. The scenario
 takes two screenshots two seconds apart, and `safe` and `smallest` differ in
 0 pixels in both.
+
+The video-playback rows, here and in the baseline table, were measured on
+2026-12-31, with the same `-official-template`. The lab's video plays by
+itself and loops, and the scenario takes three screenshots of it at different
+times; `safe` and `smallest` differ in 0 pixels in all of them. analyze keeps
+the `theora` module, and `ogg` and `vorbis`, which it needs. To check that the
+scenario catches a lost decoder, `safe`'s profile was built with those three
+modules off: `gdslim verify` refused it, with 93.18 % of the pixels differing
+in every screenshot and `Cannot get class 'VideoStreamTheora'` in the log.
 
 ## Android, with a GDExtension
 

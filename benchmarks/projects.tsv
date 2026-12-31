@@ -17,3 +17,4 @@ translation	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1
 webrtc	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	networking/webrtc_minimal	WebRTC data channels between two peers in one page
 interactive-music	https://github.com/Philmist/GodotAudioStreamInteractiveSample	edf8836211631953396adfbed4967112e1dee488	.	interactive music switching between clips, Ogg Vorbis
 visual-shaders	https://github.com/daniel-ilett/shaders-godot	4bb780eefa4e7eeafd4f91cfc8c792a8b72ccecb	.	visual shaders with custom GDScript nodes, on 3D meshes
+video-playback	https://github.com/R4Y3D/CISC-2540_Labs	5ba1c7e39b528d441371ddfa5e2e6b0dd497b780	lab-2	Ogg Theora video playback, autoplay and loop

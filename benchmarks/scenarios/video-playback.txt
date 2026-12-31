@@ -1,0 +1,9 @@
+# video-playback: the demo's video plays by itself, looping. Screenshots at
+# three times show that it decodes and moves on; a build without the decoder
+# leaves it blank.
+wait 500
+screenshot first
+wait 2000
+screenshot later
+wait 3000
+screenshot latest
