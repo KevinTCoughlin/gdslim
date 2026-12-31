@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -16,10 +17,7 @@ import (
 // offers no loopback candidates, so this needs a network interface; the job
 // sandbox of serve has none.
 func TestPageConnectsWebRTCPeers(t *testing.T) {
-	chrome, err := FindChrome()
-	if err != nil {
-		t.Skip(err)
-	}
+	chrome := testChrome(t)
 	if !hasNetwork(t) {
 		t.Skip("WebRTC peers need a network interface besides loopback")
 	}
@@ -67,15 +65,28 @@ func hasNetwork(t *testing.T) bool {
 // A browser that starts and then fails to set up its page is closed, and the
 // failure returned.
 func TestOpenPageFailsAfterStart(t *testing.T) {
-	chrome, err := FindChrome()
-	if err != nil {
-		t.Skip(err)
-	}
+	chrome := testChrome(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	_, _, err = openPage(ctx, Options{Chrome: chrome, Width: -1, Height: 100}, t.TempDir(),
+	_, _, err := openPage(ctx, Options{Chrome: chrome, Width: -1, Height: 100}, t.TempDir(),
 		func(string, string, json.RawMessage) {})
 	if err == nil {
 		t.Error("no error for a page of width -1")
 	}
+}
+
+// testChrome is the browser to test with, under the same switch as the other
+// tests that run one.
+func testChrome(t *testing.T) string {
+	if os.Getenv("GDSLIM_E2E") == "" {
+		t.Skip("set GDSLIM_E2E=1 to run headless Chrome")
+	}
+	chrome := os.Getenv("CHROME")
+	if chrome == "" {
+		var err error
+		if chrome, err = FindChrome(); err != nil {
+			t.Skip(err)
+		}
+	}
+	return chrome
 }
