@@ -6,8 +6,8 @@ open the current Godot version without errors, and export to Web. Together
 they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
 navigation, 3D, CSG, visual shaders, noise generated at run time, files loaded
 at run time, right-to-left and complex-script text, translations,
-WebRTC, interactive music, video playback, regular expressions, 3D text and a
-GUI on a 3D surface.
+WebRTC, interactive music, video playback, regular expressions, 3D text, a
+GUI on a 3D surface and animation state machines.
 Two more, with a native
 extension, are measured [for Android](#android-with-a-gdextension).
 
@@ -65,9 +65,10 @@ loaded with no console errors.
 | [gui/regex](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/gui/regex) | regular expressions matched against typed text | `64e8cd6dd149` | MIT | 32.35 | 9.66 | 6.78 | 7.34 |
 | [3d/labels_and_texts](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/labels_and_texts) | 3D text: Label3D, TextMesh, MSDF and WOFF2 fonts | `64e8cd6dd149` | MIT | 32.90 | 10.16 | 6.99 | 13.56 |
 | [viewport/gui_in_3d](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/viewport/gui_in_3d) | GUI in a SubViewport on a 3D quad, clicked through physics picking | `64e8cd6dd149` | MIT | 32.40 | 9.70 | 6.81 | 8.37 |
+| [2d/role_playing_game](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/2d/role_playing_game) | animation state machines driven by scripts, JSON dialogue, turn-based combat | `64e8cd6dd149` | MIT | 32.90 | 10.07 | 7.17 | 8.02 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all twenty-one. magic-square's row matches the
+raw, byte for byte the same file in all twenty-two. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
@@ -139,6 +140,8 @@ shared the machine with other template builds).
 | labels-3d | smallest | 32.90 / 6.99 | 28.20 / 6.64 | 14.94 / 3.56 | 49 % | **refused** (16,856 px) | 11.96 | 11.37 | 8.59 |
 | gui-in-3d | safe | 32.40 / 6.81 | 27.70 / 6.46 | 16.58 / 3.96 | 42 % | accepted, 0 px | 8.30 | 7.97 | 5.49 |
 | gui-in-3d | smallest | 32.40 / 6.81 | 27.70 / 6.46 | 15.01 / 3.51 | 48 % | accepted (8,040 px) | 8.51 | 8.11 | 5.24 |
+| rpg | safe | 32.90 / 7.17 | 28.20 / 6.82 | 16.76 / 4.24 | 41 % | accepted, 0 px | 8.23 | 7.75 | 5.41 |
+| rpg | smallest | 32.90 / 7.17 | 28.20 / 6.82 | 15.19 / 3.78 | 47 % | accepted (6,359 px) | 8.28 | 7.77 | 5.02 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -299,6 +302,17 @@ that the scenario catches lost picking, `safe`'s profile was built with
 logged, and the first screenshot is identical, but no click reaches the GUI.
 `gdslim verify` refused it, with 1.83 to 5.72 % of the pixels differing in the
 three screenshots after the first click.
+
+The rpg rows, here and in the baseline table, were measured on 2027-01-01,
+with the same `-official-template`. Its scenario walks the player to the
+opponent, reads the dialogue, wins the fight and returns to the map, with
+seven screenshots; `safe` differs in 0 pixels in all of them, and `smallest`
+changes at most 1.03 %, which verify puts down to the fallback text server's
+text. To check that the scenario catches lost state machines, `safe`'s profile
+was built with `AnimationNodeStateMachine`,
+`AnimationNodeStateMachinePlayback` and `AnimationNodeStateMachineTransition`
+disabled: `gdslim verify` refused it, with script parse errors in the log and
+87 % or more of the pixels differing in every screenshot.
 
 ## Android, with a GDExtension
 
