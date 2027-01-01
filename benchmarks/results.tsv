@@ -47,3 +47,5 @@ ragdoll	safe	37.91	7.96	33.21	7.61	24.01	5.57	accepted	0	9.91	9.89	7.83
 ragdoll	smallest	37.91	7.96	33.21	7.61	22.44	5.14	accepted	8843	9.90	9.48	7.13
 gridmap	safe	32.64	6.96	27.94	6.61	18.91	4.58	accepted	0	8.42	8.04	6.08
 gridmap	smallest	32.64	6.96	27.94	6.61	17.33	4.15	accepted	0	8.48	8.01	5.79
+strategy	safe	34.03	7.83	29.33	7.48	20.61	5.51	accepted	0	9.72	9.30	7.44
+strategy	smallest	34.03	7.83	29.33	7.48	19.04	5.07	refused	16727	9.63	9.33	7.10

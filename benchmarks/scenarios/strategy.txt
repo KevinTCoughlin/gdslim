@@ -1,0 +1,26 @@
+# strategy at 960x640: start the standard map from the play menu with a
+# seed, end two turns so the AI players move, and ask the chat for help.
+# The game runs on the offline multiplayer peer and asks it who the server
+# is at every scene change, and sends its turns through rpc.
+wait 1500
+screenshot menu
+click 480 352
+wait 1000
+screenshot lobby
+click 476 44
+type 42
+wait 300
+click 833 591
+wait 3000
+screenshot start
+click 863 576
+wait 4000
+screenshot turn2
+click 863 576
+wait 4000
+screenshot turn3
+click 140 612
+type /help
+key Enter
+wait 1000
+screenshot chat

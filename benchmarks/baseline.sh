@@ -76,7 +76,10 @@ grep -v -e '^#' -e '^[[:space:]]*$' "$here/projects.tsv" | while IFS=$'\t' read 
 	# as translations; the project must then open without any.
 	"$godot" --headless --path "$project" --import >"$logs/import.log" 2>&1 || true
 	"$godot" --headless --path "$project" --import >"$logs/open.log" 2>&1 || true
-	if grep -qE '^(SCRIPT )?ERROR' "$logs/open.log"; then
+	# A project can also leave a resource referenced when the editor quits,
+	# which is logged as an error at shutdown, not one of opening it.
+	if grep -E '^(SCRIPT )?ERROR' "$logs/open.log" |
+		grep -vE '^ERROR: [0-9]+ resources still in use at exit' >/dev/null; then
 		echo "$name: errors when opened, see $logs/open.log" >&2
 		exit 1
 	fi
