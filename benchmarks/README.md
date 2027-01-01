@@ -6,7 +6,8 @@ open the current Godot version without errors, and export to Web. Together
 they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
 navigation, 3D, CSG, visual shaders, noise generated at run time, files loaded
 at run time, right-to-left and complex-script text, translations,
-WebRTC, interactive music, video playback and regular expressions. Two more, with a native
+WebRTC, interactive music, video playback, regular expressions and 3D text.
+Two more, with a native
 extension, are measured [for Android](#android-with-a-gdextension).
 
 The projects are listed in [projects.tsv](projects.tsv) and fetched at run
@@ -61,16 +62,18 @@ loaded with no console errors.
 | [CISC-2540_Labs, lab-2](https://github.com/R4Y3D/CISC-2540_Labs/tree/5ba1c7e39b52/lab-2) | Ogg Theora video playback, autoplay and loop | `5ba1c7e39b52` | MIT | 36.17 | 13.40 | 10.43 | 10.07 |
 | [3d/navigation](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/navigation) | 3D navigation mesh pathfinding | `64e8cd6dd149` | MIT | 32.50 | 9.76 | 6.86 | 8.49 |
 | [gui/regex](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/gui/regex) | regular expressions matched against typed text | `64e8cd6dd149` | MIT | 32.35 | 9.66 | 6.78 | 7.34 |
+| [3d/labels_and_texts](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/labels_and_texts) | 3D text: Label3D, TextMesh, MSDF and WOFF2 fonts | `64e8cd6dd149` | MIT | 32.90 | 10.16 | 6.99 | 13.56 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all nineteen. magic-square's row matches the
+raw, byte for byte the same file in all twenty. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
 At 10 Mbit/s the download is most of the wait: magic-square's 8.31 MB takes
 about 6.65 s of its 7.61. Less the download, the projects start in about 1 s
 (magic-square, screen_space_shaders) to 2.2 s (3d/platformer, the smallest
-download), and 3.5 s for shaders-godot.
+download), 3.5 s for shaders-godot and about 8 s for 3d/labels_and_texts
+(why it takes so long was not looked into).
 
 ## gdslim: safe and smallest
 
@@ -130,6 +133,8 @@ shared the machine with other template builds).
 | navigation-3d | smallest | 32.50 / 6.86 | 27.80 / 6.51 | 14.61 / 3.58 | 48 % | accepted, 0 px | 8.30 | 7.80 | 5.10 |
 | regex | safe | 32.35 / 6.78 | 27.66 / 6.43 | 14.87 / 3.59 | 47 % | accepted, 0 px | 8.01 | 7.33 | 4.67 |
 | regex | smallest | 32.35 / 6.78 | 27.66 / 6.43 | 13.30 / 3.13 | 54 % | **refused** (14,901 px) | 7.88 | 7.45 | 4.36 |
+| labels-3d | safe | 32.90 / 6.99 | 28.20 / 6.64 | 16.51 / 4.01 | 43 % | accepted, 0 px | 11.86 | 11.48 | 9.28 |
+| labels-3d | smallest | 32.90 / 6.99 | 28.20 / 6.64 | 14.94 / 3.56 | 49 % | **refused** (16,856 px) | 11.96 | 11.37 | 8.59 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -269,6 +274,15 @@ profile can still disable the class. To check that the scenario catches that,
 `safe`'s profile was built with `RegEx` and `RegExMatch` disabled: `gdslim
 verify` refused it, with `Identifier "RegEx" not declared` in the log and 0.72
 to 5.25 % of the pixels differing in every screenshot.
+
+The labels-3d rows, here and in the baseline table, were measured on
+2027-01-01, with the same `-official-template`. Its scenario walks the demo's
+twelve testers with the right arrow, one screenshot each, and `safe` differs
+in 0 pixels in all of them; the profile keeps msdfgen and brotli (the demo
+has MSDF and WOFF2 fonts). `smallest` is refused: four screenshots
+differ by 2.14 to 2.74 % where the preset allows 2 %, in the text the
+fallback text server draws
+([#100](https://github.com/KevinTCoughlin/gdslim/issues/100)).
 
 ## Android, with a GDExtension
 
