@@ -22,3 +22,4 @@ navigation-3d	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495ac
 regex	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	gui/regex	regular expressions matched against typed text (RegEx)
 labels-3d	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	3d/labels_and_texts	3D text: Label3D, TextMesh, MSDF and WOFF2 fonts
 gui-in-3d	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	viewport/gui_in_3d	GUI in a SubViewport on a 3D quad, clicked through physics picking
+rpg	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	2d/role_playing_game	animation state machines driven by scripts, grid movement, JSON dialogue, turn-based combat
