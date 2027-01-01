@@ -21,3 +21,4 @@ video-playback	https://github.com/R4Y3D/CISC-2540_Labs	5ba1c7e39b528d441371ddfa5
 navigation-3d	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	3d/navigation	3D navigation mesh, a NavigationAgent3D walking to clicked points
 regex	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	gui/regex	regular expressions matched against typed text (RegEx)
 labels-3d	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	3d/labels_and_texts	3D text: Label3D, TextMesh, MSDF and WOFF2 fonts
+gui-in-3d	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	viewport/gui_in_3d	GUI in a SubViewport on a 3D quad, clicked through physics picking

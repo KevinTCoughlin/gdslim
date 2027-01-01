@@ -1,0 +1,20 @@
+# gui-in-3d at 960x640: a GUI in a SubViewport, shown on a quad that a moving
+# camera looks at. Every click goes through 3D physics picking: text is typed
+# into the field (keys are forwarded by the script), the horizontal slider is
+# set, the option button's popup is opened and its last item picked, and the
+# vertical slider is set. A last screenshot has the camera further along.
+wait 1500
+screenshot start
+click 320 378
+type gdslim
+click 350 437
+click 575 322
+wait 500
+screenshot popup
+click 570 452
+wait 300
+click 648 300
+wait 500
+screenshot set
+wait 2000
+screenshot moved
