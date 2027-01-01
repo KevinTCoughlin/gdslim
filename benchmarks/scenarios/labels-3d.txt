@@ -1,0 +1,45 @@
+# labels-3d at 960x640: every tester of the demo in turn: Label3D (plain,
+# two-sided, shaded with each alpha cut, raster and MSDF fonts, billboards,
+# distance fade, depth test, icons from a WOFF2 font, an animated health
+# bar), then TextMesh (plain, with effects and textured), so a font or a
+# kind of 3D text the slim engine draws differently or not at all shows.
+# The right arrow (ui_right) goes to the next tester and the camera eases
+# there in the game's own time; the mouse is not touched, so no seed is
+# needed.
+wait 1200
+screenshot basic
+key ArrowRight
+wait 1200
+screenshot two-sided
+key ArrowRight
+wait 1200
+screenshot shaded
+key ArrowRight
+# The font types slide to and fro on a 10 s loop; 8.4 s in (game time),
+# they are on their way back and in the middle of the view.
+wait 4800
+screenshot font-types
+key ArrowRight
+wait 1200
+screenshot billboard-modes
+key ArrowRight
+wait 1200
+screenshot distance-fade
+key ArrowRight
+wait 1200
+screenshot depth-test
+key ArrowRight
+wait 1200
+screenshot icons
+key ArrowRight
+wait 1200
+screenshot health-bar
+key ArrowRight
+wait 1200
+screenshot text-mesh
+key ArrowRight
+wait 1200
+screenshot text-mesh-effects
+key ArrowRight
+wait 1200
+screenshot text-mesh-texture
