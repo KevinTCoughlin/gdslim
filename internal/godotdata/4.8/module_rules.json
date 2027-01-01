@@ -41,7 +41,7 @@
 		"vorbis": {"files": [".ogg", ".oga"]},
 		"mp3": {"files": [".mp3"]},
 		"theora": {"files": [".ogv"]},
-		"multiplayer": {"classes": ["MultiplayerAPI", "MultiplayerAPIExtension", "MultiplayerPeer", "MultiplayerPeerExtension"], "words": ["rpc", "rpc_id", "multiplayer", "get_multiplayer", "set_multiplayer", "rpc_config", "get_rpc_config", "get_remote_sender_id", "get_unique_id", "is_multiplayer_authority", "set_multiplayer_authority", "get_multiplayer_authority"]},
+		"multiplayer": {"classes": ["MultiplayerAPI", "MultiplayerAPIExtension", "MultiplayerPeer", "MultiplayerPeerExtension"], "words": ["rpc", "rpc_id", "multiplayer", "get_multiplayer", "set_multiplayer", "rpc_config", "get_rpc_config", "get_remote_sender_id", "is_multiplayer_authority", "set_multiplayer_authority", "get_multiplayer_authority"]},
 		"mbedtls": {"classes": ["Crypto", "CryptoKey", "X509Certificate", "HMACContext", "TLSOptions", "StreamPeerTLS", "PacketPeerDTLS", "DTLSServer", "HTTPClient", "HTTPRequest"]},
 		"jpg": {"classes": ["Image", "GLTFDocument"], "raw_files": [".jpg", ".jpeg"], "files": [".ttf", ".otf", ".ttc", ".otc", ".woff", ".woff2", ".pfb", ".pfm", ".svgz"], "raw_contains": {"files": [".svg"], "text": ["image/jp"]}},
 		"bmp": {"classes": ["Image"], "raw_files": [".bmp"]},

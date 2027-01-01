@@ -478,3 +478,34 @@ func TestMarshalPlatformModules(t *testing.T) {
 		t.Errorf("read back %v, %v", back, err)
 	}
 }
+
+// OS, MultiplayerAPI and MultiplayerPeer all have get_unique_id, and a script
+// reaches the last two only through a name that keeps the module by itself.
+func TestModulesForGetUniqueID(t *testing.T) {
+	table, rules, err := loadModules("4.8", PlatformWeb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		script string
+		keep   bool
+	}{
+		{"the device's ID", "print(OS.get_unique_id())", false},
+		{"the node's API", "print(multiplayer.get_unique_id())", true},
+		{"the tree's API", "print(get_tree().get_multiplayer().get_unique_id())", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			project := moduleFS(map[string]string{"main.gd": "func _ready():\n\t" + tc.script + "\n"})
+			facts, err := ProjectModuleFacts(project, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			choice := DeriveModules(table, rules, nil, nil, facts, project)["multiplayer"]
+			if choice.Keep != tc.keep {
+				t.Errorf("multiplayer: Keep = %v (%s), want %v", choice.Keep, choice.Why, tc.keep)
+			}
+		})
+	}
+}
