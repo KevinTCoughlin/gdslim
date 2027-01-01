@@ -7,7 +7,7 @@ they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
 navigation, 3D, CSG, visual shaders, noise generated at run time, files loaded
 at run time, right-to-left and complex-script text, translations,
 WebRTC, interactive music, video playback, regular expressions, 3D text, a
-GUI on a 3D surface and animation state machines.
+GUI on a 3D surface, animation state machines and ragdoll physics.
 Two more, with a native
 extension, are measured [for Android](#android-with-a-gdextension).
 
@@ -66,9 +66,10 @@ loaded with no console errors.
 | [3d/labels_and_texts](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/labels_and_texts) | 3D text: Label3D, TextMesh, MSDF and WOFF2 fonts | `64e8cd6dd149` | MIT | 32.90 | 10.16 | 6.99 | 13.56 |
 | [viewport/gui_in_3d](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/viewport/gui_in_3d) | GUI in a SubViewport on a 3D quad, clicked through physics picking | `64e8cd6dd149` | MIT | 32.40 | 9.70 | 6.81 | 8.37 |
 | [2d/role_playing_game](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/2d/role_playing_game) | animation state machines driven by scripts, JSON dialogue, turn-based combat | `64e8cd6dd149` | MIT | 32.90 | 10.07 | 7.17 | 8.02 |
+| [3d/ragdoll_physics](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/ragdoll_physics) | skeletal ragdolls: physical bones and joints on skinned meshes, Jolt, baked lightmaps | `64e8cd6dd149` | MIT | 37.91 | 11.05 | 7.96 | 9.89 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all twenty-two. magic-square's row matches the
+raw, byte for byte the same file in all twenty-three. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
@@ -142,6 +143,8 @@ shared the machine with other template builds).
 | gui-in-3d | smallest | 32.40 / 6.81 | 27.70 / 6.46 | 15.01 / 3.51 | 48 % | accepted (8,040 px) | 8.51 | 8.11 | 5.24 |
 | rpg | safe | 32.90 / 7.17 | 28.20 / 6.82 | 16.76 / 4.24 | 41 % | accepted, 0 px | 8.23 | 7.75 | 5.41 |
 | rpg | smallest | 32.90 / 7.17 | 28.20 / 6.82 | 15.19 / 3.78 | 47 % | accepted (6,359 px) | 8.28 | 7.77 | 5.02 |
+| ragdoll | safe | 37.91 / 7.96 | 33.21 / 7.61 | 24.01 / 5.57 | 30 % | accepted, 0 px | 9.91 | 9.89 | 7.83 |
+| ragdoll | smallest | 37.91 / 7.96 | 33.21 / 7.61 | 22.44 / 5.14 | 35 % | accepted (8,843 px) | 9.90 | 9.48 | 7.13 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -313,6 +316,17 @@ was built with `AnimationNodeStateMachine`,
 `AnimationNodeStateMachinePlayback` and `AnimationNodeStateMachineTransition`
 disabled: `gdslim verify` refused it, with script parse errors in the log and
 87 % or more of the pixels differing in every screenshot.
+
+The ragdoll rows, here and in the baseline table, were measured on
+2027-01-01, with the same `-official-template`. Its scenario lets the two
+ragdolls fall, drops two more at clicked points and resets the scene, with
+five screenshots; `safe` differs in 0 pixels in all of them, and `smallest`
+changes 1.44 % of each, in the help text the fallback text server draws. To
+check that the scenario catches lost ragdolls, `safe`'s profile was built with
+`PhysicalBone3D` and `PhysicalBoneSimulator3D` disabled: `gdslim verify`
+refused it, with script parse errors in the log and 0.41 to 1.85 % of the
+pixels differing. The project's code is MIT; its character model is CC BY 4.0
+(`characters/mannequiny.LICENSE.md`).
 
 ## Android, with a GDExtension
 

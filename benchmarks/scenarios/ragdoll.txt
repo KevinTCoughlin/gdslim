@@ -1,0 +1,18 @@
+# ragdoll at 960x640: two skinned characters go limp and tumble down the
+# ledges. Then two more are dropped onto the floor: a click picks the spot and
+# Space ray-casts to it and spawns a ragdoll there. R reloads the scene.
+wait 800
+screenshot falling
+wait 5000
+screenshot settled
+click 480 470
+key Space
+wait 500
+screenshot spawned
+click 330 520
+key Space
+wait 5000
+screenshot piled
+key r
+wait 800
+screenshot reset
