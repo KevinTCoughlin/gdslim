@@ -6,7 +6,7 @@ open the current Godot version without errors, and export to Web. Together
 they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
 navigation, 3D, CSG, visual shaders, noise generated at run time, files loaded
 at run time, right-to-left and complex-script text, translations,
-WebRTC, interactive music and video playback. Two more, with a native
+WebRTC, interactive music, video playback and regular expressions. Two more, with a native
 extension, are measured [for Android](#android-with-a-gdextension).
 
 The projects are listed in [projects.tsv](projects.tsv) and fetched at run
@@ -60,9 +60,10 @@ loaded with no console errors.
 | [shaders-godot](https://github.com/daniel-ilett/shaders-godot/tree/4bb780eefa4e) | visual shaders with custom GDScript nodes, on 3D meshes | `4bb780eefa4e` | MIT | 38.84 | 15.10 | 11.51 | 12.80 |
 | [CISC-2540_Labs, lab-2](https://github.com/R4Y3D/CISC-2540_Labs/tree/5ba1c7e39b52/lab-2) | Ogg Theora video playback, autoplay and loop | `5ba1c7e39b52` | MIT | 36.17 | 13.40 | 10.43 | 10.07 |
 | [3d/navigation](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/navigation) | 3D navigation mesh pathfinding | `64e8cd6dd149` | MIT | 32.50 | 9.76 | 6.86 | 8.49 |
+| [gui/regex](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/gui/regex) | regular expressions matched against typed text | `64e8cd6dd149` | MIT | 32.35 | 9.66 | 6.78 | 7.34 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all eighteen. magic-square's row matches the
+raw, byte for byte the same file in all nineteen. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
@@ -127,6 +128,8 @@ shared the machine with other template builds).
 | video-playback | smallest | 36.17 / 10.43 | 31.47 / 10.08 | 17.73 / 6.93 | 34 % | accepted, 0 px | 10.62 | 10.00 | 7.00 |
 | navigation-3d | safe | 32.50 / 6.86 | 27.80 / 6.51 | 16.18 / 4.03 | 41 % | accepted, 0 px | 8.13 | 7.80 | 5.36 |
 | navigation-3d | smallest | 32.50 / 6.86 | 27.80 / 6.51 | 14.61 / 3.58 | 48 % | accepted, 0 px | 8.30 | 7.80 | 5.10 |
+| regex | safe | 32.35 / 6.78 | 27.66 / 6.43 | 14.87 / 3.59 | 47 % | accepted, 0 px | 8.01 | 7.33 | 4.67 |
+| regex | smallest | 32.35 / 6.78 | 27.66 / 6.43 | 13.30 / 3.13 | 54 % | **refused** (14,901 px) | 7.88 | 7.45 | 4.36 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -253,6 +256,19 @@ To check that the scenario catches lost navigation, `safe`'s profile was
 built with `disable_navigation_3d` on: `gdslim verify` refused it, with
 script parse errors for `NavigationServer3D` and 0.54 to 0.78 % of the
 pixels differing in the four screenshots after the first click.
+
+The regex rows, here and in the baseline table, were measured on 2026-12-31,
+with the same `-official-template`. The scenario types five patterns into the
+demo's field, one of which does not compile, edits the searched text and takes
+six screenshots; `safe` differs in 0 pixels in all of them. `smallest` is
+refused: 2.11 to 2.43 % of five of the six screenshots differs where the preset
+allows 2 %, in the text the fallback text server draws
+([#100](https://github.com/KevinTCoughlin/gdslim/issues/100)). In Godot 4.8
+`RegEx` is part of the core, not a module, so no build option removes it; a
+profile can still disable the class. To check that the scenario catches that,
+`safe`'s profile was built with `RegEx` and `RegExMatch` disabled: `gdslim
+verify` refused it, with `Identifier "RegEx" not declared` in the log and 0.72
+to 5.25 % of the pixels differing in every screenshot.
 
 ## Android, with a GDExtension
 

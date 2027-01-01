@@ -1,0 +1,40 @@
+# regex at 960x640: the demo's own pattern on its own text, then patterns
+# typed into the field (three clicks select what is there): words, named
+# groups, a lookahead, and one that does not compile, which shows the
+# demo's error and turns the fields red. Last, the searched text is edited
+# and matched again. Every match and capture is listed on screen.
+wait 1500
+screenshot start
+click 400 80
+click 400 80
+click 400 80
+type [A-Z]\w+
+wait 500
+screenshot words
+click 400 80
+click 400 80
+click 400 80
+type (?<verb>\w+ing) (?<rest>\w+)
+wait 500
+screenshot named
+click 400 80
+click 400 80
+click 400 80
+type \w+(?=')
+wait 500
+screenshot lookahead
+click 400 80
+click 400 80
+click 400 80
+type (unclosed
+wait 500
+screenshot invalid
+click 400 80
+click 400 80
+click 400 80
+type \d+
+click 700 200
+key End
+type  in 1984 and 2026
+wait 500
+screenshot edited
