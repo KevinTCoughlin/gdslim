@@ -33,3 +33,5 @@ visual-shaders	safe	38.84	11.51	34.14	11.16	22.46	8.64	accepted	0	12.34	11.91	9.
 visual-shaders	smallest	38.84	11.51	34.14	11.16	20.89	8.19	accepted	0	12.24	11.81	9.36
 video-playback	safe	36.17	10.43	31.47	10.08	19.30	7.38	accepted	0	10.13	9.88	7.39
 video-playback	smallest	36.17	10.43	31.47	10.08	17.73	6.93	accepted	0	10.62	10.00	7.00
+navigation-3d	safe	32.50	6.86	27.80	6.51	16.18	4.03	accepted	0	8.13	7.80	5.36
+navigation-3d	smallest	32.50	6.86	27.80	6.51	14.61	3.58	accepted	0	8.30	7.80	5.10

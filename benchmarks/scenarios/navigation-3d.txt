@@ -1,0 +1,12 @@
+wait 1200
+screenshot start
+click 250 250
+wait 500
+screenshot walking
+wait 4000
+screenshot arrived
+click 700 420
+wait 500
+screenshot returning
+wait 4000
+screenshot back

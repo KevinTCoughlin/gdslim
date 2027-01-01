@@ -59,9 +59,10 @@ loaded with no console errors.
 | [GodotAudioStreamInteractiveSample](https://github.com/Philmist/GodotAudioStreamInteractiveSample/tree/edf883621163) | interactive music switching between clips, Ogg Vorbis | `edf883621163` | MIT | 33.15 | 9.85 | 6.94 | 7.27 |
 | [shaders-godot](https://github.com/daniel-ilett/shaders-godot/tree/4bb780eefa4e) | visual shaders with custom GDScript nodes, on 3D meshes | `4bb780eefa4e` | MIT | 38.84 | 15.10 | 11.51 | 12.80 |
 | [CISC-2540_Labs, lab-2](https://github.com/R4Y3D/CISC-2540_Labs/tree/5ba1c7e39b52/lab-2) | Ogg Theora video playback, autoplay and loop | `5ba1c7e39b52` | MIT | 36.17 | 13.40 | 10.43 | 10.07 |
+| [3d/navigation](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/navigation) | 3D navigation mesh pathfinding | `64e8cd6dd149` | MIT | 32.50 | 9.76 | 6.86 | 8.49 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all seventeen. magic-square's row matches the
+raw, byte for byte the same file in all eighteen. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
@@ -124,6 +125,8 @@ shared the machine with other template builds).
 | visual-shaders | smallest | 38.84 / 11.51 | 34.14 / 11.16 | 20.89 / 8.19 | 29 % | accepted, 0 px | 12.24 | 11.81 | 9.36 |
 | video-playback | safe | 36.17 / 10.43 | 31.47 / 10.08 | 19.30 / 7.38 | 29 % | accepted, 0 px | 10.13 | 9.88 | 7.39 |
 | video-playback | smallest | 36.17 / 10.43 | 31.47 / 10.08 | 17.73 / 6.93 | 34 % | accepted, 0 px | 10.62 | 10.00 | 7.00 |
+| navigation-3d | safe | 32.50 / 6.86 | 27.80 / 6.51 | 16.18 / 4.03 | 41 % | accepted, 0 px | 8.13 | 7.80 | 5.36 |
+| navigation-3d | smallest | 32.50 / 6.86 | 27.80 / 6.51 | 14.61 / 3.58 | 48 % | accepted, 0 px | 8.30 | 7.80 | 5.10 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -240,6 +243,16 @@ the `theora` module, and `ogg` and `vorbis`, which it needs. To check that the
 scenario catches a lost decoder, `safe`'s profile was built with those three
 modules off: `gdslim verify` refused it, with 93.18 % of the pixels differing
 in every screenshot and `Cannot get class 'VideoStreamTheora'` in the log.
+
+The navigation-3d rows, here and in the baseline table, were measured on
+2026-12-31, with the same `-official-template`. The scenario clicks a point
+for the agent to walk to, then another, and takes five screenshots on the
+way; `safe` and `smallest` differ in 0 pixels in all of them. The project
+sets Jolt Physics but has no physics bodies, so analyze leaves physics out.
+To check that the scenario catches lost navigation, `safe`'s profile was
+built with `disable_navigation_3d` on: `gdslim verify` refused it, with
+script parse errors for `NavigationServer3D` and 0.54 to 0.78 % of the
+pixels differing in the four screenshots after the first click.
 
 ## Android, with a GDExtension
 
