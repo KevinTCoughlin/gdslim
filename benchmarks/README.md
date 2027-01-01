@@ -6,7 +6,8 @@ open the current Godot version without errors, and export to Web. Together
 they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
 navigation, 3D, CSG, visual shaders, noise generated at run time, files loaded
 at run time, right-to-left and complex-script text, translations,
-WebRTC, interactive music, video playback, regular expressions and 3D text.
+WebRTC, interactive music, video playback, regular expressions, 3D text and a
+GUI on a 3D surface.
 Two more, with a native
 extension, are measured [for Android](#android-with-a-gdextension).
 
@@ -63,16 +64,17 @@ loaded with no console errors.
 | [3d/navigation](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/navigation) | 3D navigation mesh pathfinding | `64e8cd6dd149` | MIT | 32.50 | 9.76 | 6.86 | 8.49 |
 | [gui/regex](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/gui/regex) | regular expressions matched against typed text | `64e8cd6dd149` | MIT | 32.35 | 9.66 | 6.78 | 7.34 |
 | [3d/labels_and_texts](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/labels_and_texts) | 3D text: Label3D, TextMesh, MSDF and WOFF2 fonts | `64e8cd6dd149` | MIT | 32.90 | 10.16 | 6.99 | 13.56 |
+| [viewport/gui_in_3d](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/viewport/gui_in_3d) | GUI in a SubViewport on a 3D quad, clicked through physics picking | `64e8cd6dd149` | MIT | 32.40 | 9.70 | 6.81 | 8.37 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all twenty. magic-square's row matches the
+raw, byte for byte the same file in all twenty-one. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
 At 10 Mbit/s the download is most of the wait: magic-square's 8.31 MB takes
 about 6.65 s of its 7.61. Less the download, the projects start in about 1 s
 (magic-square, screen_space_shaders) to 2.2 s (3d/platformer, the smallest
-download), 3.5 s for shaders-godot and about 8 s for 3d/labels_and_texts
+download), 2.8 s for viewport/gui_in_3d, 3.5 s for shaders-godot and about 8 s for 3d/labels_and_texts
 (why it takes so long was not looked into).
 
 ## gdslim: safe and smallest
@@ -135,6 +137,8 @@ shared the machine with other template builds).
 | regex | smallest | 32.35 / 6.78 | 27.66 / 6.43 | 13.30 / 3.13 | 54 % | **refused** (14,901 px) | 7.88 | 7.45 | 4.36 |
 | labels-3d | safe | 32.90 / 6.99 | 28.20 / 6.64 | 16.51 / 4.01 | 43 % | accepted, 0 px | 11.86 | 11.48 | 9.28 |
 | labels-3d | smallest | 32.90 / 6.99 | 28.20 / 6.64 | 14.94 / 3.56 | 49 % | **refused** (16,856 px) | 11.96 | 11.37 | 8.59 |
+| gui-in-3d | safe | 32.40 / 6.81 | 27.70 / 6.46 | 16.58 / 3.96 | 42 % | accepted, 0 px | 8.30 | 7.97 | 5.49 |
+| gui-in-3d | smallest | 32.40 / 6.81 | 27.70 / 6.46 | 15.01 / 3.51 | 48 % | accepted (8,040 px) | 8.51 | 8.11 | 5.24 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -283,6 +287,18 @@ has MSDF and WOFF2 fonts). `smallest` is refused: four screenshots
 differ by 2.14 to 2.74 % where the preset allows 2 %, in the text the
 fallback text server draws
 ([#100](https://github.com/KevinTCoughlin/gdslim/issues/100)).
+
+The gui-in-3d rows, here and in the baseline table, were measured on
+2027-01-01, with the same `-official-template`. Its scenario clicks controls
+that a moving camera sees on a 3D quad: it types into the field, sets both
+sliders and picks from the option button's popup, and takes four screenshots.
+`safe` differs in 0 pixels in all of them, and `smallest` changes at most
+1.31 %, which verify puts down to the fallback text server's text. To check
+that the scenario catches lost picking, `safe`'s profile was built with
+`module_godot_physics_3d_enabled` off: the scripts still run and no error is
+logged, and the first screenshot is identical, but no click reaches the GUI.
+`gdslim verify` refused it, with 1.83 to 5.72 % of the pixels differing in the
+three screenshots after the first click.
 
 ## Android, with a GDExtension
 
