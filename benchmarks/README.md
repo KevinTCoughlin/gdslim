@@ -7,8 +7,8 @@ they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
 navigation, 3D, CSG, visual shaders, noise generated at run time, files loaded
 at run time, right-to-left and complex-script text, translations,
 WebRTC, interactive music, video playback, regular expressions, 3D text, a
-GUI on a 3D surface, animation state machines, ragdoll physics and GridMap
-levels.
+GUI on a 3D surface, animation state machines, ragdoll physics, GridMap
+levels and the multiplayer API played offline.
 Two more, with a native
 extension, are measured [for Android](#android-with-a-gdextension).
 
@@ -69,16 +69,17 @@ loaded with no console errors.
 | [2d/role_playing_game](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/2d/role_playing_game) | animation state machines driven by scripts, JSON dialogue, turn-based combat | `64e8cd6dd149` | MIT | 32.90 | 10.07 | 7.17 | 8.02 |
 | [3d/ragdoll_physics](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/ragdoll_physics) | skeletal ragdolls: physical bones and joints on skinned meshes, Jolt, baked lightmaps | `64e8cd6dd149` | MIT | 37.91 | 11.05 | 7.96 | 9.89 |
 | [3d/kinematic_character](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/kinematic_character) | a GridMap level from a mesh library, a CharacterBody3D that walks and jumps on it, Jolt | `64e8cd6dd149` | MIT | 32.64 | 9.87 | 6.96 | 8.89 |
+| [grand-strategy-maker](https://github.com/SamTheBlow/grand-strategy-maker/tree/121e04650940/project) | turn-based strategy with AI players, sent through `rpc` on the offline multiplayer peer | `121e04650940` | MIT | 34.03 | 10.78 | 7.83 | 9.38 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all twenty-four. magic-square's row matches the
+raw, byte for byte the same file in all twenty-five. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
 At 10 Mbit/s the download is most of the wait: magic-square's 8.31 MB takes
 about 6.65 s of its 7.61. Less the download, the projects start in about 1 s
 (magic-square, screen_space_shaders) to 2.2 s (3d/platformer, the smallest
-download), 2.8 s for viewport/gui_in_3d, 3.5 s for shaders-godot and about 8 s for 3d/labels_and_texts
+download), 2.8 s for viewport/gui_in_3d, 3.5 s for shaders-godot about 3 s for grand-strategy-maker and about 8 s for 3d/labels_and_texts
 (why it takes so long was not looked into).
 
 ## gdslim: safe and smallest
@@ -149,6 +150,8 @@ shared the machine with other template builds).
 | ragdoll | smallest | 37.91 / 7.96 | 33.21 / 7.61 | 22.44 / 5.14 | 35 % | accepted (8,843 px) | 9.90 | 9.48 | 7.13 |
 | gridmap | safe | 32.64 / 6.96 | 27.94 / 6.61 | 18.91 / 4.58 | 34 % | accepted, 0 px | 8.42 | 8.04 | 6.08 |
 | gridmap | smallest | 32.64 / 6.96 | 27.94 / 6.61 | 17.33 / 4.15 | 40 % | accepted, 0 px | 8.48 | 8.01 | 5.79 |
+| strategy | safe | 34.03 / 7.83 | 29.33 / 7.48 | 20.61 / 5.51 | 30 % | accepted, 0 px | 9.72 | 9.30 | 7.44 |
+| strategy | smallest | 34.03 / 7.83 | 29.33 / 7.48 | 19.04 / 5.07 | 35 % | **refused** (16,727 px) | 9.63 | 9.33 | 7.10 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -341,6 +344,21 @@ disabled: `gdslim verify` refused it, with `Cannot get class 'GridMap'` in the
 log. The level's moving platforms are not ridden. The scenario jumps first,
 from rest: a jump held after the walk did not lift the cube (why was not
 looked into).
+
+The strategy rows, here and in the baseline table, were measured on
+2027-01-01, with the same `-official-template`. Its scenario starts a game
+with a seed, ends two turns so the AI players move and asks the chat for
+help, with six screenshots. `safe` differs in 0 pixels in all of them;
+`smallest` is refused, with up to 2.72 % of the pixels differing where its
+limit is 2 %, which verify puts down to the fallback text server's text. To
+check that the scenario catches a lost multiplayer API, `safe`'s profile was
+built with the multiplayer module disabled: `gdslim verify` refused it, with
+script parse errors in the log and 48 % or more of the pixels differing in
+every screenshot after the menu. The game plays its AI turns on a thread,
+which a Web export without thread support does not start, so
+[setup/strategy.sh](setup/strategy.sh) runs them on the main thread.
+Hosting and joining a game are not exercised. The project's code is MIT; its
+OpenMoji icons are CC BY-SA 4.0 (`assets/openmoji/LICENSE.txt`).
 
 ## Android, with a GDExtension
 
