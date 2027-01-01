@@ -7,7 +7,8 @@ they cover 2D physics, audio, particles, shaders, tilemaps, GUI controls,
 navigation, 3D, CSG, visual shaders, noise generated at run time, files loaded
 at run time, right-to-left and complex-script text, translations,
 WebRTC, interactive music, video playback, regular expressions, 3D text, a
-GUI on a 3D surface, animation state machines and ragdoll physics.
+GUI on a 3D surface, animation state machines, ragdoll physics and GridMap
+levels.
 Two more, with a native
 extension, are measured [for Android](#android-with-a-gdextension).
 
@@ -67,9 +68,10 @@ loaded with no console errors.
 | [viewport/gui_in_3d](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/viewport/gui_in_3d) | GUI in a SubViewport on a 3D quad, clicked through physics picking | `64e8cd6dd149` | MIT | 32.40 | 9.70 | 6.81 | 8.37 |
 | [2d/role_playing_game](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/2d/role_playing_game) | animation state machines driven by scripts, JSON dialogue, turn-based combat | `64e8cd6dd149` | MIT | 32.90 | 10.07 | 7.17 | 8.02 |
 | [3d/ragdoll_physics](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/ragdoll_physics) | skeletal ragdolls: physical bones and joints on skinned meshes, Jolt, baked lightmaps | `64e8cd6dd149` | MIT | 37.91 | 11.05 | 7.96 | 9.89 |
+| [3d/kinematic_character](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/kinematic_character) | a GridMap level from a mesh library, a CharacterBody3D that walks and jumps on it, Jolt | `64e8cd6dd149` | MIT | 32.64 | 9.87 | 6.96 | 8.89 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all twenty-three. magic-square's row matches the
+raw, byte for byte the same file in all twenty-four. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
@@ -145,6 +147,8 @@ shared the machine with other template builds).
 | rpg | smallest | 32.90 / 7.17 | 28.20 / 6.82 | 15.19 / 3.78 | 47 % | accepted (6,359 px) | 8.28 | 7.77 | 5.02 |
 | ragdoll | safe | 37.91 / 7.96 | 33.21 / 7.61 | 24.01 / 5.57 | 30 % | accepted, 0 px | 9.91 | 9.89 | 7.83 |
 | ragdoll | smallest | 37.91 / 7.96 | 33.21 / 7.61 | 22.44 / 5.14 | 35 % | accepted (8,843 px) | 9.90 | 9.48 | 7.13 |
+| gridmap | safe | 32.64 / 6.96 | 27.94 / 6.61 | 18.91 / 4.58 | 34 % | accepted, 0 px | 8.42 | 8.04 | 6.08 |
+| gridmap | smallest | 32.64 / 6.96 | 27.94 / 6.61 | 17.33 / 4.15 | 40 % | accepted, 0 px | 8.48 | 8.01 | 5.79 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -327,6 +331,16 @@ check that the scenario catches lost ragdolls, `safe`'s profile was built with
 refused it, with script parse errors in the log and 0.41 to 1.85 % of the
 pixels differing. The project's code is MIT; its character model is CC BY 4.0
 (`characters/mannequiny.LICENSE.md`).
+
+The gridmap rows, here and in the baseline table, were measured on
+2027-01-01, with the same `-official-template`. Its scenario jumps, walks the
+cube across the level and resets it, with six screenshots; `safe` and
+`smallest` both differ in 0 pixels in all of them. To check that the scenario
+catches a lost level, `safe`'s profile was built with the GridMap module
+disabled: `gdslim verify` refused it, with `Cannot get class 'GridMap'` in the
+log. The level's moving platforms are not ridden. The scenario jumps first,
+from rest: a jump held after the walk did not lift the cube (why was not
+looked into).
 
 ## Android, with a GDExtension
 

@@ -1,0 +1,30 @@
+# gridmap at 960x640: a cube stands on a level built by a GridMap from a mesh
+# library. It jumps from where it starts, then walks left, forward and right
+# across the cells, and R puts it back at the start. It stays on the level only
+# if the GridMap and its collision shapes are there. Waits are in the game's
+# own time (60 frames a second).
+wait 1500
+screenshot start
+press Space
+wait 250
+screenshot jump
+release Space
+wait 1500
+press ArrowLeft
+wait 700
+release ArrowLeft
+wait 500
+screenshot left
+press ArrowUp
+wait 700
+release ArrowUp
+wait 500
+screenshot forward
+press ArrowRight
+wait 700
+release ArrowRight
+wait 500
+screenshot right
+key r
+wait 1500
+screenshot reset

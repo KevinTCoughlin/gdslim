@@ -45,3 +45,5 @@ rpg	safe	32.90	7.17	28.20	6.82	16.76	4.24	accepted	0	8.23	7.75	5.41
 rpg	smallest	32.90	7.17	28.20	6.82	15.19	3.78	accepted	6359	8.28	7.77	5.02
 ragdoll	safe	37.91	7.96	33.21	7.61	24.01	5.57	accepted	0	9.91	9.89	7.83
 ragdoll	smallest	37.91	7.96	33.21	7.61	22.44	5.14	accepted	8843	9.90	9.48	7.13
+gridmap	safe	32.64	6.96	27.94	6.61	18.91	4.58	accepted	0	8.42	8.04	6.08
+gridmap	smallest	32.64	6.96	27.94	6.61	17.33	4.15	accepted	0	8.48	8.01	5.79
