@@ -26,3 +26,4 @@ rpg	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d
 ragdoll	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	3d/ragdoll_physics	skeletal ragdolls: physical bones and joints on skinned glTF meshes, Jolt, baked lightmaps
 gridmap	https://github.com/godotengine/godot-demo-projects	64e8cd6dd1495acf1dfa1461d632b9b18abeab0e	3d/kinematic_character	a GridMap level from a mesh library, a CharacterBody3D that walks and jumps on it, Jolt
 strategy	https://github.com/SamTheBlow/grand-strategy-maker	121e046509406816d62027f188552de1723b6cbb	project	turn-based strategy played offline through the multiplayer API (rpc, offline peer), AI players
+pong-enet	https://github.com/GuaraProductions/Pong3DMultiplayer	f0795ef751098c395d288c60b18d4654d3b3cdb8	.	3D game with local two-player and ENet online play: ENetMultiplayerPeer named by scripts, never connected

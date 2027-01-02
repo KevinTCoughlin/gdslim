@@ -1,0 +1,21 @@
+# pong-enet at 960x640: open the online login screen, go back, then play a
+# local match. Player 1's paddle moves up, player 2's down; a power-up
+# appears 3 s in, spawned by a MultiplayerSpawner on the offline peer.
+wait 1500
+screenshot menu
+click 480 313
+wait 800
+screenshot login
+click 72 50
+wait 500
+click 480 230
+wait 500
+screenshot kickoff
+press w
+press ArrowDown
+wait 600
+release w
+release ArrowDown
+screenshot moved
+wait 2600
+screenshot powerup

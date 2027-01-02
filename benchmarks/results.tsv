@@ -49,3 +49,5 @@ gridmap	safe	32.64	6.96	27.94	6.61	18.91	4.58	accepted	0	8.42	8.04	6.08
 gridmap	smallest	32.64	6.96	27.94	6.61	17.33	4.15	accepted	0	8.48	8.01	5.79
 strategy	safe	34.03	7.83	29.33	7.48	20.61	5.51	accepted	0	9.72	9.30	7.44
 strategy	smallest	34.03	7.83	29.33	7.48	19.04	5.07	refused	16727	9.63	9.33	7.10
+pong-enet	safe	83.15	52.80	78.45	52.45	67.28	49.94	accepted	0	46.04	49.23	44.04
+pong-enet	smallest	83.15	52.80	78.45	52.45	65.71	49.49	accepted	3165	46.11	45.50	43.06
