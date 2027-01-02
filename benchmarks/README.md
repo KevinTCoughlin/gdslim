@@ -8,7 +8,7 @@ navigation, 3D, CSG, visual shaders, noise generated at run time, files loaded
 at run time, right-to-left and complex-script text, translations,
 WebRTC, interactive music, video playback, regular expressions, 3D text, a
 GUI on a 3D surface, animation state machines, ragdoll physics, GridMap
-levels and the multiplayer API played offline.
+levels, the multiplayer API played offline and a game with ENet online play.
 Two more, with a native
 extension, are measured [for Android](#android-with-a-gdextension).
 
@@ -70,16 +70,17 @@ loaded with no console errors.
 | [3d/ragdoll_physics](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/ragdoll_physics) | skeletal ragdolls: physical bones and joints on skinned meshes, Jolt, baked lightmaps | `64e8cd6dd149` | MIT | 37.91 | 11.05 | 7.96 | 9.89 |
 | [3d/kinematic_character](https://github.com/godotengine/godot-demo-projects/tree/64e8cd6dd149/3d/kinematic_character) | a GridMap level from a mesh library, a CharacterBody3D that walks and jumps on it, Jolt | `64e8cd6dd149` | MIT | 32.64 | 9.87 | 6.96 | 8.89 |
 | [grand-strategy-maker](https://github.com/SamTheBlow/grand-strategy-maker/tree/121e04650940/project) | turn-based strategy with AI players, sent through `rpc` on the offline multiplayer peer | `121e04650940` | MIT | 34.03 | 10.78 | 7.83 | 9.38 |
+| [Pong3DMultiplayer](https://github.com/GuaraProductions/Pong3DMultiplayer/tree/f0795ef75109) | 3D game with local two-player and ENet online play, `MultiplayerSpawner` | `f0795ef75109` | MIT | 83.15 | 59.82 | 52.80 | 45.80 |
 
 The engine is most of every export: the template's `index.wasm` is 32.01 MB
-raw, byte for byte the same file in all twenty-five. magic-square's row matches the
+raw, byte for byte the same file in all twenty-six. magic-square's row matches the
 spike's stock measurement in [spike/README.md](../spike/README.md); the spike
 timed 7.26 s for it.
 
 At 10 Mbit/s the download is most of the wait: magic-square's 8.31 MB takes
 about 6.65 s of its 7.61. Less the download, the projects start in about 1 s
 (magic-square, screen_space_shaders) to 2.2 s (3d/platformer, the smallest
-download), 2.8 s for viewport/gui_in_3d, 3.5 s for shaders-godot about 3 s for grand-strategy-maker and about 8 s for 3d/labels_and_texts
+download), 2.8 s for viewport/gui_in_3d, 3.5 s for shaders-godot and Pong3DMultiplayer, about 3 s for grand-strategy-maker and about 8 s for 3d/labels_and_texts
 (why it takes so long was not looked into).
 
 ## gdslim: safe and smallest
@@ -152,6 +153,8 @@ shared the machine with other template builds).
 | gridmap | smallest | 32.64 / 6.96 | 27.94 / 6.61 | 17.33 / 4.15 | 40 % | accepted, 0 px | 8.48 | 8.01 | 5.79 |
 | strategy | safe | 34.03 / 7.83 | 29.33 / 7.48 | 20.61 / 5.51 | 30 % | accepted, 0 px | 9.72 | 9.30 | 7.44 |
 | strategy | smallest | 34.03 / 7.83 | 29.33 / 7.48 | 19.04 / 5.07 | 35 % | **refused** (16,727 px) | 9.63 | 9.33 | 7.10 |
+| pong-enet | safe | 83.15 / 52.80 | 78.45 / 52.45 | 67.28 / 49.94 | 5 % | accepted, 0 px | 46.04 | 49.23 | 44.04 |
+| pong-enet | smallest | 83.15 / 52.80 | 78.45 / 52.45 | 65.71 / 49.49 | 6 % | accepted (3,165 px) | 46.11 | 45.50 | 43.06 |
 
 The slim build starts 1.8 to 4.4 s sooner than the official one: at 10
 Mbit/s, each MB less is about 0.8 s.
@@ -359,6 +362,21 @@ which a Web export without thread support does not start, so
 [setup/strategy.sh](setup/strategy.sh) runs them on the main thread.
 Hosting and joining a game are not exercised. The project's code is MIT; its
 OpenMoji icons are CC BY-SA 4.0 (`assets/openmoji/LICENSE.txt`).
+
+The pong-enet rows, here and in the baseline table, were measured on
+2027-01-01, with the same `-official-template`. Its scenario opens the online
+login screen, goes back and plays a local match to its first point, with five
+screenshots; [setup/pong-enet.sh](setup/pong-enet.sh) seeds the ball and the
+power-ups. `safe` differs in 0 pixels in all of them, and `smallest` changes at
+most 0.52 %, which verify puts down to the fallback text server's text. It
+saves the least of the corpus (5 %) because the music is most of the export:
+48 MB of files in the project, which gdslim leaves as they are. The scripts
+name `ENetMultiplayerPeer`, so analyze keeps the `enet` module. To check that
+the scenario catches losing it, `safe`'s profile was built with
+`module_enet_enabled` off: `gdslim verify` refused it, with `Identifier
+"ENetMultiplayerPeer" not declared` in the log and 19.8 % or more of the
+pixels differing in every screenshot but the login screen's (0.38 %). Hosting and joining a game are not
+exercised.
 
 ## Android, with a GDExtension
 
